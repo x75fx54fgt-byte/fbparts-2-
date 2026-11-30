@@ -21,6 +21,7 @@ export const ESTADOS_ESTANDAR = {
     ENTREGADO: 'ENTREGADO',
     LISTO_RETIRO: 'LISTO_RETIRO',
     EN_TRANSITO: 'EN_TRANSITO',
+    EN_ORIGEN: 'EN_ORIGEN',
     NOVEDAD: 'NOVEDAD',
     VERIFICAR_MANUAL: 'VERIFICAR_MANUAL'
 };
@@ -85,10 +86,10 @@ export const CARRIERS_CONFIG = {
         alias: ['tealca', 'tealca envios', 'encomienda tealca'],
         urlTemplate: 'https://www.tealca.com/rastrear-envio/',
         modo: 'tab',
-        waitMs: 2500,
-        inputSelector: "#busqueda, input[name='numberTracking'], input#numero_guia",
-        submitSelector: "input[type='submit'], button[type='submit'], #btnRastrear",
-        resultSelector: ".resultado_busqueda, .tabla-rastreo, form, body"
+        waitMs: 3000,
+        inputSelector: "#inputSearchTraking, #busqueda, input[name='numberTracking'], input#numero_guia",
+        submitSelector: "#submitSearchTraking, input[type='submit'], button[type='submit'], #btnRastrear",
+        resultSelector: "#resultDataTraking, .tracking-table, .resultado_busqueda, body"
     },
     mrw: {
         id: 'mrw',

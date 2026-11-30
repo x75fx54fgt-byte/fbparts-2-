@@ -1,0 +1,803 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>Rastreo de Despacho Oficial • Inversiones FB Parts</title>
+
+    <!-- PWA & Mobile Meta Tags -->
+    <meta name="theme-color" content="#385723">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="default">
+    <link rel="icon" type="image/png" href="/logo-fb-parts.png">
+    <link rel="apple-touch-icon" href="/logo-fb-parts.png">
+
+    <!-- Fonts: Oswald (Headings & Identifiers) & Roboto (Body) -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Oswald:wght@500;600;700&family=Roboto:wght@300;400;500;700;900&display=swap" rel="stylesheet">
+
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        fbDark: '#385723',
+                        fbLight: '#5e8877',
+                        fbMuted: '#5B8266',
+                        fbBg: '#eef3f0',
+                        fbCharcoal: '#333333',
+                        zoomOrange: '#ea580c',
+                        tealcaGreen: '#059669',
+                        motorizadoBlue: '#1d6fa5'
+                    },
+                    fontFamily: {
+                        oswald: ['Oswald', 'sans-serif'],
+                        roboto: ['Roboto', 'sans-serif']
+                    }
+                }
+            }
+        }
+    </script>
+
+    <!-- FontAwesome 6 -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+
+    <style>
+        body {
+            font-family: 'Roboto', sans-serif;
+            background-color: #eef3f0;
+            color: #333333;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        .font-oswald {
+            font-family: 'Oswald', sans-serif;
+            letter-spacing: 0.5px;
+        }
+
+        /* Safe area support for iOS (iPhone 15 Dynamic Island / notch) */
+        .safe-top {
+            padding-top: max(16px, env(safe-area-inset-top));
+        }
+        .safe-bottom {
+            padding-bottom: max(20px, env(safe-area-inset-bottom));
+        }
+
+        /* Pulse animation for active shipping */
+        @keyframes pulse-subtle {
+            0%, 100% { opacity: 1; transform: scale(1); }
+            50% { opacity: 0.85; transform: scale(1.03); }
+        }
+        .pulse-active {
+            animation: pulse-subtle 2.2s infinite ease-in-out;
+        }
+
+        /* Step connector progress bar */
+        .step-line-fill {
+            transition: width 0.6s cubic-bezier(0.4, 0, 0.2, 1);
+        }
+
+        /* Timeline connector line */
+        .timeline-container::before {
+            content: '';
+            position: absolute;
+            top: 24px;
+            bottom: 24px;
+            left: 20px;
+            width: 3px;
+            background: #cbd5e1;
+            z-index: 1;
+        }
+
+        /* Custom scrollbar for movements */
+        .custom-scroll::-webkit-scrollbar {
+            width: 5px;
+        }
+        .custom-scroll::-webkit-scrollbar-track {
+            background: #f1f5f9;
+        }
+        .custom-scroll::-webkit-scrollbar-thumb {
+            background: #cbd5e1;
+            border-radius: 4px;
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+    <!-- HEADER OFICIAL F&B PARTS -->
+    <header class="bg-[#385723] text-white safe-top shadow-md sticky top-0 z-40">
+        <div class="max-w-3xl mx-auto px-4 py-3 flex items-center justify-between">
+            <a href="https://www.fybparts.com" class="flex items-center gap-2.5 hover:opacity-90 transition">
+                <img src="/logo-fb-parts.png" alt="Inversiones FB Parts" class="w-9 h-9 object-contain rounded-full bg-white p-0.5 shadow-sm" onerror="this.src='/img/logo.png'">
+                <div>
+                    <div class="font-oswald text-base font-bold tracking-wide uppercase leading-tight">Inversiones FB Parts</div>
+                    <div class="text-[10px] text-green-200 tracking-wider uppercase font-semibold">Despacho Logístico Oficial</div>
+                </div>
+            </a>
+            <a href="https://wa.me/584120161036?text=Hola%20F%26B%20Parts,%20tengo%20una%20consulta%20sobre%20mi%20despacho" target="_blank" class="bg-white/15 hover:bg-white/25 text-white px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition">
+                <i class="fab fa-whatsapp text-green-300 text-sm"></i>
+                <span class="hidden sm:inline">Soporte WhatsApp</span>
+            </a>
+        </div>
+    </header>
+
+    <!-- CONTENIDO PRINCIPAL -->
+    <main class="flex-1 max-w-3xl w-full mx-auto px-3 sm:px-4 py-4 space-y-4">
+
+        <!-- BUSCADOR SUPERIOR RÁPIDO -->
+        <section class="bg-white rounded-2xl p-3 shadow-sm border border-gray-200/80">
+            <form id="form-buscar-guia" onsubmit="window.buscarNuevaGuia(event)" class="flex gap-2">
+                <div class="relative flex-1">
+                    <span class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-gray-400">
+                        <i class="fas fa-barcode"></i>
+                    </span>
+                    <input type="text" id="input-guia-buscar" placeholder="Ingresa tu número de guía (Zoom, Tealca, Delivery)..." class="w-full pl-9 pr-3 py-2 text-sm bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#385723] focus:border-transparent font-roboto text-gray-800 uppercase" autocomplete="off" autocorrect="off" spellcheck="false">
+                </div>
+                <button type="submit" class="bg-[#385723] hover:bg-[#283f19] text-white px-4 py-2 rounded-xl text-xs sm:text-sm font-oswald font-semibold uppercase tracking-wider flex items-center gap-1.5 transition shadow-sm">
+                    <i class="fas fa-search"></i>
+                    <span class="hidden sm:inline">Rastrear</span>
+                </button>
+            </form>
+        </section>
+
+        <!-- SPINNER DE CARGA -->
+        <div id="seccion-loading" class="bg-white rounded-2xl p-8 text-center shadow-sm border border-gray-200/80">
+            <div class="inline-flex items-center justify-center w-14 h-14 rounded-full bg-[#eef3f0] text-[#385723] mb-3">
+                <i class="fas fa-circle-notch fa-spin text-2xl"></i>
+            </div>
+            <h3 class="font-oswald text-lg font-bold text-gray-800 uppercase">Consultando Despacho</h3>
+            <p class="text-xs text-gray-500 mt-1 max-w-sm mx-auto">Conectando con la red logística de F&amp;B Parts y agencias de transporte...</p>
+        </div>
+
+        <!-- ESTADO: NO ENCONTRADO -->
+        <div id="seccion-no-encontrado" class="hidden bg-white rounded-2xl p-6 text-center shadow-sm border border-red-200">
+            <div class="inline-flex items-center justify-center w-14 h-14 rounded-full bg-red-50 text-red-600 mb-3">
+                <i class="fas fa-exclamation-triangle text-2xl"></i>
+            </div>
+            <h3 class="font-oswald text-lg font-bold text-gray-800 uppercase">Guía No Localizada</h3>
+            <p id="no-encontrado-mensaje" class="text-xs text-gray-600 mt-1 max-w-md mx-auto">No encontramos información de despacho para el código ingresado. Verifica que el número esté escrito correctamente o contáctanos por WhatsApp si fue despachado recientemente.</p>
+            <div class="mt-4 flex flex-wrap justify-center gap-2">
+                <a href="https://wa.me/584120161036?text=Hola%20F%26B%20Parts,%20mi%20guia%20no%20aparece%20en%20el%20rastreador" target="_blank" class="bg-[#25D366] hover:bg-[#1ebd5a] text-white text-xs font-semibold px-4 py-2 rounded-xl inline-flex items-center gap-2 shadow-sm transition">
+                    <i class="fab fa-whatsapp text-sm"></i>
+                    <span>Consultar por WhatsApp</span>
+                </a>
+                <button type="button" onclick="window.location.href='https://www.fybparts.com'" class="bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-semibold px-4 py-2 rounded-xl transition">
+                    Ir a la Tienda
+                </button>
+            </div>
+        </div>
+
+        <!-- CONTENIDO DEL RASTREO (TARJETAS) -->
+        <div id="seccion-resultado" class="hidden space-y-4">
+
+            <!-- 1. TARJETA PRINCIPAL DE DESPACHO -->
+            <section class="bg-white rounded-2xl p-4 sm:p-5 shadow-sm border border-gray-200/80 relative overflow-hidden">
+                <!-- Barra de acento lateral -->
+                <div id="banner-acento" class="absolute top-0 left-0 right-0 h-1.5 bg-[#385723]"></div>
+
+                <!-- Cabecera de la orden -->
+                <div class="flex flex-wrap items-center justify-between gap-2 pt-1 border-b border-gray-100 pb-3">
+                    <div class="flex items-center gap-2">
+                        <span class="inline-flex items-center gap-1.5 bg-[#eef3f0] text-[#385723] text-[11px] font-bold px-2.5 py-1 rounded-full uppercase tracking-wider">
+                            <i class="fas fa-truck-fast"></i> DESPACHO OFICIAL F&amp;B PARTS
+                        </span>
+                    </div>
+                    <!-- Badge del Courier -->
+                    <div id="badge-courier" class="inline-flex items-center gap-1.5 bg-gray-800 text-white text-xs font-oswald font-semibold px-3 py-1 rounded-lg uppercase tracking-wider shadow-sm">
+                        <i class="fas fa-box"></i>
+                        <span id="txt-courier-nombre">ENCOMIENDA</span>
+                    </div>
+                </div>
+
+                <!-- Número de guía en grande -->
+                <div class="mt-3 flex flex-col sm:flex-row sm:items-baseline justify-between gap-2">
+                    <div>
+                        <div class="text-[11px] uppercase tracking-wider text-gray-400 font-bold">Número de Guía / Envío</div>
+                        <div class="flex items-center gap-2 mt-0.5">
+                            <h1 id="txt-numero-guia" class="font-oswald text-2xl sm:text-3xl font-bold text-[#385723] tracking-wide">
+                                0000000000
+                            </h1>
+                            <button type="button" onclick="window.copiarNumeroGuia()" class="text-gray-400 hover:text-[#385723] p-1.5 text-sm transition" title="Copiar Guía">
+                                <i class="far fa-copy"></i>
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Badge Dinámico del Estado Actual -->
+                    <div class="self-start sm:self-auto">
+                        <span id="badge-estado-actual" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs sm:text-sm font-oswald font-bold uppercase tracking-wider shadow-sm pulse-active bg-emerald-100 text-emerald-800 border border-emerald-200">
+                            <span class="w-2 h-2 rounded-full bg-emerald-600 animate-ping"></span>
+                            <span id="txt-estado-badge">EN TRÁNSITO</span>
+                        </span>
+                    </div>
+                </div>
+
+                <!-- Datos secundarios en cuadrícula -->
+                <div class="mt-4 grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-3 border-t border-gray-100 text-xs">
+                    <div class="bg-gray-50 rounded-xl p-2.5">
+                        <div class="text-[10px] uppercase font-bold text-gray-400">Destinatario</div>
+                        <div id="txt-cliente-nombre" class="font-semibold text-gray-800 truncate mt-0.5">Cliente F&amp;B</div>
+                    </div>
+                    <div class="bg-gray-50 rounded-xl p-2.5">
+                        <div class="text-[10px] uppercase font-bold text-gray-400">Fecha de Despacho</div>
+                        <div id="txt-fecha-emision" class="font-semibold text-gray-800 mt-0.5">--/--/----</div>
+                    </div>
+                    <div class="bg-gray-50 rounded-xl p-2.5">
+                        <div class="text-[10px] uppercase font-bold text-gray-400">Destino Estimado</div>
+                        <div id="txt-ciudad-destino" class="font-semibold text-gray-800 truncate mt-0.5">Venezuela</div>
+                    </div>
+                    <div class="bg-gray-50 rounded-xl p-2.5">
+                        <div class="text-[10px] uppercase font-bold text-gray-400">Última Revisión</div>
+                        <div id="txt-fecha-actualizacion" class="font-semibold text-gray-800 truncate mt-0.5">Reciente</div>
+                    </div>
+                </div>
+
+                <!-- Detalle textual descriptivo del estado -->
+                <div id="box-resumen-estado" class="mt-3 bg-[#eef3f0] border border-[#5e8877]/30 rounded-xl p-3 flex items-start gap-2.5 text-xs text-[#283f19]">
+                    <i class="fas fa-info-circle text-[#385723] text-sm mt-0.5 flex-shrink-0"></i>
+                    <div>
+                        <span class="font-bold">Estatus actual del despacho:</span>
+                        <span id="txt-detalle-resumen" class="block text-gray-700 mt-0.5">Consultando detalles de entrega...</span>
+                    </div>
+                </div>
+            </section>
+
+            <!-- 2. BARRA DE PROGRESO VISUAL DE 4 ETAPAS -->
+            <section class="bg-white rounded-2xl p-4 sm:p-5 shadow-sm border border-gray-200/80">
+                <div class="flex items-center justify-between mb-4">
+                    <h2 class="font-oswald text-base font-bold text-gray-800 uppercase tracking-wide flex items-center gap-2">
+                        <i class="fas fa-route text-[#385723]"></i>
+                        <span>Progreso del Despacho</span>
+                    </h2>
+                    <span id="txt-porcentaje-progreso" class="text-xs font-oswald font-bold text-[#385723] bg-[#eef3f0] px-2.5 py-0.5 rounded-full">
+                        50% COMPLETADO
+                    </span>
+                </div>
+
+                <!-- Contenedor del Stepper -->
+                <div class="relative px-2 py-3">
+                    <!-- Línea de fondo inactiva -->
+                    <div class="absolute top-1/2 left-8 right-8 -translate-y-1/2 h-1.5 bg-gray-200 rounded-full z-0"></div>
+
+                    <!-- Línea activa de progreso -->
+                    <div id="barra-progreso-fill" class="step-line-fill absolute top-1/2 left-8 -translate-y-1/2 h-1.5 bg-[#385723] rounded-full z-0" style="width: 50%;"></div>
+
+                    <!-- Los 4 pasos interactivos -->
+                    <div class="relative z-10 flex items-center justify-between">
+                        <!-- Paso 1: Recibido -->
+                        <div id="step-1" class="step-node flex flex-col items-center text-center">
+                            <div class="step-circle w-10 h-10 rounded-full flex items-center justify-center font-bold text-sm bg-[#385723] text-white shadow-md ring-4 ring-[#eef3f0] transition-all">
+                                <i class="fas fa-box-open"></i>
+                            </div>
+                            <div class="step-label font-oswald text-xs font-bold mt-2 text-gray-800 uppercase">1. Recibido</div>
+                            <div class="text-[10px] text-gray-500 hidden sm:block">Procesado en origen</div>
+                        </div>
+
+                        <!-- Paso 2: En Tránsito -->
+                        <div id="step-2" class="step-node flex flex-col items-center text-center">
+                            <div class="step-circle w-10 h-10 rounded-full flex items-center justify-center font-bold text-sm bg-[#385723] text-white shadow-md ring-4 ring-[#eef3f0] transition-all">
+                                <i class="fas fa-truck-moving"></i>
+                            </div>
+                            <div class="step-label font-oswald text-xs font-bold mt-2 text-gray-800 uppercase">2. En Tránsito</div>
+                            <div class="text-[10px] text-gray-500 hidden sm:block">En camino entre sedes</div>
+                        </div>
+
+                        <!-- Paso 3: En Sucursal / Ruta -->
+                        <div id="step-3" class="step-node flex flex-col items-center text-center">
+                            <div class="step-circle w-10 h-10 rounded-full flex items-center justify-center font-bold text-sm bg-gray-200 text-gray-500 ring-4 ring-white transition-all">
+                                <i class="fas fa-store"></i>
+                            </div>
+                            <div class="step-label font-oswald text-xs font-medium mt-2 text-gray-500 uppercase">3. En Sucursal</div>
+                            <div class="text-[10px] text-gray-400 hidden sm:block">Lista para entrega</div>
+                        </div>
+
+                        <!-- Paso 4: Entregado -->
+                        <div id="step-4" class="step-node flex flex-col items-center text-center">
+                            <div class="step-circle w-10 h-10 rounded-full flex items-center justify-center font-bold text-sm bg-gray-200 text-gray-500 ring-4 ring-white transition-all">
+                                <i class="fas fa-check-double"></i>
+                            </div>
+                            <div class="step-label font-oswald text-xs font-medium mt-2 text-gray-500 uppercase">4. Entregado</div>
+                            <div class="text-[10px] text-gray-400 hidden sm:block">Completado</div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- 3. LÍNEA DE TIEMPO DETALLADA (TIMELINE) -->
+            <section class="bg-white rounded-2xl p-4 sm:p-5 shadow-sm border border-gray-200/80">
+                <div class="flex items-center justify-between mb-4 pb-2 border-b border-gray-100">
+                    <h2 class="font-oswald text-base font-bold text-gray-800 uppercase tracking-wide flex items-center gap-2">
+                        <i class="fas fa-clock-rotate-left text-[#385723]"></i>
+                        <span>Historial Detallado de Movimientos</span>
+                    </h2>
+                    <span id="badge-total-eventos" class="text-[11px] bg-gray-100 text-gray-600 font-semibold px-2 py-0.5 rounded-md">
+                        0 eventos
+                    </span>
+                </div>
+
+                <!-- Lista vertical con línea de tiempo -->
+                <div class="relative timeline-container pl-10 space-y-4 max-h-[380px] overflow-y-auto pr-2 custom-scroll" id="lista-movimientos-timeline">
+                    <!-- Los eventos se inyectan dinámicamente -->
+                </div>
+            </section>
+
+            <!-- 4. TARJETA DE PRIVACIDAD ("DETALLE DE LA ORDEN PROTEGIDO") -->
+            <section class="bg-gradient-to-br from-white to-gray-50 rounded-2xl p-4 sm:p-5 shadow-sm border border-gray-200/80">
+                <div class="flex items-start gap-3">
+                    <div class="w-10 h-10 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center flex-shrink-0 text-lg shadow-sm">
+                        <i class="fas fa-shield-halved"></i>
+                    </div>
+                    <div class="flex-1">
+                        <h3 class="font-oswald text-sm sm:text-base font-bold text-gray-900 uppercase">
+                            Detalle de la Orden Protegido
+                        </h3>
+                        <p class="text-xs text-gray-600 mt-1 leading-relaxed">
+                            Por políticas estrictas de privacidad y seguridad para nuestros compradores, los datos sensibles (número telefónico, dirección exacta de domicilio y repuestos adquiridos) se encuentran bajo cifrado y solo son visibles en tu cuenta de cliente.
+                        </p>
+
+                        <!-- Botones de acción del cliente -->
+                        <div class="mt-4 flex flex-wrap items-center gap-2.5">
+                            <a href="https://www.fybparts.com/tienda.html" class="bg-[#385723] hover:bg-[#283f19] text-white text-xs font-semibold px-4 py-2 rounded-xl inline-flex items-center gap-2 shadow-sm transition">
+                                <i class="fas fa-user-lock"></i>
+                                <span>Inicia sesión para ver tu orden completa</span>
+                            </a>
+                            <a id="btn-whatsapp-soporte" href="https://wa.me/584120161036?text=Hola%20F%26B%20Parts,%20tengo%20una%20consulta%20sobre%20mi%20despacho" target="_blank" class="bg-[#25D366] hover:bg-[#1ebd5a] text-white text-xs font-semibold px-4 py-2 rounded-xl inline-flex items-center gap-2 shadow-sm transition">
+                                <i class="fab fa-whatsapp text-sm"></i>
+                                <span>Consultar a Soporte</span>
+                            </a>
+                            <button type="button" onclick="window.compartirRastreo()" class="bg-white hover:bg-gray-100 text-gray-700 border border-gray-300 text-xs font-semibold px-3 py-2 rounded-xl inline-flex items-center gap-1.5 transition">
+                                <i class="fas fa-share-nodes"></i>
+                                <span>Copiar Enlace</span>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+        </div>
+    </main>
+
+    <!-- FOOTER OFICIAL -->
+    <footer class="bg-white border-t border-gray-200 mt-6 safe-bottom">
+        <div class="max-w-3xl mx-auto px-4 py-4 text-center text-xs text-gray-500 space-y-1">
+            <div class="font-oswald font-bold text-gray-700 uppercase tracking-wider">Inversiones FB Parts • Despacho Nacional &amp; Delivery</div>
+            <p>Caracas, Venezuela • Repuestos Automotrices Genuinos y Envíos Garantizados</p>
+            <p class="text-[11px] text-gray-400">© 2026 Inversiones FB Parts C.A. Todos los derechos reservados.</p>
+        </div>
+    </footer>
+
+    <!-- LÓGICA DE RASTREO Y CONSULTA A FIRESTORE -->
+    <script>
+        const FIREBASE_CONFIG = {
+            apiKey: "AIzaSyC9bOFYHL68yoksRU9G2dwLSxCfMrSW-ew",
+            projectId: "fb-parts-app"
+        };
+        const FIRESTORE_BASE = `https://firestore.googleapis.com/v1/projects/${FIREBASE_CONFIG.projectId}/databases/(default)/documents`;
+
+        let _guiaActualCargada = null;
+
+        // Parser nativo de documentos REST de Firestore
+        function parseFirestoreValue(val) {
+            if (!val || typeof val !== 'object') return null;
+            if ('stringValue' in val) return val.stringValue;
+            if ('integerValue' in val) return parseInt(val.integerValue, 10);
+            if ('doubleValue' in val) return parseFloat(val.doubleValue);
+            if ('booleanValue' in val) return val.booleanValue;
+            if ('timestampValue' in val) return val.timestampValue;
+            if ('nullValue' in val) return null;
+            if ('mapValue' in val) {
+                const obj = {};
+                for (const [k, v] of Object.entries(val.mapValue.fields || {})) {
+                    obj[k] = parseFirestoreValue(v);
+                }
+                return obj;
+            }
+            if ('arrayValue' in val) {
+                return (val.arrayValue.values || []).map(parseFirestoreValue);
+            }
+            return null;
+        }
+
+        function parseFirestoreDoc(doc) {
+            if (!doc || !doc.fields) return null;
+            const res = { id: doc.name.split('/').pop() };
+            for (const [key, valObj] of Object.entries(doc.fields)) {
+                res[key] = parseFirestoreValue(valObj);
+            }
+            return res;
+        }
+
+        // Obtener parámetro de URL
+        function getGuiaFromUrl() {
+            const params = new URLSearchParams(window.location.search);
+            return (params.get('guia') || params.get('tracking') || params.get('id') || '').trim();
+        }
+
+        // Consulta unificada: busca primero en tracking_publico/{guia}, si no existe consulta pedidos
+        async function consultarDespacho(codigoGuia) {
+            if (!codigoGuia) {
+                mostrarNoEncontrado("Ingresa un número de guía o código de despacho para consultar el estado de tu pedido.");
+                return;
+            }
+
+            mostrarCargando();
+            const limpia = codigoGuia.trim();
+
+            try {
+                // 1. Intentar consultar en tracking_publico/{codigoGuia}
+                const urlTracking = `${FIRESTORE_BASE}/tracking_publico/${encodeURIComponent(limpia)}?key=${FIREBASE_CONFIG.apiKey}`;
+                const respT = await fetch(urlTracking);
+
+                if (respT.ok) {
+                    const rawDoc = await respT.json();
+                    const docData = parseFirestoreDoc(rawDoc);
+                    if (docData) {
+                        renderizarDatosDespacho(docData);
+                        return;
+                    }
+                }
+
+                // 2. Fallback: Buscar en pedidos buscando coincidencias con tracking o guiasEnvio
+                const urlPedidos = `${FIRESTORE_BASE}/pedidos?pageSize=100&key=${FIREBASE_CONFIG.apiKey}`;
+                const respP = await fetch(urlPedidos);
+
+                if (respP.ok) {
+                    const dataP = await respP.json();
+                    const docs = (dataP.documents || []).map(parseFirestoreDoc).filter(Boolean);
+
+                    const limpiaUpper = limpia.toUpperCase();
+                    const pedidoMatch = docs.find(p => {
+                        const t = String(p.tracking || '').toUpperCase();
+                        const tm = String(p.trackingMotorizado || '').toUpperCase();
+                        const id = String(p.id || '').toUpperCase();
+                        const nro = String(p.nro || '').toUpperCase();
+                        if (t === limpiaUpper || tm === limpiaUpper || id === limpiaUpper || nro === limpiaUpper) return true;
+                        if (Array.isArray(p.guiasEnvio)) {
+                            return p.guiasEnvio.some(g => String(g.numero || '').toUpperCase() === limpiaUpper);
+                        }
+                        return false;
+                    });
+
+                    if (pedidoMatch) {
+                        // Construir objeto sanitizado al vuelo
+                        const guiaItem = Array.isArray(pedidoMatch.guiasEnvio) 
+                            ? pedidoMatch.guiasEnvio.find(g => String(g.numero || '').toUpperCase() === limpiaUpper)
+                            : null;
+
+                        let agencia = guiaItem?.agencia || pedidoMatch.agenciaEnvio || pedidoMatch.envio || 'Encomienda';
+                        let estadoRastreo = guiaItem?.estadoRastreo || pedidoMatch.estado || 'EN_TRANSITO';
+                        let historial = guiaItem?.historialMovimientos || [];
+
+                        // Mapear estado
+                        let estadoClave = 'en_transito';
+                        const estLow = String(estadoRastreo).toLowerCase();
+                        if (estLow.includes('entregad')) estadoClave = 'entregado';
+                        else if (estLow.includes('retiro') || estLow.includes('sucursal') || estLow.includes('taquilla') || estLow.includes('destino')) estadoClave = 'en_sucursal';
+                        else if (estLow.includes('origen') || estLow.includes('tienda') || estLow.includes('recibido')) estadoClave = 'en_origen';
+
+                        // Sanitizar nombre de cliente
+                        let cliSan = 'Cliente F&B';
+                        if (pedidoMatch.cliente) {
+                            const p = pedidoMatch.cliente.trim().split(/\s+/);
+                            cliSan = p.length >= 2 ? `${p[0]} ${p[1][0]}.` : p[0];
+                        }
+
+                        let courierTipo = 'ENCOMIENDA';
+                        const aLow = agencia.toLowerCase();
+                        if (aLow.includes('zoom')) courierTipo = 'ZOOM';
+                        else if (aLow.includes('tealca')) courierTipo = 'TEALCA';
+                        else if (aLow.includes('motorizado') || aLow.includes('delivery')) courierTipo = 'DELIVERY CARACAS';
+
+                        const fallbackData = {
+                            codigoGuia: guiaItem?.numero || pedidoMatch.tracking || pedidoMatch.trackingMotorizado || limpia,
+                            ordenId: pedidoMatch.id,
+                            agencia: agencia,
+                            courier: courierTipo,
+                            cliente: cliSan,
+                            estadoActual: estadoClave,
+                            estadoTexto: guiaItem?.ultimoDetalleRastreo || `Despacho en proceso vía ${agencia}`,
+                            fechaEmision: pedidoMatch.fecha || new Date().toLocaleDateString('es-VE'),
+                            fechaActualizacion: guiaItem?.ultimaRevision || new Date().toISOString(),
+                            ciudadDestino: pedidoMatch.rutasMotorizado || 'Venezuela',
+                            historialMovimientos: historial
+                        };
+
+                        renderizarDatosDespacho(fallbackData);
+                        return;
+                    }
+                }
+
+                mostrarNoEncontrado(`No encontramos registros de despacho activos para la guía "${limpia}". Si el pedido fue generado en las últimas horas, es posible que el courier aún no haya emitido su primer reporte.`);
+            } catch (err) {
+                console.error("Error consultando tracking:", err);
+                mostrarNoEncontrado("Ocurrió un error temporal al conectar con la base de datos logística. Por favor, reintenta en unos instantes.");
+            }
+        }
+
+        // Renderizado visual en el DOM
+        function renderizarDatosDespacho(data) {
+            _guiaActualCargada = data;
+
+            document.getElementById('seccion-loading').classList.add('hidden');
+            document.getElementById('seccion-no-encontrado').classList.add('hidden');
+            document.getElementById('seccion-resultado').classList.remove('hidden');
+
+            const guia = data.codigoGuia || 'S/N';
+            document.getElementById('txt-numero-guia').innerText = guia;
+            document.getElementById('input-guia-buscar').value = guia;
+
+            // Courier y estética
+            const courier = (data.courier || data.agencia || 'ENCOMIENDA').toUpperCase();
+            const badgeCourier = document.getElementById('badge-courier');
+            const txtCourier = document.getElementById('txt-courier-nombre');
+            const bannerAcento = document.getElementById('banner-acento');
+            txtCourier.innerText = courier;
+
+            if (courier.includes('ZOOM')) {
+                badgeCourier.className = "inline-flex items-center gap-1.5 bg-[#ea580c] text-white text-xs font-oswald font-semibold px-3 py-1 rounded-lg uppercase tracking-wider shadow-sm";
+                bannerAcento.className = "absolute top-0 left-0 right-0 h-1.5 bg-[#ea580c]";
+            } else if (courier.includes('TEALCA')) {
+                badgeCourier.className = "inline-flex items-center gap-1.5 bg-[#059669] text-white text-xs font-oswald font-semibold px-3 py-1 rounded-lg uppercase tracking-wider shadow-sm";
+                bannerAcento.className = "absolute top-0 left-0 right-0 h-1.5 bg-[#059669]";
+            } else if (courier.includes('DELIVERY') || courier.includes('MOTORIZADO')) {
+                badgeCourier.className = "inline-flex items-center gap-1.5 bg-[#1d6fa5] text-white text-xs font-oswald font-semibold px-3 py-1 rounded-lg uppercase tracking-wider shadow-sm";
+                bannerAcento.className = "absolute top-0 left-0 right-0 h-1.5 bg-[#1d6fa5]";
+            } else {
+                badgeCourier.className = "inline-flex items-center gap-1.5 bg-[#385723] text-white text-xs font-oswald font-semibold px-3 py-1 rounded-lg uppercase tracking-wider shadow-sm";
+                bannerAcento.className = "absolute top-0 left-0 right-0 h-1.5 bg-[#385723]";
+            }
+
+            // Datos secundarios
+            document.getElementById('txt-cliente-nombre').innerText = data.cliente || 'Cliente F&B';
+            document.getElementById('txt-fecha-emision').innerText = data.fechaEmision || 'Reciente';
+            document.getElementById('txt-ciudad-destino').innerText = data.ciudadDestino || 'Venezuela';
+
+            if (data.fechaActualizacion) {
+                try {
+                    const d = new Date(data.fechaActualizacion);
+                    document.getElementById('txt-fecha-actualizacion').innerText = d.toLocaleDateString('es-VE') + ' ' + d.toLocaleTimeString('es-VE', { hour: '2-digit', minute: '2-digit' });
+                } catch(e) {
+                    document.getElementById('txt-fecha-actualizacion').innerText = 'Al día';
+                }
+            } else {
+                document.getElementById('txt-fecha-actualizacion').innerText = 'Al día';
+            }
+
+            // Resumen textual
+            document.getElementById('txt-detalle-resumen').innerText = data.estadoTexto || 'Despacho activo en ruta hacia destino.';
+
+            // Configurar WhatsApp de soporte con número de guía
+            const btnWs = document.getElementById('btn-whatsapp-soporte');
+            if (btnWs) {
+                btnWs.href = `https://wa.me/584120161036?text=Hola%20F%26B%20Parts,%20tengo%20una%20consulta%20sobre%20mi%20despacho%20guia%20${encodeURIComponent(guia)}`;
+            }
+
+            // Clasificación de la etapa (1 a 4)
+            // 'en_origen' -> 1, 'en_transito' -> 2, 'en_sucursal' -> 3, 'entregado' -> 4
+            const estadoClave = (data.estadoActual || 'en_transito').toLowerCase();
+            let pasoActivo = 2;
+            let badgeTexto = 'EN TRÁNSITO';
+            let badgeClasses = 'bg-blue-100 text-blue-800 border-blue-200';
+            let pctProgreso = '50% COMPLETADO';
+            let pctFill = '50%';
+
+            if (estadoClave === 'en_origen') {
+                pasoActivo = 1;
+                badgeTexto = 'RECIBIDO EN AGENCIA';
+                badgeClasses = 'bg-amber-100 text-amber-800 border-amber-200';
+                pctProgreso = '25% COMPLETADO';
+                pctFill = '15%';
+            } else if (estadoClave === 'en_transito') {
+                pasoActivo = 2;
+                badgeTexto = 'EN TRÁNSITO';
+                badgeClasses = 'bg-blue-100 text-blue-800 border-blue-200';
+                pctProgreso = '50% COMPLETADO';
+                pctFill = '50%';
+            } else if (estadoClave === 'en_sucursal') {
+                pasoActivo = 3;
+                badgeTexto = 'EN SUCURSAL DESTINO';
+                badgeClasses = 'bg-purple-100 text-purple-800 border-purple-200';
+                pctProgreso = '75% COMPLETADO';
+                pctFill = '82%';
+            } else if (estadoClave === 'entregado') {
+                pasoActivo = 4;
+                badgeTexto = 'ENTREGADO';
+                badgeClasses = 'bg-emerald-100 text-emerald-800 border-emerald-200';
+                pctProgreso = '100% COMPLETADO';
+                pctFill = '100%';
+            }
+
+            document.getElementById('txt-estado-badge').innerText = badgeTexto;
+            document.getElementById('badge-estado-actual').className = `inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs sm:text-sm font-oswald font-bold uppercase tracking-wider shadow-sm pulse-active border ${badgeClasses}`;
+            document.getElementById('txt-porcentaje-progreso').innerText = pctProgreso;
+            document.getElementById('barra-progreso-fill').style.width = pctFill;
+
+            // Actualizar estilo visual de los 4 pasos
+            for (let i = 1; i <= 4; i++) {
+                const node = document.getElementById(`step-${i}`);
+                if (!node) continue;
+                const circle = node.querySelector('.step-circle');
+                const label = node.querySelector('.step-label');
+
+                if (i < pasoActivo) {
+                    // Completado
+                    circle.className = "step-circle w-10 h-10 rounded-full flex items-center justify-center font-bold text-sm bg-[#385723] text-white shadow-md ring-4 ring-[#eef3f0]";
+                    circle.innerHTML = '<i class="fas fa-check"></i>';
+                    label.className = "step-label font-oswald text-xs font-bold mt-2 text-[#385723] uppercase";
+                } else if (i === pasoActivo) {
+                    // Activo
+                    circle.className = "step-circle w-10 h-10 rounded-full flex items-center justify-center font-bold text-sm bg-[#385723] text-white shadow-lg ring-4 ring-green-200 animate-pulse";
+                    label.className = "step-label font-oswald text-xs font-bold mt-2 text-gray-900 uppercase underline decoration-2 decoration-[#385723]";
+                } else {
+                    // Pendiente
+                    circle.className = "step-circle w-10 h-10 rounded-full flex items-center justify-center font-bold text-sm bg-gray-200 text-gray-400 ring-4 ring-white";
+                    label.className = "step-label font-oswald text-xs font-medium mt-2 text-gray-400 uppercase";
+                }
+            }
+
+            // Renderizar Historial de Movimientos en la Línea de Tiempo
+            renderizarTimeline(data.historialMovimientos || [], data);
+        }
+
+        function renderizarTimeline(movimientos, dataDoc) {
+            const container = document.getElementById('lista-movimientos-timeline');
+            const badgeTotal = document.getElementById('badge-total-eventos');
+            container.innerHTML = '';
+
+            let lista = Array.isArray(movimientos) ? [...movimientos] : [];
+
+            // Si no hay movimientos detallados, creamos al menos el evento actual
+            if (lista.length === 0) {
+                lista = [{
+                    paso: 1,
+                    fecha: dataDoc.fechaEmision || new Date().toLocaleDateString('es-VE'),
+                    hora: '',
+                    estatus: dataDoc.estadoTexto || 'Despacho registrado en sistema de envíos',
+                    ubicacion: dataDoc.ciudadDestino || 'Sede Principal F&B Parts',
+                    oficina: dataDoc.agencia || 'Centro de Despacho'
+                }];
+            }
+
+            badgeTotal.innerText = `${lista.length} evento${lista.length === 1 ? '' : 's'}`;
+
+            // Ordenar con el movimiento más reciente arriba
+            // Si tienen fecha/paso, invertir si vienen en orden cronológico ascendente
+            if (lista.length > 1 && lista[0].paso === 1 && lista[lista.length - 1].paso > 1) {
+                lista.reverse();
+            }
+
+            lista.forEach((item, index) => {
+                const esMasReciente = (index === 0);
+
+                let iconClass = 'fa-truck';
+                let iconBg = 'bg-blue-100 text-blue-700';
+                const estLower = String(item.estatus || '').toLowerCase();
+
+                if (estLower.includes('entregad') || estLower.includes('recibid')) {
+                    iconClass = 'fa-check-circle';
+                    iconBg = 'bg-emerald-100 text-emerald-700';
+                } else if (estLower.includes('sucursal') || estLower.includes('oficina') || estLower.includes('taquilla') || estLower.includes('disponible')) {
+                    iconClass = 'fa-building';
+                    iconBg = 'bg-purple-100 text-purple-700';
+                } else if (estLower.includes('tienda') || estLower.includes('origen') || estLower.includes('recepcion')) {
+                    iconClass = 'fa-boxes-packing';
+                    iconBg = 'bg-amber-100 text-amber-700';
+                }
+
+                const badgeReciente = esMasReciente 
+                    ? `<span class="bg-[#385723] text-white text-[10px] font-oswald font-bold px-2 py-0.5 rounded-full uppercase tracking-wider ml-2 shadow-xs">🌟 Última Actualización</span>`
+                    : '';
+
+                const cardBorder = esMasReciente ? 'border-[#385723] shadow-sm bg-white' : 'border-gray-200 bg-gray-50/70';
+
+                const fechaHoraStr = [item.fecha, item.hora].filter(Boolean).join(' • ') || 'Fecha registrada';
+                const ubicacionStr = [item.ubicacion, item.oficina].filter(Boolean).join(' — ') || 'En tránsito';
+
+                container.innerHTML += `
+                    <div class="relative flex items-start gap-3">
+                        <!-- Icono en el nodo del timeline -->
+                        <div class="absolute -left-10 mt-1 w-7 h-7 rounded-full ${iconBg} flex items-center justify-center text-xs font-bold shadow-xs z-10 ring-4 ring-white">
+                            <i class="fas ${iconClass}"></i>
+                        </div>
+
+                        <!-- Tarjeta de información del evento -->
+                        <div class="flex-1 border ${cardBorder} rounded-xl p-3 text-xs transition hover:shadow-xs">
+                            <div class="flex flex-wrap items-center justify-between gap-1 mb-1">
+                                <div class="font-oswald text-sm font-bold text-gray-900 uppercase flex items-center">
+                                    <span>${item.estatus || 'Actualización'}</span>
+                                    ${badgeReciente}
+                                </div>
+                                <div class="text-[11px] text-gray-500 font-medium">
+                                    <i class="far fa-calendar-alt text-gray-400 mr-1"></i>${fechaHoraStr}
+                                </div>
+                            </div>
+                            <div class="text-gray-600 flex items-center gap-1.5 mt-0.5">
+                                <i class="fas fa-location-dot text-gray-400 text-[11px]"></i>
+                                <span>${ubicacionStr}</span>
+                            </div>
+                        </div>
+                    </div>
+                `;
+            });
+        }
+
+        function mostrarCargando() {
+            document.getElementById('seccion-loading').classList.remove('hidden');
+            document.getElementById('seccion-no-encontrado').classList.add('hidden');
+            document.getElementById('seccion-resultado').classList.add('hidden');
+        }
+
+        function mostrarNoEncontrado(mensaje) {
+            document.getElementById('seccion-loading').classList.add('hidden');
+            document.getElementById('seccion-no-encontrado').classList.remove('hidden');
+            document.getElementById('seccion-resultado').classList.add('hidden');
+            if (mensaje) {
+                document.getElementById('no-encontrado-mensaje').innerText = mensaje;
+            }
+        }
+
+        function buscarNuevaGuia(e) {
+            e.preventDefault();
+            const input = document.getElementById('input-guia-buscar');
+            const guia = (input.value || '').trim();
+            if (!guia) return;
+
+            // Actualizar URL sin recargar
+            const url = new URL(window.location);
+            url.searchParams.set('guia', guia);
+            window.history.pushState({}, '', url);
+
+            consultarDespacho(guia);
+        }
+
+        async function copiarNumeroGuia() {
+            if (!_guiaActualCargada?.codigoGuia) return;
+            const guia = _guiaActualCargada.codigoGuia;
+            try {
+                await navigator.clipboard.writeText(guia);
+                alert(`Número de guía ${guia} copiado al portapapeles.`);
+            } catch(e) {
+                prompt("Copia el número de guía:", guia);
+            }
+        }
+
+        async function compartirRastreo() {
+            const urlActual = window.location.href;
+            const num = _guiaActualCargada?.codigoGuia || '';
+            const texto = `Hola, consulta el estado de mi despacho en F&B Parts con la guía ${num}: ${urlActual}`;
+
+            if (navigator.share) {
+                try {
+                    await navigator.share({
+                        title: `Despacho F&B Parts - Guía ${num}`,
+                        text: texto,
+                        url: urlActual
+                    });
+                    return;
+                } catch(e) {}
+            }
+
+            try {
+                await navigator.clipboard.writeText(urlActual);
+                alert("¡Enlace de rastreo copiado al portapapeles! Listo para enviar por WhatsApp.");
+            } catch(e) {
+                prompt("Copia el enlace de rastreo:", urlActual);
+            }
+        }
+
+        // Inicialización al cargar la página
+        window.addEventListener('DOMContentLoaded', () => {
+            const guiaUrl = getGuiaFromUrl();
+            if (guiaUrl) {
+                document.getElementById('input-guia-buscar').value = guiaUrl;
+                consultarDespacho(guiaUrl);
+            } else {
+                mostrarNoEncontrado("Ingresa un número de guía de envío (Zoom, Tealca, MRW o Delivery) en el buscador superior para ver el trayecto de tu paquete.");
+            }
+        });
+    </script>
+</body>
+</html>

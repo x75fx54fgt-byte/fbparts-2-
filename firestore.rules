@@ -28,8 +28,8 @@ service cloud.firestore {
     // 6. pedidos / envios:
     //    - Pedidos de compra web y logística de despacho
     //
-    // 7. rutas_puntos / choferes_gps:
-    //    - Puntos de entrega y coordenadas GPS en tiempo real
+    // 7. rutas_puntos / choferes_gps / tracking_publico:
+    //    - Puntos de entrega, coordenadas GPS en tiempo real y espejo público sanitizado de rastreo de encomiendas
     //
     // 8. reventas_gastos / reventas:
     //    - Control de reventas, intermediarios, comisiones y cierre mensual
@@ -133,6 +133,16 @@ service cloud.firestore {
       allow read, write: if true;
     }
 
+    // Espejo público y sanitizado de rastreo de encomiendas (Zoom, Tealca, Delivery, MRW)
+    // - Permite consulta pública a clientes sin autenticación desde rastreo.html
+    // - Creación y actualización habilitadas para sincronización desde la Extensión de Chrome vía REST API
+    // - Eliminación restringida únicamente a personal administrativo autenticado
+    match /tracking_publico/{codigoGuia} {
+      allow read: if true;
+      allow create, update: if true;
+      allow delete: if isAuthenticated();
+    }
+
     // ==========================================
     // 4. MÓDULO DE REVENTAS Y CIERRE MENSUAL
     // ==========================================
@@ -190,6 +200,11 @@ service cloud.firestore {
     }
 
     match /ai_copilot_sessions/{sessionId} {
+      allow read, write: if isAuthenticated();
+    }
+
+    // Tokens de notificaciones Web Push (PWA iPhone / Admin)
+    match /fcm_tokens/{tokenId} {
       allow read, write: if isAuthenticated();
     }
 

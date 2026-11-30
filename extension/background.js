@@ -294,6 +294,96 @@ async function actualizarPedidoFirestore(docId, camposActualizados, fieldPaths) 
     }
 }
 
+/**
+ * Guarda o actualiza un documento sanitizado en la colección `tracking_publico/{codigoGuia}`
+ * Protección estricta de privacidad: NUNCA incluye teléfono, dirección exacta ni precios.
+ */
+async function sincronizarTrackingPublico({ codigoGuia, pedido, carrier, normalizado, datosEstructurados }) {
+    if (!codigoGuia) return false;
+    try {
+        const guiaLimpia = encodeURIComponent(String(codigoGuia).trim());
+        const url = `${FIRESTORE_BASE_URL}/tracking_publico/${guiaLimpia}?key=${FIREBASE_CONFIG.apiKey}`;
+
+        const carrierNombre = carrier?.nombre || (typeof carrier === 'string' ? carrier : 'Encomienda');
+        let courierTipo = 'ENCOMIENDA';
+        const cLower = carrierNombre.toLowerCase();
+        if (cLower.includes('zoom')) courierTipo = 'ZOOM';
+        else if (cLower.includes('tealca')) courierTipo = 'TEALCA';
+        else if (cLower.includes('motorizado') || cLower.includes('delivery')) courierTipo = 'DELIVERY CARACAS';
+        else if (cLower.includes('mrw')) courierTipo = 'MRW';
+        else if (cLower.includes('handling')) courierTipo = 'HANDLING';
+        else if (cLower.includes('intercargo')) courierTipo = 'INTERCARGO';
+        else if (cLower.includes('rlu')) courierTipo = 'RLU CARGO';
+        else if (cLower.includes('dhl')) courierTipo = 'DHL';
+        else if (cLower.includes('ups')) courierTipo = 'UPS';
+
+        let clienteSanitizado = 'Cliente F&B';
+        if (pedido?.cliente) {
+            const parts = pedido.cliente.trim().split(/\s+/);
+            if (parts.length >= 2) {
+                clienteSanitizado = `${parts[0]} ${parts[1][0]}.`;
+            } else {
+                clienteSanitizado = parts[0];
+            }
+        }
+
+        let estadoClave = 'en_transito';
+        const estatusEstandar = (datosEstructurados?.estadoEstandar || normalizado?.estado || '').toUpperCase();
+        const estatusCodigo = (datosEstructurados?.estado || '').toLowerCase();
+
+        if (estatusCodigo === 'entregado' || estatusEstandar === ESTADOS_ESTANDAR.ENTREGADO) {
+            estadoClave = 'entregado';
+        } else if (estatusCodigo === 'en_sucursal' || estatusEstandar === ESTADOS_ESTANDAR.LISTO_RETIRO) {
+            estadoClave = 'en_sucursal';
+        } else if (estatusCodigo === 'en_origen' || estatusEstandar === 'EN_ORIGEN') {
+            estadoClave = 'en_origen';
+        } else {
+            estadoClave = 'en_transito';
+        }
+
+        const movimientos = (datosEstructurados?.historialMovimientos && datosEstructurados.historialMovimientos.length > 0)
+            ? datosEstructurados.historialMovimientos
+            : (normalizado?.historialMovimientos || []);
+
+        const docPublico = {
+            codigoGuia: String(codigoGuia).trim(),
+            ordenId: pedido?.nro || pedido?.id || '',
+            pedidoId: pedido?.id || '',
+            courier: courierTipo,
+            agencia: carrierNombre,
+            cliente: clienteSanitizado,
+            estadoActual: estadoClave,
+            estadoTexto: datosEstructurados?.resumen || normalizado?.resumen || normalizado?.detalle || 'En tránsito hacia destino',
+            fechaEmision: pedido?.fecha || new Date().toLocaleDateString('es-VE'),
+            fechaActualizacion: new Date().toISOString(),
+            ciudadDestino: datosEstructurados?.ciudad || pedido?.rutasMotorizado || '',
+            urlOficial: carrier ? construirUrlRastreo(carrier, codigoGuia) : '',
+            historialMovimientos: movimientos
+        };
+
+        const fields = {};
+        for (const [k, v] of Object.entries(docPublico)) {
+            fields[k] = toFirestoreValue(v);
+        }
+
+        const resp = await fetch(url, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ fields })
+        });
+
+        if (!resp.ok) {
+            console.warn(`[Tracking Público] Aviso actualizando tracking_publico/${codigoGuia}:`, resp.status);
+            return false;
+        }
+        console.log(`✅ [Tracking Público] Sincronizado tracking_publico/${codigoGuia} (${estadoClave})`);
+        return true;
+    } catch (e) {
+        console.warn(`[Tracking Público] Error sincronizando ${codigoGuia}:`, e.message);
+        return false;
+    }
+}
+
 // =========================================================================
 // 2. MOTOR HÍBRIDO DE RASTREO CON TIMEOUT PROTEGIDO Y CIERRE SEGURO
 // =========================================================================
@@ -511,9 +601,51 @@ async function consultarGuiaViaTab(carrier, numeroGuia) {
                                 const txtLow = txt.toLowerCase();
                                 const coincide = keywords.some(k => txtLow.includes(k));
                                 if (coincide && txt.length > 40) {
+                                    // Extraer historial de movimientos de Zoom
+                                    const movs = [];
+                                    try {
+                                        const tables = Array.from(document.querySelectorAll('table'));
+                                        let tZoom = null;
+                                        for (const t of tables) {
+                                            const tUpper = t.innerText.toUpperCase();
+                                            if ((tUpper.includes('FECHA') || tUpper.includes('PASO') || tUpper.includes('HORA')) &&
+                                                (tUpper.includes('ESTATUS') || tUpper.includes('DESCRIPCI') || tUpper.includes('EVENTO') || tUpper.includes('UBICACI'))) {
+                                                tZoom = t;
+                                                break;
+                                            }
+                                        }
+                                        if (tZoom) {
+                                            const rows = Array.from(tZoom.querySelectorAll('tr')).filter(r => r.querySelectorAll('td').length >= 3);
+                                            rows.forEach((r, idx) => {
+                                                const tds = Array.from(r.querySelectorAll('td')).map(td => td.innerText.trim());
+                                                let fecha = '', hora = '', estatus = '', ubicacion = '', oficina = '';
+                                                tds.forEach(val => {
+                                                    if (/\d{2}[\/\-]\d{2}[\/\-]\d{4}/.test(val) && !fecha) fecha = val;
+                                                    else if (/\d{1,2}:\d{2}/.test(val) && !hora) hora = val;
+                                                    else if (/ENTREGAD|TRANSIT|TAQUILLA|OFICINA|RECIBID|RETIRAD|RUTA|REPARTO/i.test(val) && !estatus) estatus = val;
+                                                    else if (/CARACAS|VALENCIA|MARACAY|BARQUISIMETO|MARACAIBO|PUERTO|SAN|LA /i.test(val) && !ubicacion) ubicacion = val;
+                                                });
+                                                if (!estatus && tds.length >= 3) estatus = tds[2];
+                                                if (!ubicacion && tds.length >= 4) ubicacion = tds[3];
+                                                if (!oficina && tds.length >= 5) oficina = tds[4];
+                                                if (estatus || fecha) {
+                                                    movs.push({
+                                                        paso: idx + 1,
+                                                        fecha: fecha || '',
+                                                        hora: hora || '',
+                                                        estatus: estatus || 'Movimiento registrado',
+                                                        ubicacion: ubicacion || '',
+                                                        oficina: oficina || ''
+                                                    });
+                                                }
+                                            });
+                                        }
+                                    } catch (eM) {}
+
                                     return {
                                         exito: true,
                                         texto: txt,
+                                        historialMovimientos: movs,
                                         url: window.location.href
                                     };
                                 }
@@ -528,6 +660,7 @@ async function consultarGuiaViaTab(carrier, numeroGuia) {
                         return {
                             exito: true,
                             texto: bodyTxt,
+                            historialMovimientos: [],
                             url: window.location.href
                         };
                     }
@@ -536,6 +669,7 @@ async function consultarGuiaViaTab(carrier, numeroGuia) {
                     return {
                         exito: false,
                         texto: '',
+                        historialMovimientos: [],
                         error: 'Sin respuesta en ZOOMTrack'
                     };
                 },
@@ -546,7 +680,11 @@ async function consultarGuiaViaTab(carrier, numeroGuia) {
             if (resZoom) {
                 return {
                     exito: Boolean(resZoom.exito),
+                    carrier: 'zoom',
                     texto: resZoom.texto || '',
+                    datosZoom: {
+                        historialMovimientos: resZoom.historialMovimientos || []
+                    },
                     error: resZoom.error || '',
                     url: resZoom.url || url
                 };
@@ -554,7 +692,264 @@ async function consultarGuiaViaTab(carrier, numeroGuia) {
             return { exito: false, texto: '', error: 'Sin respuesta en ZOOMTrack', url };
         }
 
-        // 2. CASO GENÉRICO PARA OTRAS AGENCIAS
+        // 2. CASO ESPECIAL TEALCA: Interacción precisa y extracción estricta de la tabla ESTATUS GUÍA
+        // REGLA CRÍTICA: Prohibido buscar "Entregado" en document.body.innerText global (la leyenda fija causa falsos positivos)
+        if (carrier.id === 'tealca') {
+            const injectionTealca = await chrome.scripting.executeScript({
+                target: { tabId: tab.id },
+                func: async (numGuia) => {
+                    const inputSelectors = [
+                        "#inputSearchTraking",
+                        "input[name='numberTracking']",
+                        "#busqueda",
+                        "input#numero_guia",
+                        "input[placeholder*='guia' i]",
+                        "input[type='search']",
+                        "input[type='text']"
+                    ];
+
+                    let input = null;
+                    for (const sel of inputSelectors) {
+                        const el = document.querySelector(sel);
+                        if (el && el.offsetParent !== null) {
+                            input = el;
+                            break;
+                        }
+                    }
+                    if (!input) input = document.querySelector("input[name='numberTracking'], input#inputSearchTraking");
+
+                    if (input) {
+                        input.focus();
+                        try {
+                            const nativeSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
+                            if (nativeSetter) {
+                                nativeSetter.call(input, numGuia);
+                            } else {
+                                input.value = numGuia;
+                            }
+                        } catch (e) {
+                            input.value = numGuia;
+                        }
+                        input.dispatchEvent(new Event('input', { bubbles: true }));
+                        input.dispatchEvent(new Event('change', { bubbles: true }));
+
+                        await new Promise(r => setTimeout(r, 200));
+
+                        let btn = document.getElementById('submitSearchTraking') ||
+                                  document.querySelector("button[type='submit'], input[type='submit'], #btnRastrear");
+                        if (btn) {
+                            btn.click();
+                        } else {
+                            const form = input.closest('form');
+                            if (form && typeof form.requestSubmit === 'function') form.requestSubmit();
+                            else if (form) form.submit();
+                        }
+                    }
+
+                    const startTime = Date.now();
+                    const timeoutMs = 8500;
+                    let contenedor = null;
+
+                    while (Date.now() - startTime < timeoutMs) {
+                        await new Promise(r => setTimeout(r, 500));
+                        contenedor = document.getElementById('resultDataTraking') ||
+                                     document.querySelector('.tracking-table, .tracking-table-responsive')?.parentElement;
+                        if (contenedor) {
+                            const filasD = contenedor.querySelectorAll('.tracking-table .tracking-row');
+                            const filasM = contenedor.querySelectorAll('.tracking-table-responsive');
+                            const errorEl = contenedor.querySelector('.tracking-error-message, .error-content');
+                            if (filasD.length > 0 || filasM.length > 0 || (errorEl && errorEl.innerText.trim().length > 0)) {
+                                break;
+                            }
+                        }
+                    }
+
+                    if (!contenedor) {
+                        return { exito: false, texto: '', error: 'No cargó el contenedor de Tealca' };
+                    }
+
+                    const errorEl = contenedor.querySelector('.tracking-error-message, .error-content');
+                    if (errorEl && errorEl.innerText.trim().length > 0) {
+                        return {
+                            exito: true,
+                            noExiste: true,
+                            texto: errorEl.innerText.trim(),
+                            error: 'Guía no registrada o sin resultados en Tealca'
+                        };
+                    }
+
+                    const filasDesktop = Array.from(contenedor.querySelectorAll('.tracking-table .tracking-row'));
+                    const filasMobile = Array.from(contenedor.querySelectorAll('.tracking-table-responsive'));
+                    const detallesTracking = Array.from(contenedor.querySelectorAll('.tracking-status-detail'));
+                    const filasExtraidas = [];
+
+                    if (filasDesktop.length > 0) {
+                        filasDesktop.forEach((row, idx) => {
+                            const colCodigo = (row.querySelector('.tracking-code')?.innerText || '').trim();
+                            const colEstado = (row.querySelector('.tracking-state')?.innerText || '').trim();
+                            const colCiudad = (row.querySelector('.tracking-city')?.innerText || '').trim();
+                            const colZona = (row.querySelector('.tracking-source-name')?.innerText || '').trim();
+                            const colEstatusEl = row.querySelector('.tracking-status .texto') || row.querySelector('.tracking-status');
+                            const colEstatus = (colEstatusEl ? colEstatusEl.innerText : '').trim();
+
+                            if (colCodigo || colEstatus || colCiudad) {
+                                filasExtraidas.push({
+                                    codigo: colCodigo,
+                                    estado: colEstado,
+                                    ciudad: colCiudad,
+                                    zona: colZona,
+                                    estatus: colEstatus,
+                                    rawIndex: idx
+                                });
+                            }
+                        });
+                    } else if (filasMobile.length > 0) {
+                        filasMobile.forEach((card, idx) => {
+                            const campos = Array.from(card.querySelectorAll('.campos-responsive .camp')).map(c => c.innerText.trim().toUpperCase());
+                            const valores = Array.from(card.querySelectorAll('.valor-responsive .val'));
+
+                            let colCodigo = '', colEstado = '', colCiudad = '', colZona = '', colEstatus = '';
+                            campos.forEach((campo, cIdx) => {
+                                const valEl = valores[cIdx];
+                                const valTxt = (valEl ? (valEl.querySelector('.texto')?.innerText || valEl.innerText) : '').trim();
+                                if (campo.includes('CÓDIGO') || campo.includes('CODIGO')) colCodigo = valTxt;
+                                else if (campo.includes('ESTADO')) colEstado = valTxt;
+                                else if (campo.includes('CIUDAD')) colCiudad = valTxt;
+                                else if (campo.includes('ZONA')) colZona = valTxt;
+                                else if (campo.includes('ESTATUS')) colEstatus = valTxt;
+                            });
+
+                            if (!colEstatus && valores.length >= 5) {
+                                colCodigo = valores[0]?.innerText.trim() || '';
+                                colEstado = valores[1]?.innerText.trim() || '';
+                                colCiudad = valores[2]?.innerText.trim() || '';
+                                colZona = valores[3]?.innerText.trim() || '';
+                                colEstatus = (valores[4]?.querySelector('.texto')?.innerText || valores[4]?.innerText || '').trim();
+                            }
+
+                            if (colCodigo || colEstatus || colCiudad) {
+                                filasExtraidas.push({
+                                    codigo: colCodigo,
+                                    estado: colEstado,
+                                    ciudad: colCiudad,
+                                    zona: colZona,
+                                    estatus: colEstatus,
+                                    rawIndex: idx
+                                });
+                            }
+                        });
+                    }
+
+                    if (filasExtraidas.length === 0) {
+                        return { exito: false, texto: '', error: 'Sin filas en la tabla de Tealca' };
+                    }
+
+                    const eventosDetallados = [];
+                    detallesTracking.forEach((det) => {
+                        const items = Array.from(det.querySelectorAll('.rastreo-detalle, .flex-detalle, .flex-detalle-first, .flex-detalle-last, .flex-one'));
+                        items.forEach((item, pIdx) => {
+                            const statusTxt = (item.querySelector('.text-color')?.innerText || '').trim();
+                            const descTxt = (item.querySelector('.text-description')?.innerText || '').trim();
+                            let fecha = '';
+                            let desc = descTxt;
+                            const parts = descTxt.split(/\s*-\s*/);
+                            if (parts.length >= 2 && /\d{2}[\/\-]\d{2}[\/\-]\d{4}/.test(parts[0])) {
+                                fecha = parts[0].trim();
+                                desc = parts.slice(1).join(' - ').trim();
+                            }
+                            if (statusTxt || descTxt) {
+                                eventosDetallados.push({
+                                    paso: pIdx + 1,
+                                    fecha: fecha,
+                                    hora: '',
+                                    estatus: statusTxt || 'Movimiento',
+                                    ubicacion: desc || '',
+                                    oficina: ''
+                                });
+                            }
+                        });
+                    });
+
+                    let filaSel = filasExtraidas[filasExtraidas.length - 1];
+                    if (numGuia) {
+                        const m = filasExtraidas.find(f => (f.codigo || '').toLowerCase().includes(numGuia.toLowerCase()));
+                        if (m) filaSel = m;
+                    }
+
+                    const estatusCol = (filaSel.estatus || '').trim().toUpperCase();
+
+                    let estCodigo = 'en_transito';
+                    let estEstandar = 'EN_TRANSITO';
+                    let resTxt = `En tránsito (${filaSel.ciudad || 'Tealca'})`;
+
+                    if (estatusCol.includes('TIENDA') || estatusCol.includes('ORIGEN') || estatusCol.includes('RECIBIDO')) {
+                        estCodigo = 'en_origen';
+                        estEstandar = 'EN_ORIGEN';
+                        resTxt = `Recibido en agencia Tealca (${filaSel.zona || filaSel.ciudad || 'Origen'})`;
+                    } else if (estatusCol.includes('TRÁNSITO') || estatusCol.includes('TRANSITO') || estatusCol.includes('CAMINO')) {
+                        estCodigo = 'en_transito';
+                        estEstandar = 'EN_TRANSITO';
+                        resTxt = `En tránsito hacia destino (${filaSel.ciudad || 'En ruta'})`;
+                    } else if (estatusCol.includes('OFICINA DESTINO') || estatusCol.includes('DISPONIBLE') || estatusCol.includes('TAQUILLA')) {
+                        estCodigo = 'en_sucursal';
+                        estEstandar = 'LISTO_RETIRO';
+                        resTxt = `Disponible para retiro en taquilla/oficina destino (${filaSel.ciudad || filaSel.zona || 'Destino'})`;
+                    } else if (estatusCol.includes('ENTREGADO') || estatusCol.includes('ENTREGADA')) {
+                        estCodigo = 'entregado';
+                        estEstandar = 'ENTREGADO';
+                        resTxt = `Entregado al cliente (Confirmado por Tealca en ${filaSel.ciudad || 'Destino'})`;
+                    }
+
+                    let historialMovs = [];
+                    if (eventosDetallados.length > 0) {
+                        historialMovs = eventosDetallados;
+                    } else {
+                        filasExtraidas.forEach((f, idx) => {
+                            historialMovs.push({
+                                paso: idx + 1,
+                                fecha: new Date().toLocaleDateString('es-VE'),
+                                hora: '',
+                                estatus: f.estatus || 'Actualización de Estatus',
+                                ubicacion: [f.ciudad, f.estado].filter(Boolean).join(', ') || 'Sede Tealca',
+                                oficina: f.zona || ''
+                            });
+                        });
+                    }
+
+                    return {
+                        exito: true,
+                        carrier: 'tealca',
+                        datosTealca: {
+                            estado: estCodigo,
+                            estadoEstandar: estEstandar,
+                            resumen: resTxt,
+                            ciudad: filaSel.ciudad,
+                            zona: filaSel.zona,
+                            filas: filasExtraidas,
+                            historialMovimientos: historialMovs
+                        },
+                        texto: resTxt,
+                        url: window.location.href
+                    };
+                },
+                args: [numeroGuia]
+            });
+
+            const resT = injectionTealca && injectionTealca[0] && injectionTealca[0].result;
+            if (resT) {
+                return {
+                    exito: Boolean(resT.exito),
+                    carrier: 'tealca',
+                    datosTealca: resT.datosTealca || null,
+                    texto: resT.texto || '',
+                    error: resT.error || '',
+                    url: resT.url || url
+                };
+            }
+            return { exito: false, texto: '', error: 'Sin respuesta en Tealca', url };
+        }
+
+        // 3. CASO GENÉRICO PARA OTRAS AGENCIAS
         if (carrier.inputSelector && carrier.submitSelector) {
             try {
                 await chrome.scripting.executeScript({
@@ -658,6 +1053,39 @@ function parsearHtmlTrackingZoom(htmlRaw) {
     const regexEncabezado = /informaci[oó]n\s+del\s+env[ií]o/i;
     const matchEncabezado = limpio.search(regexEncabezado);
 
+    // Extraer historial de movimientos desde el HTML crudo
+    const historialMovimientos = [];
+    try {
+        const trMatches = htmlRaw.match(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi) || [];
+        let pCount = 1;
+        trMatches.forEach(tr => {
+            const tdMatches = tr.match(/<td\b[^>]*>([\s\S]*?)<\/td>/gi) || [];
+            if (tdMatches.length >= 3) {
+                const celdas = tdMatches.map(td => td.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim());
+                let f = '', h = '', e = '', u = '', o = '';
+                celdas.forEach(val => {
+                    if (/\d{2}[\/\-]\d{2}[\/\-]\d{4}/.test(val) && !f) f = val;
+                    else if (/\d{1,2}:\d{2}/.test(val) && !h) h = val;
+                    else if (/ENTREGAD|TRANSIT|TAQUILLA|OFICINA|RECIBID|RETIRAD|RUTA|REPARTO/i.test(val) && !e) e = val;
+                    else if (/CARACAS|VALENCIA|MARACAY|BARQUISIMETO|MARACAIBO|PUERTO|SAN|LA /i.test(val) && !u) u = val;
+                });
+                if (!e && celdas.length >= 3) e = celdas[2];
+                if (!u && celdas.length >= 4) u = celdas[3];
+                if (!o && celdas.length >= 5) o = celdas[4];
+                if (e || f) {
+                    historialMovimientos.push({
+                        paso: pCount++,
+                        fecha: f,
+                        hora: h,
+                        estatus: e,
+                        ubicacion: u,
+                        oficina: o
+                    });
+                }
+            }
+        });
+    } catch (eM) {}
+
     if (matchEncabezado !== -1) {
         // ¡Éxito! Contiene la información del envío. Se ignora cualquier mención a CleanTalk
         const seccionTracking = limpio.substring(matchEncabezado);
@@ -671,6 +1099,7 @@ function parsearHtmlTrackingZoom(htmlRaw) {
             return {
                 estado: ESTADOS_ESTANDAR.ENTREGADO,
                 resumen: detalle,
+                historialMovimientos,
                 bloqueoTemporal: false
             };
         }
@@ -680,6 +1109,7 @@ function parsearHtmlTrackingZoom(htmlRaw) {
             return {
                 estado: ESTADOS_ESTANDAR.NOVEDAD,
                 resumen: 'Novedad o retención detectada en Zoom',
+                historialMovimientos,
                 bloqueoTemporal: false
             };
         }
@@ -689,6 +1119,7 @@ function parsearHtmlTrackingZoom(htmlRaw) {
             return {
                 estado: ESTADOS_ESTANDAR.LISTO_RETIRO,
                 resumen: 'Disponible para retiro en oficina/taquilla destino Zoom',
+                historialMovimientos,
                 bloqueoTemporal: false
             };
         }
@@ -698,6 +1129,7 @@ function parsearHtmlTrackingZoom(htmlRaw) {
             return {
                 estado: ESTADOS_ESTANDAR.EN_TRANSITO,
                 resumen: 'En tránsito hacia destino (Zoom)',
+                historialMovimientos,
                 bloqueoTemporal: false
             };
         }
@@ -709,6 +1141,7 @@ function parsearHtmlTrackingZoom(htmlRaw) {
         return {
             estado: ESTADOS_ESTANDAR.VERIFICAR_MANUAL,
             resumen: resumenFallback.substring(0, 90) || 'Estatus recibido en Zoom',
+            historialMovimientos,
             bloqueoTemporal: false
         };
     }
@@ -1008,11 +1441,27 @@ export async function ejecutarRastreoSecuencial(forzar = false) {
                 if (_cancelarRastreo) break;
 
                 // 2. Normalizar el estatus
-                if (resultadoPortal && resultadoPortal.parsed) {
+                if (resultadoPortal && resultadoPortal.datosTealca) {
+                    normalizado = {
+                        estado: resultadoPortal.datosTealca.estadoEstandar || 'EN_TRANSITO',
+                        resumen: resultadoPortal.datosTealca.resumen || 'En tránsito (Tealca)',
+                        detalle: resultadoPortal.datosTealca.resumen || 'En tránsito (Tealca)',
+                        requiereCaptcha: false,
+                        confianza: 'alta'
+                    };
+                    tarea.guia.historialMovimientos = resultadoPortal.datosTealca.historialMovimientos || [];
+                    tarea.guia.estadoCodigo = resultadoPortal.datosTealca.estado;
+                } else if (resultadoPortal && resultadoPortal.parsed) {
                     normalizado = resultadoPortal.parsed;
+                    if (resultadoPortal.parsed.historialMovimientos) {
+                        tarea.guia.historialMovimientos = resultadoPortal.parsed.historialMovimientos;
+                    }
                     if (resultadoPortal.bloqueoTemporal) {
                         _zoomBloqueadoTemporal = true;
                     }
+                } else if (resultadoPortal && resultadoPortal.datosZoom) {
+                    normalizado = normalizarEstatus(resultadoPortal.texto);
+                    tarea.guia.historialMovimientos = resultadoPortal.datosZoom.historialMovimientos || [];
                 } else if (resultadoPortal && resultadoPortal.exito) {
                     normalizado = normalizarEstatus(resultadoPortal.texto);
                 } else {
@@ -1122,6 +1571,15 @@ export async function ejecutarRastreoSecuencial(forzar = false) {
 
             // 4. Guardar en Firestore
             await actualizarPedidoFirestore(tarea.pedido.id, camposActualizar, fieldPaths);
+
+            // Sincronizar espejo público sanitizado para clientes en tracking_publico/{codigoGuia}
+            await sincronizarTrackingPublico({
+                codigoGuia: numGuia,
+                pedido: tarea.pedido,
+                carrier,
+                normalizado,
+                datosEstructurados: resultadoPortal?.datosTealca || resultadoPortal?.datosZoom
+            });
 
             procesadas++;
 
@@ -1387,12 +1845,22 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     if (request.action === 'PROCESAR_RESULTADO_ASISTIDO' || request.tipo === 'PROCESAR_RESULTADO_ASISTIDO') {
         (async () => {
             try {
-                const { textoExtraido, guia, pedidoId, agencia } = request;
+                const { textoExtraido, datosEstructurados, guia, pedidoId, agencia } = request;
                 const tabId = sender?.tab?.id || request.tabId;
                 const carrier = detectarCarrier(agencia);
 
-                // Clasificar estatus de forma unificada y estricta
-                const normalizado = clasificarEstatus(textoExtraido);
+                // Clasificar estatus: priorizar datos estructurados si vienen de extractor especializado
+                let normalizado;
+                if (datosEstructurados && (datosEstructurados.estado || datosEstructurados.estadoEstandar)) {
+                    normalizado = {
+                        estado: datosEstructurados.estadoEstandar || datosEstructurados.estado,
+                        detalle: datosEstructurados.resumen || 'Estatus procesado',
+                        resumen: datosEstructurados.resumen || 'Estatus procesado',
+                        historialMovimientos: datosEstructurados.historialMovimientos || []
+                    };
+                } else {
+                    normalizado = clasificarEstatus(textoExtraido);
+                }
 
                 // 1. Obtener pedido desde Firestore
                 let ped = null;
@@ -1443,6 +1911,13 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
                     guiaEncontrada.ultimaRevision = new Date().toISOString();
                     guiaEncontrada.ultimoDetalleRastreo = `[Modo Asistido] ${normalizado.detalle || normalizado.resumen}`;
                     guiaEncontrada.urlRastreo = construirUrlRastreo(carrier, guia);
+
+                    if (datosEstructurados?.historialMovimientos && datosEstructurados.historialMovimientos.length > 0) {
+                        guiaEncontrada.historialMovimientos = datosEstructurados.historialMovimientos;
+                    }
+                    if (datosEstructurados?.estado) {
+                        guiaEncontrada.estadoCodigo = datosEstructurados.estado;
+                    }
 
                     if (normalizado.estado === ESTADOS_ESTANDAR.ENTREGADO) {
                         guiaEncontrada.entregado = true;
@@ -1504,6 +1979,15 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
                     }
 
                     await actualizarPedidoFirestore(ped.id, camposActualizar, fieldPaths);
+
+                    // Sincronizar espejo público sanitizado para clientes
+                    await sincronizarTrackingPublico({
+                        codigoGuia: guia,
+                        pedido: ped,
+                        carrier,
+                        normalizado,
+                        datosEstructurados
+                    });
                 }
 
                 // 2. Guardar en historial local con deduplicación estricta
