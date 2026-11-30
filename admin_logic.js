@@ -1517,10 +1517,13 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
                     let btnGuiaAccion = '';
                     const esRetiroLocal = ped.envio && ped.envio.toLowerCase().includes('retiro');
                     if (tieneGuiaAsignada) {
-                        btnGuiaAccion = `<button type="button" onclick="window.copiarMensajeGuiaPedido('${docId}')" style="background:#25D366; color:white; border:none; padding:8px 12px; border-radius:4px; cursor:pointer;" title="📲 Copiar Mensaje de Guía para WhatsApp"><i class="fab fa-whatsapp"></i></button>`;
+                        btnGuiaAccion = `
+                            <button type="button" onclick="window.copiarMensajeGuiaPedido('${docId}')" style="background:#25D366; color:white; border:none; padding:8px 12px; border-radius:4px; cursor:pointer;" title="📲 Copiar Mensaje de Guía para WhatsApp"><i class="fab fa-whatsapp"></i></button>
+                            <button type="button" onclick="window.copiarLinkRastreoPedido('${docId}', this)" style="background:#385723; color:white; border:none; padding:8px 12px; border-radius:4px; cursor:pointer;" title="🔗 Copiar Link de Rastreo F&B Parts"><i class="fas fa-link"></i></button>
+                        `;
                     } else if (!esRetiroLocal) {
                         btnGuiaAccion = `<button type="button" onclick="window.abrirAsignadorGuiaParaPedido('${docId}')" style="background:#d97706; color:white; border:none; padding:8px 12px; border-radius:4px; cursor:pointer;" title="📦 Asignar Guía con Foto o Manual"><i class="fas fa-barcode"></i></button>`;
-                    }
+                    }}
 
                     // Badge de cambio/devolución
                     const esCambio = ped.esCambio ? `<span style="background:#e67e22;color:#fff;padding:1px 6px;border-radius:4px;font-size:10px;font-weight:bold;display:inline-block;margin-bottom:3px;">🔁 ${ped.etiquetaCambio || 'CAMBIO'}</span><br>` : '';
@@ -3002,6 +3005,68 @@ REGLAS CRÍTICAS:
                    (destino && destino !== 'Dirección acordada' ? `📍 *Destino:* ${destino}\n\n` : `\n`) +
                    `Puede realizar el seguimiento en línea en la página oficial de la encomienda utilizando su número de guía.\n\n` +
                    `¡Muchas gracias por su confianza y preferencia! 🤝`;
+        };
+
+        /**
+         * Copia únicamente el enlace directo de rastreo F&B Parts (ideal para correo o WhatsApp)
+         */
+        window.copiarLinkRastreoPedido = async function(docId, btnEl) {
+            const ped = window.pedidosDBLocal ? window.pedidosDBLocal[docId] : null;
+            if (!ped) return;
+
+            let guiaPrincipal = '';
+            if (Array.isArray(ped.guiasEnvio) && ped.guiasEnvio.length > 0) {
+                guiaPrincipal = String(ped.guiasEnvio[0].numero || '').trim();
+            } else if (ped.tracking && ped.tracking.trim() !== '' && ped.tracking.trim() !== 'Pendiente') {
+                guiaPrincipal = ped.tracking.split(/[,;/]+/)[0].trim();
+            } else if (ped.ultimaGuiaAsignada) {
+                guiaPrincipal = String(ped.ultimaGuiaAsignada).trim();
+            } else if (ped.trackingMotorizado && ped.trackingMotorizado.trim() !== '' && ped.trackingMotorizado.trim() !== 'Pendiente') {
+                guiaPrincipal = ped.trackingMotorizado.split(/[,;/]+/)[0].trim();
+            }
+
+            if (!guiaPrincipal) {
+                alert("Este pedido aún no tiene un número de guía válido.");
+                return;
+            }
+
+            const url = `https://www.fybparts.com/rastreo.html?guia=${encodeURIComponent(guiaPrincipal)}`;
+
+            try {
+                await navigator.clipboard.writeText(url);
+            } catch (e) {
+                const temp = document.createElement('input');
+                temp.value = url;
+                document.body.appendChild(temp);
+                temp.select();
+                document.execCommand('copy');
+                document.body.removeChild(temp);
+            }
+
+            if (btnEl) {
+                const htmlOriginal = btnEl.innerHTML;
+                btnEl.innerHTML = '<i class="fas fa-check"></i>';
+                btnEl.style.background = '#15803d';
+                setTimeout(() => {
+                    btnEl.innerHTML = htmlOriginal;
+                    btnEl.style.background = '#385723';
+                }, 2000);
+            }
+
+            if (typeof Swal !== 'undefined') {
+                const Toast = Swal.mixin({
+                    toast: true,
+                    position: 'top-end',
+                    showConfirmButton: false,
+                    timer: 2500,
+                    timerProgressBar: true
+                });
+                Toast.fire({
+                    icon: 'success',
+                    title: '🔗 Link de rastreo copiado',
+                    text: url
+                });
+            }
         };
 
         /**
