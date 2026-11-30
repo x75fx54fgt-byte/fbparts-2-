@@ -1523,7 +1523,7 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
                         `;
                     } else if (!esRetiroLocal) {
                         btnGuiaAccion = `<button type="button" onclick="window.abrirAsignadorGuiaParaPedido('${docId}')" style="background:#d97706; color:white; border:none; padding:8px 12px; border-radius:4px; cursor:pointer;" title="📦 Asignar Guía con Foto o Manual"><i class="fas fa-barcode"></i></button>`;
-                    }}
+                    }
 
                     // Badge de cambio/devolución
                     const esCambio = ped.esCambio ? `<span style="background:#e67e22;color:#fff;padding:1px 6px;border-radius:4px;font-size:10px;font-weight:bold;display:inline-block;margin-bottom:3px;">🔁 ${ped.etiquetaCambio || 'CAMBIO'}</span><br>` : '';
