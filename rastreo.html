@@ -173,6 +173,27 @@
         <!-- CONTENIDO DEL RASTREO (TARJETAS) -->
         <div id="seccion-resultado" class="hidden space-y-4">
 
+            <!-- 0. SELECTOR MULTI-BULTO / MULTI-GUÍA (SOLO VISIBLE SI HAY 2+ GUÍAS) -->
+            <section id="seccion-multibulto" class="hidden bg-white rounded-2xl p-4 shadow-sm border-2 border-[#385723]/30">
+                <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+                    <div class="flex items-center gap-2">
+                        <span class="w-8 h-8 rounded-xl bg-[#385723] text-white flex items-center justify-center text-sm">
+                            <i class="fas fa-boxes-stacked"></i>
+                        </span>
+                        <div>
+                            <h2 class="font-oswald text-sm sm:text-base font-bold text-gray-900 uppercase leading-tight">
+                                Despacho Multi-Bulto (<span id="txt-total-bultos">0</span> Guías)
+                            </h2>
+                            <p class="text-[11px] text-gray-500">Toca cada bulto para ver su progreso y movimientos</p>
+                        </div>
+                    </div>
+                    <span id="badge-resumen-multibulto" class="text-[11px] font-bold px-2.5 py-1 rounded-full bg-emerald-50 text-[#385723] border border-emerald-200">
+                        0 de 0 entregados
+                    </span>
+                </div>
+                <div id="grid-selector-bultos" class="grid grid-cols-1 sm:grid-cols-2 gap-2"></div>
+            </section>
+
             <!-- 1. TARJETA PRINCIPAL DE DESPACHO -->
             <section class="bg-white rounded-2xl p-4 sm:p-5 shadow-sm border border-gray-200/80 relative overflow-hidden">
                 <!-- Barra de acento lateral -->
@@ -369,7 +390,6 @@
         </div>
     </footer>
 
-    <!-- LÓGICA DE RASTREO Y CONSULTA A FIRESTORE -->
     <script>
         const FIREBASE_CONFIG = {
             apiKey: "AIzaSyC9bOFYHL68yoksRU9G2dwLSxCfMrSW-ew",
@@ -378,8 +398,9 @@
         const FIRESTORE_BASE = `https://firestore.googleapis.com/v1/projects/${FIREBASE_CONFIG.projectId}/databases/(default)/documents`;
 
         let _guiaActualCargada = null;
+        let _listaGuiasDespacho = [];
+        let _indiceGuiaActiva = 0;
 
-        // Parser nativo de documentos REST de Firestore
         function parseFirestoreValue(val) {
             if (!val || typeof val !== 'object') return null;
             if ('stringValue' in val) return val.stringValue;
@@ -410,114 +431,238 @@
             return res;
         }
 
-        // Obtener parámetro de URL
-        function getGuiaFromUrl() {
-            const params = new URLSearchParams(window.location.search);
-            return (params.get('guia') || params.get('tracking') || params.get('id') || '').trim();
+        function sanitizarNombreCliente(nombre) {
+            if (!nombre) return 'Cliente F&B';
+            const p = String(nombre).trim().split(/\s+/);
+            return p.length >= 2 ? `${p[0]} ${p[1][0]}.` : p[0];
         }
 
-        // Consulta unificada: busca primero en tracking_publico/{guia}, si no existe consulta pedidos
-        async function consultarDespacho(codigoGuia) {
-            if (!codigoGuia) {
-                mostrarNoEncontrado("Ingresa un número de guía o código de despacho para consultar el estado de tu pedido.");
-                return;
-            }
+        function mapearEstadoClave(raw) {
+            const estLow = String(raw || '').toLowerCase();
+            if (estLow.includes('entregad')) return 'entregado';
+            if (estLow.includes('retiro') || estLow.includes('sucursal') || estLow.includes('taquilla') || estLow.includes('destino')) return 'en_sucursal';
+            if (estLow.includes('origen') || estLow.includes('tienda') || estLow.includes('recibido')) return 'en_origen';
+            return 'en_transito';
+        }
 
-            mostrarCargando();
-            const limpia = codigoGuia.trim();
+        function detectarCourierTexto(agencia) {
+            const aLow = String(agencia || '').toLowerCase();
+            if (aLow.includes('zoom')) return 'ZOOM';
+            if (aLow.includes('tealca')) return 'TEALCA';
+            if (aLow.includes('mrw')) return 'MRW';
+            if (aLow.includes('handling')) return 'HANDLING';
+            if (aLow.includes('intercargo')) return 'INTERCARGO';
+            if (aLow.includes('rlu')) return 'RLU CARGO';
+            if (aLow.includes('ups')) return 'UPS';
+            if (aLow.includes('dhl')) return 'DHL';
+            if (aLow.includes('motorizado') || aLow.includes('delivery')) return 'DELIVERY CARACAS';
+            return 'ENCOMIENDA';
+        }
 
+        // Busca una guía individual en tracking_publico y, si aún no está sincronizada, usa los datos del pedido
+        async function obtenerDetalleGuiaIndividual(codigoGuia, pedidoContexto = null, guiaItemPedido = null) {
+            const limpia = String(codigoGuia || '').trim();
             try {
-                // 1. Intentar consultar en tracking_publico/{codigoGuia}
                 const urlTracking = `${FIRESTORE_BASE}/tracking_publico/${encodeURIComponent(limpia)}?key=${FIREBASE_CONFIG.apiKey}`;
                 const respT = await fetch(urlTracking);
-
                 if (respT.ok) {
-                    const rawDoc = await respT.json();
-                    const docData = parseFirestoreDoc(rawDoc);
-                    if (docData) {
-                        renderizarDatosDespacho(docData);
-                        return;
+                    const docData = parseFirestoreDoc(await respT.json());
+                    if (docData) return docData;
+                }
+            } catch (e) {}
+
+            // Si tenemos el pedido en contexto, armar su ficha sanitizada al vuelo
+            if (pedidoContexto) {
+                const gItem = guiaItemPedido || (Array.isArray(pedidoContexto.guiasEnvio)
+                    ? pedidoContexto.guiasEnvio.find(g => String(g.numero || '').trim().toUpperCase() === limpia.toUpperCase())
+                    : null);
+                const agencia = gItem?.agencia || pedidoContexto.agenciaEnvio || pedidoContexto.envio || 'Encomienda';
+                const estadoRaw = gItem?.estadoRastreo || pedidoContexto.estado || 'EN_TRANSITO';
+                return {
+                    codigoGuia: limpia,
+                    ordenId: pedidoContexto.id,
+                    agencia,
+                    courier: detectarCourierTexto(agencia),
+                    cliente: sanitizarNombreCliente(pedidoContexto.cliente),
+                    estadoActual: mapearEstadoClave(estadoRaw),
+                    estadoTexto: gItem?.ultimoDetalleRastreo || `Despacho registrado vía ${agencia}`,
+                    fechaEmision: gItem?.fecha || pedidoContexto.fecha || new Date().toLocaleDateString('es-VE'),
+                    fechaActualizacion: gItem?.ultimaRevision || pedidoContexto.fechaActualizacionGuia || new Date().toISOString(),
+                    ciudadDestino: gItem?.ciudad || pedidoContexto.rutasMotorizado || 'Venezuela',
+                    historialMovimientos: gItem?.historialMovimientos || []
+                };
+            }
+
+            return null;
+        }
+
+        async function consultarDespacho(entrada) {
+            mostrarCargando();
+
+            const params = new URLSearchParams(window.location.search);
+            const pedidoIdParam = typeof entrada === 'object' ? entrada.pedidoId : (params.get('pedido') || '');
+            const rawGuiaParam = typeof entrada === 'string'
+                ? entrada
+                : (entrada?.guias || entrada?.guia || params.get('guias') || params.get('guia') || params.get('tracking') || params.get('id') || '');
+
+            try {
+                let resultados = [];
+
+                // MODO A: Enlace Multi-Guía por ID de Pedido (?pedido=...)
+                if (pedidoIdParam) {
+                    const urlPed = `${FIRESTORE_BASE}/pedidos/${encodeURIComponent(pedidoIdParam)}?key=${FIREBASE_CONFIG.apiKey}`;
+                    const respPed = await fetch(urlPed);
+                    if (respPed.ok) {
+                        const pedDoc = parseFirestoreDoc(await respPed.json());
+                        if (pedDoc) {
+                            const listaNumeros = [];
+                            const mapaItems = {};
+
+                            if (Array.isArray(pedDoc.guiasEnvio) && pedDoc.guiasEnvio.length > 0) {
+                                pedDoc.guiasEnvio.forEach(g => {
+                                    const num = String(g.numero || '').trim();
+                                    if (num && !listaNumeros.includes(num)) {
+                                        listaNumeros.push(num);
+                                        mapaItems[num] = g;
+                                    }
+                                });
+                            }
+                            if (pedDoc.tracking) {
+                                String(pedDoc.tracking).split(/[,;/]+/).forEach(part => {
+                                    const num = part.trim();
+                                    if (num && num !== 'Pendiente' && !listaNumeros.includes(num)) {
+                                        listaNumeros.push(num);
+                                    }
+                                });
+                            }
+
+                            if (listaNumeros.length > 0) {
+                                const promesas = listaNumeros.map(num => obtenerDetalleGuiaIndividual(num, pedDoc, mapaItems[num] || null));
+                                resultados = (await Promise.all(promesas)).filter(Boolean);
+                            }
+                        }
                     }
                 }
 
-                // 2. Fallback: Buscar en pedidos buscando coincidencias con tracking o guiasEnvio
-                const urlPedidos = `${FIRESTORE_BASE}/pedidos?pageSize=100&key=${FIREBASE_CONFIG.apiKey}`;
-                const respP = await fetch(urlPedidos);
+                // MODO B: Una o varias guías separadas por coma (?guia=123 o ?guias=123,456)
+                if (resultados.length === 0 && rawGuiaParam) {
+                    const codigos = String(rawGuiaParam).split(/[,;/]+/).map(s => s.trim()).filter(Boolean);
+                    if (codigos.length === 0) {
+                        mostrarNoEncontrado("Ingresa un número de guía o código de despacho para consultar el estado de tu pedido.");
+                        return;
+                    }
 
-                if (respP.ok) {
-                    const dataP = await respP.json();
-                    const docs = (dataP.documents || []).map(parseFirestoreDoc).filter(Boolean);
-
-                    const limpiaUpper = limpia.toUpperCase();
-                    const pedidoMatch = docs.find(p => {
-                        const t = String(p.tracking || '').toUpperCase();
-                        const tm = String(p.trackingMotorizado || '').toUpperCase();
-                        const id = String(p.id || '').toUpperCase();
-                        const nro = String(p.nro || '').toUpperCase();
-                        if (t === limpiaUpper || tm === limpiaUpper || id === limpiaUpper || nro === limpiaUpper) return true;
-                        if (Array.isArray(p.guiasEnvio)) {
-                            return p.guiasEnvio.some(g => String(g.numero || '').toUpperCase() === limpiaUpper);
+                    // Consultar pedidos una sola vez como respaldo por si alguna guía aún no está en tracking_publico
+                    let todosPedidos = [];
+                    try {
+                        const respP = await fetch(`${FIRESTORE_BASE}/pedidos?pageSize=100&key=${FIREBASE_CONFIG.apiKey}`);
+                        if (respP.ok) {
+                            const dataP = await respP.json();
+                            todosPedidos = (dataP.documents || []).map(parseFirestoreDoc).filter(Boolean);
                         }
-                        return false;
+                    } catch (e) {}
+
+                    const promesas = codigos.map(cod => {
+                        const codUp = cod.toUpperCase();
+                        const pedMatch = todosPedidos.find(p => {
+                            const t = String(p.tracking || '').toUpperCase().split(/[,;/]+/).map(s => s.trim());
+                            const tm = String(p.trackingMotorizado || '').toUpperCase();
+                            const id = String(p.id || '').toUpperCase();
+                            if (t.includes(codUp) || tm === codUp || id === codUp) return true;
+                            if (Array.isArray(p.guiasEnvio)) {
+                                return p.guiasEnvio.some(g => String(g.numero || '').trim().toUpperCase() === codUp);
+                            }
+                            return false;
+                        }) || null;
+
+                        return obtenerDetalleGuiaIndividual(cod, pedMatch);
                     });
 
-                    if (pedidoMatch) {
-                        // Construir objeto sanitizado al vuelo
-                        const guiaItem = Array.isArray(pedidoMatch.guiasEnvio) 
-                            ? pedidoMatch.guiasEnvio.find(g => String(g.numero || '').toUpperCase() === limpiaUpper)
-                            : null;
-
-                        let agencia = guiaItem?.agencia || pedidoMatch.agenciaEnvio || pedidoMatch.envio || 'Encomienda';
-                        let estadoRastreo = guiaItem?.estadoRastreo || pedidoMatch.estado || 'EN_TRANSITO';
-                        let historial = guiaItem?.historialMovimientos || [];
-
-                        // Mapear estado
-                        let estadoClave = 'en_transito';
-                        const estLow = String(estadoRastreo).toLowerCase();
-                        if (estLow.includes('entregad')) estadoClave = 'entregado';
-                        else if (estLow.includes('retiro') || estLow.includes('sucursal') || estLow.includes('taquilla') || estLow.includes('destino')) estadoClave = 'en_sucursal';
-                        else if (estLow.includes('origen') || estLow.includes('tienda') || estLow.includes('recibido')) estadoClave = 'en_origen';
-
-                        // Sanitizar nombre de cliente
-                        let cliSan = 'Cliente F&B';
-                        if (pedidoMatch.cliente) {
-                            const p = pedidoMatch.cliente.trim().split(/\s+/);
-                            cliSan = p.length >= 2 ? `${p[0]} ${p[1][0]}.` : p[0];
-                        }
-
-                        let courierTipo = 'ENCOMIENDA';
-                        const aLow = agencia.toLowerCase();
-                        if (aLow.includes('zoom')) courierTipo = 'ZOOM';
-                        else if (aLow.includes('tealca')) courierTipo = 'TEALCA';
-                        else if (aLow.includes('motorizado') || aLow.includes('delivery')) courierTipo = 'DELIVERY CARACAS';
-
-                        const fallbackData = {
-                            codigoGuia: guiaItem?.numero || pedidoMatch.tracking || pedidoMatch.trackingMotorizado || limpia,
-                            ordenId: pedidoMatch.id,
-                            agencia: agencia,
-                            courier: courierTipo,
-                            cliente: cliSan,
-                            estadoActual: estadoClave,
-                            estadoTexto: guiaItem?.ultimoDetalleRastreo || `Despacho en proceso vía ${agencia}`,
-                            fechaEmision: pedidoMatch.fecha || new Date().toLocaleDateString('es-VE'),
-                            fechaActualizacion: guiaItem?.ultimaRevision || new Date().toISOString(),
-                            ciudadDestino: pedidoMatch.rutasMotorizado || 'Venezuela',
-                            historialMovimientos: historial
-                        };
-
-                        renderizarDatosDespacho(fallbackData);
-                        return;
-                    }
+                    resultados = (await Promise.all(promesas)).filter(Boolean);
                 }
 
-                mostrarNoEncontrado(`No encontramos registros de despacho activos para la guía "${limpia}". Si el pedido fue generado en las últimas horas, es posible que el courier aún no haya emitido su primer reporte.`);
+                if (resultados.length === 0) {
+                    mostrarNoEncontrado(`No encontramos registros de despacho activos para "${rawGuiaParam || pedidoIdParam}". Si el pedido fue generado recientemente, el courier aún puede estar procesando el primer reporte.`);
+                    return;
+                }
+
+                _listaGuiasDespacho = resultados;
+                _indiceGuiaActiva = 0;
+
+                renderizarSelectorMultiBulto();
+                renderizarDatosDespacho(_listaGuiasDespacho[0]);
             } catch (err) {
                 console.error("Error consultando tracking:", err);
                 mostrarNoEncontrado("Ocurrió un error temporal al conectar con la base de datos logística. Por favor, reintenta en unos instantes.");
             }
         }
 
-        // Renderizado visual en el DOM
+        function renderizarSelectorMultiBulto() {
+            const seccionMulti = document.getElementById('seccion-multibulto');
+            const gridBultos = document.getElementById('grid-selector-bultos');
+            const txtTotal = document.getElementById('txt-total-bultos');
+            const badgeResumen = document.getElementById('badge-resumen-multibulto');
+
+            if (!seccionMulti || !gridBultos) return;
+
+            if (_listaGuiasDespacho.length <= 1) {
+                seccionMulti.classList.add('hidden');
+                return;
+            }
+
+            seccionMulti.classList.remove('hidden');
+            txtTotal.innerText = _listaGuiasDespacho.length;
+
+            const entregados = _listaGuiasDespacho.filter(g => g.estadoActual === 'entregado').length;
+            badgeResumen.innerText = `${entregados} de ${_listaGuiasDespacho.length} entregados`;
+
+            gridBultos.innerHTML = _listaGuiasDespacho.map((item, idx) => {
+                const activo = idx === _indiceGuiaActiva;
+                const est = item.estadoActual || 'en_transito';
+
+                let pillTexto = 'En Tránsito';
+                let pillClass = 'bg-blue-100 text-blue-800';
+                if (est === 'entregado') {
+                    pillTexto = 'Entregado';
+                    pillClass = 'bg-emerald-100 text-emerald-800';
+                } else if (est === 'en_sucursal') {
+                    pillTexto = 'En Sucursal';
+                    pillClass = 'bg-purple-100 text-purple-800';
+                } else if (est === 'en_origen') {
+                    pillTexto = 'Recibido';
+                    pillClass = 'bg-amber-100 text-amber-800';
+                }
+
+                const bordeCard = activo
+                    ? 'border-[#385723] bg-[#eef3f0] ring-2 ring-[#385723]/20'
+                    : 'border-gray-200 bg-gray-50/70 hover:bg-white';
+
+                return `
+                    <button type="button" onclick="window.seleccionarBultoDespacho(${idx})"
+                        class="text-left border-2 ${bordeCard} rounded-xl p-2.5 transition flex items-center justify-between gap-2">
+                        <div class="min-w-0">
+                            <div class="text-[10px] font-bold uppercase tracking-wider text-gray-500">
+                                Bulto #${idx + 1} • ${item.courier || item.agencia || 'Envío'}
+                            </div>
+                            <div class="font-oswald text-sm font-bold text-gray-900 truncate">
+                                ${item.codigoGuia}
+                            </div>
+                        </div>
+                        <span class="text-[10px] font-oswald font-bold uppercase px-2 py-0.5 rounded-lg flex-shrink-0 ${pillClass}">
+                            ${pillTexto}
+                        </span>
+                    </button>
+                `;
+            }).join('');
+        }
+
+        window.seleccionarBultoDespacho = function(indice) {
+            if (indice < 0 || indice >= _listaGuiasDespacho.length) return;
+            _indiceGuiaActiva = indice;
+            renderizarSelectorMultiBulto();
+            renderizarDatosDespacho(_listaGuiasDespacho[indice]);
+        };
+
         function renderizarDatosDespacho(data) {
             _guiaActualCargada = data;
 
@@ -527,9 +672,10 @@
 
             const guia = data.codigoGuia || 'S/N';
             document.getElementById('txt-numero-guia').innerText = guia;
-            document.getElementById('input-guia-buscar').value = guia;
+            if (_listaGuiasDespacho.length <= 1) {
+                document.getElementById('input-guia-buscar').value = guia;
+            }
 
-            // Courier y estética
             const courier = (data.courier || data.agencia || 'ENCOMIENDA').toUpperCase();
             const badgeCourier = document.getElementById('badge-courier');
             const txtCourier = document.getElementById('txt-courier-nombre');
@@ -550,7 +696,6 @@
                 bannerAcento.className = "absolute top-0 left-0 right-0 h-1.5 bg-[#385723]";
             }
 
-            // Datos secundarios
             document.getElementById('txt-cliente-nombre').innerText = data.cliente || 'Cliente F&B';
             document.getElementById('txt-fecha-emision').innerText = data.fechaEmision || 'Reciente';
             document.getElementById('txt-ciudad-destino').innerText = data.ciudadDestino || 'Venezuela';
@@ -566,17 +711,13 @@
                 document.getElementById('txt-fecha-actualizacion').innerText = 'Al día';
             }
 
-            // Resumen textual
             document.getElementById('txt-detalle-resumen').innerText = data.estadoTexto || 'Despacho activo en ruta hacia destino.';
 
-            // Configurar WhatsApp de soporte con número de guía
             const btnWs = document.getElementById('btn-whatsapp-soporte');
             if (btnWs) {
                 btnWs.href = `https://wa.me/584120161036?text=Hola%20F%26B%20Parts,%20tengo%20una%20consulta%20sobre%20mi%20despacho%20guia%20${encodeURIComponent(guia)}`;
             }
 
-            // Clasificación de la etapa (1 a 4)
-            // 'en_origen' -> 1, 'en_transito' -> 2, 'en_sucursal' -> 3, 'entregado' -> 4
             const estadoClave = (data.estadoActual || 'en_transito').toLowerCase();
             let pasoActivo = 2;
             let badgeTexto = 'EN TRÁNSITO';
@@ -615,7 +756,6 @@
             document.getElementById('txt-porcentaje-progreso').innerText = pctProgreso;
             document.getElementById('barra-progreso-fill').style.width = pctFill;
 
-            // Actualizar estilo visual de los 4 pasos
             for (let i = 1; i <= 4; i++) {
                 const node = document.getElementById(`step-${i}`);
                 if (!node) continue;
@@ -623,22 +763,18 @@
                 const label = node.querySelector('.step-label');
 
                 if (i < pasoActivo) {
-                    // Completado
                     circle.className = "step-circle w-10 h-10 rounded-full flex items-center justify-center font-bold text-sm bg-[#385723] text-white shadow-md ring-4 ring-[#eef3f0]";
                     circle.innerHTML = '<i class="fas fa-check"></i>';
                     label.className = "step-label font-oswald text-xs font-bold mt-2 text-[#385723] uppercase";
                 } else if (i === pasoActivo) {
-                    // Activo
                     circle.className = "step-circle w-10 h-10 rounded-full flex items-center justify-center font-bold text-sm bg-[#385723] text-white shadow-lg ring-4 ring-green-200 animate-pulse";
                     label.className = "step-label font-oswald text-xs font-bold mt-2 text-gray-900 uppercase underline decoration-2 decoration-[#385723]";
                 } else {
-                    // Pendiente
                     circle.className = "step-circle w-10 h-10 rounded-full flex items-center justify-center font-bold text-sm bg-gray-200 text-gray-400 ring-4 ring-white";
                     label.className = "step-label font-oswald text-xs font-medium mt-2 text-gray-400 uppercase";
                 }
             }
 
-            // Renderizar Historial de Movimientos en la Línea de Tiempo
             renderizarTimeline(data.historialMovimientos || [], data);
         }
 
@@ -649,7 +785,6 @@
 
             let lista = Array.isArray(movimientos) ? [...movimientos] : [];
 
-            // Si no hay movimientos detallados, creamos al menos el evento actual
             if (lista.length === 0) {
                 lista = [{
                     paso: 1,
@@ -663,8 +798,6 @@
 
             badgeTotal.innerText = `${lista.length} evento${lista.length === 1 ? '' : 's'}`;
 
-            // Ordenar con el movimiento más reciente arriba
-            // Si tienen fecha/paso, invertir si vienen en orden cronológico ascendente
             if (lista.length > 1 && lista[0].paso === 1 && lista[lista.length - 1].paso > 1) {
                 lista.reverse();
             }
@@ -687,7 +820,7 @@
                     iconBg = 'bg-amber-100 text-amber-700';
                 }
 
-                const badgeReciente = esMasReciente 
+                const badgeReciente = esMasReciente
                     ? `<span class="bg-[#385723] text-white text-[10px] font-oswald font-bold px-2 py-0.5 rounded-full uppercase tracking-wider ml-2 shadow-xs">🌟 Última Actualización</span>`
                     : '';
 
@@ -698,12 +831,10 @@
 
                 container.innerHTML += `
                     <div class="relative flex items-start gap-3">
-                        <!-- Icono en el nodo del timeline -->
                         <div class="absolute -left-10 mt-1 w-7 h-7 rounded-full ${iconBg} flex items-center justify-center text-xs font-bold shadow-xs z-10 ring-4 ring-white">
                             <i class="fas ${iconClass}"></i>
                         </div>
 
-                        <!-- Tarjeta de información del evento -->
                         <div class="flex-1 border ${cardBorder} rounded-xl p-3 text-xs transition hover:shadow-xs">
                             <div class="flex flex-wrap items-center justify-between gap-1 mb-1">
                                 <div class="font-oswald text-sm font-bold text-gray-900 uppercase flex items-center">
@@ -745,12 +876,13 @@
             const guia = (input.value || '').trim();
             if (!guia) return;
 
-            // Actualizar URL sin recargar
             const url = new URL(window.location);
+            url.searchParams.delete('pedido');
+            url.searchParams.delete('guias');
             url.searchParams.set('guia', guia);
             window.history.pushState({}, '', url);
 
-            consultarDespacho(guia);
+            consultarDespacho({ guia });
         }
 
         async function copiarNumeroGuia() {
@@ -767,12 +899,14 @@
         async function compartirRastreo() {
             const urlActual = window.location.href;
             const num = _guiaActualCargada?.codigoGuia || '';
-            const texto = `Hola, consulta el estado de mi despacho en F&B Parts con la guía ${num}: ${urlActual}`;
+            const texto = _listaGuiasDespacho.length > 1
+                ? `Hola, consulta el estado de tus ${_listaGuiasDespacho.length} bultos en F&B Parts aquí: ${urlActual}`
+                : `Hola, consulta el estado de tu despacho en F&B Parts con la guía ${num}: ${urlActual}`;
 
             if (navigator.share) {
                 try {
                     await navigator.share({
-                        title: `Despacho F&B Parts - Guía ${num}`,
+                        title: `Despacho F&B Parts`,
                         text: texto,
                         url: urlActual
                     });
@@ -782,20 +916,24 @@
 
             try {
                 await navigator.clipboard.writeText(urlActual);
-                alert("¡Enlace de rastreo copiado al portapapeles! Listo para enviar por WhatsApp.");
+                alert("¡Enlace de rastreo copiado al portapapeles! Listo para enviar por WhatsApp o correo.");
             } catch(e) {
                 prompt("Copia el enlace de rastreo:", urlActual);
             }
         }
 
-        // Inicialización al cargar la página
         window.addEventListener('DOMContentLoaded', () => {
-            const guiaUrl = getGuiaFromUrl();
-            if (guiaUrl) {
-                document.getElementById('input-guia-buscar').value = guiaUrl;
-                consultarDespacho(guiaUrl);
+            const params = new URLSearchParams(window.location.search);
+            const pedidoId = (params.get('pedido') || '').trim();
+            const guiasParam = (params.get('guias') || params.get('guia') || params.get('tracking') || params.get('id') || '').trim();
+
+            if (pedidoId || guiasParam) {
+                if (guiasParam && !guiasParam.includes(',')) {
+                    document.getElementById('input-guia-buscar').value = guiasParam;
+                }
+                consultarDespacho({ pedidoId, guias: guiasParam });
             } else {
-                mostrarNoEncontrado("Ingresa un número de guía de envío (Zoom, Tealca, MRW o Delivery) en el buscador superior para ver el trayecto de tu paquete.");
+                mostrarNoEncontrado("Ingresa uno o varios números de guía (separados por coma) en el buscador superior para ver el trayecto de tus paquetes.");
             }
         });
     </script>

@@ -3008,35 +3008,84 @@ REGLAS CRÍTICAS:
         };
 
         /**
-         * Copia únicamente el enlace directo de rastreo F&B Parts (ideal para correo o WhatsApp)
+         * Construye la URL de rastreo (individual si es 1 guía, o unificada Multi-Bulto si son varias)
          */
-        window.copiarLinkRastreoPedido = async function(docId, btnEl) {
-            const ped = window.pedidosDBLocal ? window.pedidosDBLocal[docId] : null;
-            if (!ped) return;
+        window.obtenerInfoLinkRastreo = function(docId, pedOverride = null) {
+            const ped = pedOverride || (window.pedidosDBLocal ? window.pedidosDBLocal[docId] : null);
+            if (!ped) return null;
 
-            let guiaPrincipal = '';
+            const guiasSet = new Set();
+            const invalidos = ['pendiente', 's/n', 'n/a', '-', '0', ''];
+
+            // 1. Revisar arreglo multi-bulto guiasEnvio
             if (Array.isArray(ped.guiasEnvio) && ped.guiasEnvio.length > 0) {
-                guiaPrincipal = String(ped.guiasEnvio[0].numero || '').trim();
-            } else if (ped.tracking && ped.tracking.trim() !== '' && ped.tracking.trim() !== 'Pendiente') {
-                guiaPrincipal = ped.tracking.split(/[,;/]+/)[0].trim();
-            } else if (ped.ultimaGuiaAsignada) {
-                guiaPrincipal = String(ped.ultimaGuiaAsignada).trim();
-            } else if (ped.trackingMotorizado && ped.trackingMotorizado.trim() !== '' && ped.trackingMotorizado.trim() !== 'Pendiente') {
-                guiaPrincipal = ped.trackingMotorizado.split(/[,;/]+/)[0].trim();
+                ped.guiasEnvio.forEach(g => {
+                    const num = String(g.numero || '').trim();
+                    if (num && !invalidos.includes(num.toLowerCase())) guiasSet.add(num);
+                });
             }
 
-            if (!guiaPrincipal) {
+            // 2. Revisar campo tracking (separado por comas, punto y coma o barras)
+            if (ped.tracking && typeof ped.tracking === 'string') {
+                ped.tracking.split(/[,;/]+/).forEach(part => {
+                    const num = part.trim();
+                    if (num && !invalidos.includes(num.toLowerCase())) guiasSet.add(num);
+                });
+            }
+
+            // 3. Fallback a ultimaGuiaAsignada o trackingMotorizado si no hay guías de encomienda
+            if (guiasSet.size === 0 && ped.ultimaGuiaAsignada) {
+                const num = String(ped.ultimaGuiaAsignada).trim();
+                if (num && !invalidos.includes(num.toLowerCase())) guiasSet.add(num);
+            }
+            if (guiasSet.size === 0 && ped.trackingMotorizado && typeof ped.trackingMotorizado === 'string') {
+                ped.trackingMotorizado.split(/[,;/]+/).forEach(part => {
+                    const num = part.trim();
+                    if (num && !invalidos.includes(num.toLowerCase())) guiasSet.add(num);
+                });
+            }
+
+            const guias = Array.from(guiasSet);
+            if (guias.length === 0) return null;
+
+            if (guias.length === 1) {
+                return {
+                    url: `https://www.fybparts.com/rastreo.html?guia=${encodeURIComponent(guias[0])}`,
+                    esMulti: false,
+                    totalGuias: 1,
+                    guias
+                };
+            }
+
+            // Si tiene múltiples guías, usa ?pedido=docId (y respalda con ?guias=...)
+            const idFinal = docId || ped.id || '';
+            const urlMulti = idFinal
+                ? `https://www.fybparts.com/rastreo.html?pedido=${encodeURIComponent(idFinal)}`
+                : `https://www.fybparts.com/rastreo.html?guias=${encodeURIComponent(guias.join(','))}`;
+
+            return {
+                url: urlMulti,
+                esMulti: true,
+                totalGuias: guias.length,
+                guias
+            };
+        };
+
+        /**
+         * Copia el enlace directo o Multi-Bulto de rastreo F&B Parts (ideal para correo o WhatsApp)
+         */
+        window.copiarLinkRastreoPedido = async function(docId, btnEl) {
+            const info = window.obtenerInfoLinkRastreo(docId);
+            if (!info) {
                 alert("Este pedido aún no tiene un número de guía válido.");
                 return;
             }
 
-            const url = `https://www.fybparts.com/rastreo.html?guia=${encodeURIComponent(guiaPrincipal)}`;
-
             try {
-                await navigator.clipboard.writeText(url);
+                await navigator.clipboard.writeText(info.url);
             } catch (e) {
                 const temp = document.createElement('input');
-                temp.value = url;
+                temp.value = info.url;
                 document.body.appendChild(temp);
                 temp.select();
                 document.execCommand('copy');
@@ -3058,13 +3107,15 @@ REGLAS CRÍTICAS:
                     toast: true,
                     position: 'top-end',
                     showConfirmButton: false,
-                    timer: 2500,
+                    timer: 2800,
                     timerProgressBar: true
                 });
                 Toast.fire({
                     icon: 'success',
-                    title: '🔗 Link de rastreo copiado',
-                    text: url
+                    title: info.esMulti
+                        ? `📦 Link Multi-Guía copiado (${info.totalGuias} bultos)`
+                        : '🔗 Link de rastreo copiado',
+                    text: info.url
                 });
             }
         };
