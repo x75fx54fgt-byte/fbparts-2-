@@ -164,7 +164,9 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
         window.cotizacionesDBLocal = {}; 
         window.importacionesDBLocal = {}; 
         window.productosDBLocal = {};
-        window.currentAdminDocId = null; 
+        window.currentAdminDocId = null;
+        window._pedidoOrigenFacturacionId = null;
+        window._filtroSoloSinFacturar = false; 
         
         let salesChartInstance = null; 
 
@@ -1290,9 +1292,135 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
             btn.innerHTML = "Registrar Pedido"; btn.disabled = false;
         };
 
+        /**
+         * Asegura que window.facturasDBLocal tenga datos antes de cruzar N/E
+         */
+        async function asegurarFacturasCargadas() {
+            if (window.facturasDBLocal && Object.keys(window.facturasDBLocal).length > 0) return;
+            try {
+                const snapFac = await getDocs(collection(db, "facturas"));
+                window.facturasDBLocal = window.facturasDBLocal || {};
+                snapFac.forEach(docSnap => {
+                    window.facturasDBLocal[docSnap.id] = docSnap.data();
+                });
+            } catch (eFac) {
+                console.warn("No se pudo precargar facturas para cruce:", eFac);
+            }
+        }
+
+        /**
+         * Busca una factura en window.facturasDBLocal por su número (nro)
+         */
+        function buscarFacturaPorNro(nroBuscado) {
+            const nroLimpio = String(nroBuscado || '').trim().toUpperCase();
+            if (!nroLimpio) return null;
+            const nroSinCeros = nroLimpio.replace(/^0+/, '') || nroLimpio;
+            const facturasMap = window.facturasDBLocal || {};
+
+            for (const [fId, fac] of Object.entries(facturasMap)) {
+                if (!fac || !fac.nro) continue;
+                const facNroUpper = String(fac.nro).trim().toUpperCase();
+                if (facNroUpper === nroLimpio) {
+                    return { id: fId, fac };
+                }
+            }
+            if (/^\d+$/.test(nroLimpio)) {
+                for (const [fId, fac] of Object.entries(facturasMap)) {
+                    if (!fac || !fac.nro) continue;
+                    const facNroUpper = String(fac.nro).trim().toUpperCase();
+                    const facSinCeros = facNroUpper.replace(/^0+/, '') || facNroUpper;
+                    if (/^\d+$/.test(facNroUpper) && facSinCeros === nroSinCeros) {
+                        return { id: fId, fac };
+                    }
+                }
+            }
+            return null;
+        }
+
+        /**
+         * Sincroniza campos actualizados de un pedido en las caches locales
+         */
+        function sincronizarCachePedidoFacturacion(docId, datos) {
+            if (!docId || !datos) return;
+            if (window.pedidosDBLocal && window.pedidosDBLocal[docId]) {
+                Object.assign(window.pedidosDBLocal[docId], datos);
+            }
+            if (Array.isArray(window._pedidosTodosCache)) {
+                const pedCache = window._pedidosTodosCache.find(p => p.id === docId);
+                if (pedCache) {
+                    Object.assign(pedCache, datos);
+                }
+            }
+        }
+
+        /**
+         * Resuelve si un pedido está facturado y su factura asociada cruzando por pedidoId, facturaDocId y nro
+         */
+        window.resolverNotaEntregaPedido = function(ped, docId) {
+            if (!ped) return { facturado: false, notaEntregaNro: '', facturaDocId: null, facturaObj: null };
+            const facturasMap = window.facturasDBLocal || {};
+            let facEncontrada = null;
+            let facDocIdEncontrada = null;
+
+            if (ped.facturaDocId && facturasMap[ped.facturaDocId]) {
+                facDocIdEncontrada = ped.facturaDocId;
+                facEncontrada = { id: facDocIdEncontrada, ...facturasMap[facDocIdEncontrada] };
+            }
+
+            if (!facEncontrada && docId) {
+                for (const [fId, fac] of Object.entries(facturasMap)) {
+                    if (fac && fac.pedidoId && fac.pedidoId === docId) {
+                        facDocIdEncontrada = fId;
+                        facEncontrada = { id: fId, ...fac };
+                        break;
+                    }
+                }
+            }
+
+            const nroGuardado = ped.notaEntregaNro ? String(ped.notaEntregaNro).trim() : '';
+            if (!facEncontrada && nroGuardado) {
+                const matchNro = buscarFacturaPorNro(nroGuardado);
+                if (matchNro) {
+                    facDocIdEncontrada = matchNro.id;
+                    facEncontrada = { id: matchNro.id, ...matchNro.fac };
+                }
+            }
+
+            if (ped.facturado === true && nroGuardado) {
+                return {
+                    facturado: true,
+                    notaEntregaNro: nroGuardado,
+                    facturaDocId: facDocIdEncontrada || ped.facturaDocId || null,
+                    facturaObj: facEncontrada
+                };
+            }
+
+            if (ped.facturado !== false && facEncontrada && facEncontrada.nro) {
+                return {
+                    facturado: true,
+                    notaEntregaNro: String(facEncontrada.nro).trim(),
+                    facturaDocId: facDocIdEncontrada,
+                    facturaObj: facEncontrada
+                };
+            }
+
+            return {
+                facturado: false,
+                notaEntregaNro: '',
+                facturaDocId: null,
+                facturaObj: null
+            };
+        };
+
         window.enviarPedidoAFacturacion = function(docId) {
             const ped = window.pedidosDBLocal[docId];
             if(!ped) return;
+
+            if (ped.facturado && ped.notaEntregaNro) {
+                const continuar = confirm(`⚠️ Este pedido ya tiene la Nota de Entrega #${ped.notaEntregaNro} asignada.\n\n¿Deseas generar otra Nota de Entrega para este mismo pedido?`);
+                if (!continuar) return;
+            }
+            window._pedidoOrigenFacturacionId = docId;
 
             const btnFacturacion = Array.from(document.querySelectorAll('.tab-btn')).find(b => b.textContent.includes('Facturación'));
             if(btnFacturacion) {
@@ -1373,6 +1501,9 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
                     });
                 }
 
+                // Precargar facturas si window.facturasDBLocal está vacío para cruzar N/E
+                await asegurarFacturasCargadas();
+
                 // Poblar selector de meses disponibles
                 const selectMes = document.getElementById('pedidos-mes-filtro');
                 if (selectMes && selectMes.options.length === 0) {
@@ -1432,15 +1563,31 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
                 const badgeSinGuia = document.getElementById('contador-sin-guia');
                 if (badgeSinGuia) badgeSinGuia.textContent = pedidosSinGuiaGlobal.length;
 
-                // Aplicar filtro rápido "Solo Sin Guía" si está activo
-                if (window._filtroSoloSinGuia) {
-                    pedidosFiltrados = pedidosFiltrados.filter(p => {
-                        const esRetiro = p.envio && p.envio.toLowerCase().includes('retiro');
-                        if (esRetiro) return false;
-                        const tieneGuia = (p.tracking && p.tracking.trim() !== '' && p.tracking.trim() !== 'Pendiente') ||
-                                          (p.trackingMotorizado && p.trackingMotorizado.trim() !== '' && p.trackingMotorizado.trim() !== 'Pendiente');
-                        return !tieneGuia;
-                    });
+                // Contador en tiempo real de pedidos sin facturar
+                const pedidosSinFacturarGlobal = (window._pedidosTodosCache || []).filter(p => {
+                    const infoNE = window.resolverNotaEntregaPedido(p, p.id);
+                    return !infoNE.facturado;
+                });
+                const badgeSinFacturar = document.getElementById('contador-sin-facturar');
+                if (badgeSinFacturar) badgeSinFacturar.textContent = pedidosSinFacturarGlobal.length;
+
+                // Aplicar filtros rápidos ("Sin Guía" / "Sin Facturar") o filtro de mes
+                if (window._filtroSoloSinGuia || window._filtroSoloSinFacturar) {
+                    if (window._filtroSoloSinGuia) {
+                        pedidosFiltrados = pedidosFiltrados.filter(p => {
+                            const esRetiro = p.envio && p.envio.toLowerCase().includes('retiro');
+                            if (esRetiro) return false;
+                            const tieneGuia = (p.tracking && p.tracking.trim() !== '' && p.tracking.trim() !== 'Pendiente') ||
+                                              (p.trackingMotorizado && p.trackingMotorizado.trim() !== '' && p.trackingMotorizado.trim() !== 'Pendiente');
+                            return !tieneGuia;
+                        });
+                    }
+                    if (window._filtroSoloSinFacturar) {
+                        pedidosFiltrados = pedidosFiltrados.filter(p => {
+                            const infoNE = window.resolverNotaEntregaPedido(p, p.id);
+                            return !infoNE.facturado;
+                        });
+                    }
                 } else if (filtroMes !== 'todos') {
                     pedidosFiltrados = pedidosFiltrados.filter(p => {
                         if (!p.fecha) return false;
@@ -1470,9 +1617,14 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
                 const contador = document.getElementById('pedidos-contador');
 
                 if (pedidosFiltrados.length === 0) {
-                    const msgVacio = window._filtroSoloSinGuia 
-                        ? '¡Excelente! No hay pedidos pendientes de guía en este momento.' 
-                        : 'No hay pedidos en este período.';
+                    let msgVacio = 'No hay pedidos en este período.';
+                    if (window._filtroSoloSinGuia && window._filtroSoloSinFacturar) {
+                        msgVacio = '¡Excelente! No hay pedidos pendientes de guía ni facturación en este momento.';
+                    } else if (window._filtroSoloSinFacturar) {
+                        msgVacio = '¡Excelente! Todos los pedidos han sido facturados.';
+                    } else if (window._filtroSoloSinGuia) {
+                        msgVacio = '¡Excelente! No hay pedidos pendientes de guía en este momento.';
+                    }
                     tbody.innerHTML = `<tr><td colspan="7" style="text-align: center; color: #64748b; padding: 20px;">${msgVacio}</td></tr>`;
                     if (contador) contador.textContent = '(0 pedidos)';
                     return;
@@ -1528,13 +1680,26 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
                     // Badge de cambio/devolución
                     const esCambio = ped.esCambio ? `<span style="background:#e67e22;color:#fff;padding:1px 6px;border-radius:4px;font-size:10px;font-weight:bold;display:inline-block;margin-bottom:3px;">🔁 ${ped.etiquetaCambio || 'CAMBIO'}</span><br>` : '';
 
+                    // Badge de Nota de Entrega (Facturado vs Sin Facturar)
+                    const infoNE = window.resolverNotaEntregaPedido(ped, docId);
+                    let badgeFacturacionHtml = '';
+                    if (infoNE.facturado && infoNE.notaEntregaNro) {
+                        const nroEsc = SecuritySanitizer.escapeHtml(infoNE.notaEntregaNro);
+                        badgeFacturacionHtml = `<button type="button" onclick="window.verNotaEntregaDePedido('${docId}')" style="margin-top:4px; display:inline-flex; align-items:center; gap:4px; background:#dcfce7; color:#166534; border:1px solid #86efac; padding:3px 7px; border-radius:4px; font-size:11px; font-weight:bold; cursor:pointer;" title="Ver o gestionar Nota de Entrega #${nroEsc}"><i class="fas fa-file-invoice"></i> N/E #${nroEsc}</button>`;
+                    } else {
+                        badgeFacturacionHtml = `<button type="button" onclick="window.vincularNotaEntregaManual('${docId}')" style="margin-top:4px; display:inline-flex; align-items:center; gap:4px; background:#f8fafc; color:#64748b; border:1px dashed #cbd5e1; padding:3px 7px; border-radius:4px; font-size:11px; font-weight:600; cursor:pointer;" title="Vincular Nota de Entrega o emitir nueva"><i class="fas fa-clock"></i> Sin facturar</button>`;
+                    }
+
                     tbody.innerHTML += `
                         <tr>
                             <td style="font-weight:bold; color:#5B8266; font-size:13px;">#${numOrden}</td>
                             <td>${ped.fecha || 'N/A'}</td>
                             <td><strong>${ped.cliente}</strong><br><span style="font-size:11px;color:#666;">${ped.email}</span></td>
                             <td><div style="font-size:12px; line-height:1.4;">${productosStr}</div></td>
-                            <td><strong>$${Number(ped.total || 0).toFixed(2)}</strong></td>
+                            <td>
+                                <strong>$${Number(ped.total || 0).toFixed(2)}</strong><br>
+                                ${badgeFacturacionHtml}
+                            </td>
                             <td>
                                 ${esCambio}
                                 <span class="badge-shipping">${ped.envio}</span><br>
@@ -1598,6 +1763,145 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
                 }
             }
             window.cargarPedidos();
+        };
+
+        /**
+         * Alterna el filtro rápido para ver solo pedidos pendientes por facturar (Sin Facturar)
+         */
+        window.toggleFiltroPedidosSinFacturar = function() {
+            window._filtroSoloSinFacturar = !window._filtroSoloSinFacturar;
+            const btn = document.getElementById('btn-filtro-sin-facturar');
+            if (btn) {
+                if (window._filtroSoloSinFacturar) {
+                    btn.style.background = '#334155';
+                    btn.style.color = '#ffffff';
+                    btn.style.borderColor = '#1e293b';
+                } else {
+                    btn.style.background = '#f8fafc';
+                    btn.style.color = '#475569';
+                    btn.style.borderColor = '#cbd5e1';
+                }
+            }
+            window.cargarPedidos();
+        };
+
+        /**
+         * Abre la Nota de Entrega vinculada a un pedido, o permite editar/revertir si fue manual sin registro digital
+         */
+        window.verNotaEntregaDePedido = async function(docId) {
+            const ped = window.pedidosDBLocal ? window.pedidosDBLocal[docId] : null;
+            if (!ped) {
+                alert("Pedido no encontrado.");
+                return;
+            }
+            await asegurarFacturasCargadas();
+            const infoNE = window.resolverNotaEntregaPedido(ped, docId);
+
+            if (infoNE.facturaObj) {
+                window.abrirVentanaFacturaExistente(infoNE.facturaObj, 'carta');
+                return;
+            }
+
+            const nroActual = infoNE.notaEntregaNro || ped.notaEntregaNro || '';
+            const entrada = prompt(
+                `📋 Nota de Entrega #${nroActual} (vinculada manualmente sin registro digital).\n\n` +
+                `• Escribe un nuevo número para corregirla (ej. 0635).\n` +
+                `• O déjalo VACÍO y pulsa Aceptar para revertir a "Sin facturar".`,
+                nroActual
+            );
+            if (entrada === null) return;
+
+            const nuevoNro = SecuritySanitizer.cleanText(entrada.trim(), 30);
+            try {
+                if (!nuevoNro) {
+                    const datosRevert = {
+                        facturado: false,
+                        notaEntregaNro: '',
+                        facturaDocId: null,
+                        fechaFacturacion: ''
+                    };
+                    await updateDoc(doc(db, "pedidos", docId), datosRevert);
+                    sincronizarCachePedidoFacturacion(docId, datosRevert);
+
+                    // Desvincular cualquier factura que apuntara a este pedidoId
+                    for (const [fId, fac] of Object.entries(window.facturasDBLocal || {})) {
+                        if (fac && fac.pedidoId === docId) {
+                            await updateDoc(doc(db, "facturas", fId), { pedidoId: null });
+                            fac.pedidoId = null;
+                        }
+                    }
+                    await window.cargarPedidos();
+                    return;
+                }
+
+                const matchFac = buscarFacturaPorNro(nuevoNro);
+                const datosAct = {
+                    facturado: true,
+                    notaEntregaNro: matchFac ? String(matchFac.fac.nro || nuevoNro).trim() : nuevoNro,
+                    facturaDocId: matchFac ? matchFac.id : null,
+                    fechaFacturacion: ped.fechaFacturacion || (matchFac?.fac?.fecha || new Date().toLocaleDateString('es-VE'))
+                };
+                await updateDoc(doc(db, "pedidos", docId), datosAct);
+                sincronizarCachePedidoFacturacion(docId, datosAct);
+
+                if (matchFac) {
+                    await updateDoc(doc(db, "facturas", matchFac.id), { pedidoId: docId });
+                    window.facturasDBLocal[matchFac.id].pedidoId = docId;
+                }
+                await window.cargarPedidos();
+            } catch (err) {
+                console.error("Error actualizando Nota de Entrega del pedido:", err);
+                alert("No se pudo actualizar la Nota de Entrega: " + err.message);
+            }
+        };
+
+        /**
+         * Permite vincular manualmente una Nota de Entrega ya emitida (ej. 0635) o abrir el facturador si se deja vacío
+         */
+        window.vincularNotaEntregaManual = async function(docId) {
+            const ped = window.pedidosDBLocal ? window.pedidosDBLocal[docId] : null;
+            if (!ped) {
+                alert("Pedido no encontrado.");
+                return;
+            }
+
+            const entrada = prompt(
+                `🧾 Vincular Nota de Entrega para ${ped.cliente || 'Cliente'}:\n\n` +
+                `• Escribe el número de una Nota de Entrega ya emitida (ej. 0635) para vincularla.\n` +
+                `• O déjalo VACÍO y pulsa Aceptar para ir a Facturación y emitirla ahora.`,
+                ''
+            );
+            if (entrada === null) return;
+
+            const nroIngresado = SecuritySanitizer.cleanText(entrada.trim(), 30);
+            if (!nroIngresado) {
+                window.enviarPedidoAFacturacion(docId);
+                return;
+            }
+
+            await asegurarFacturasCargadas();
+            const matchFac = buscarFacturaPorNro(nroIngresado);
+            const nroFinal = matchFac ? String(matchFac.fac.nro || nroIngresado).trim() : nroIngresado;
+
+            try {
+                const datosPed = {
+                    facturado: true,
+                    notaEntregaNro: nroFinal,
+                    facturaDocId: matchFac ? matchFac.id : null,
+                    fechaFacturacion: (matchFac?.fac?.fecha) || new Date().toLocaleDateString('es-VE')
+                };
+                await updateDoc(doc(db, "pedidos", docId), datosPed);
+                sincronizarCachePedidoFacturacion(docId, datosPed);
+
+                if (matchFac) {
+                    await updateDoc(doc(db, "facturas", matchFac.id), { pedidoId: docId });
+                    window.facturasDBLocal[matchFac.id].pedidoId = docId;
+                }
+                await window.cargarPedidos();
+            } catch (err) {
+                console.error("Error vinculando Nota de Entrega:", err);
+                alert("No se pudo vincular la Nota de Entrega: " + err.message);
+            }
         };
 
         /**
@@ -4059,6 +4363,7 @@ REGLAS CRÍTICAS:
         // 🚀 FACTURACIÓN Y COTIZACIONES
         // ==========================================
         window.seleccionarClienteFactura = function() {
+            window._pedidoOrigenFacturacionId = null;
             const clienteId = document.getElementById('fac-selector-clientes').value;
             if(clienteId && window.clientesDBLocal[clienteId]) {
                 const cli = window.clientesDBLocal[clienteId];
@@ -4710,20 +5015,38 @@ REGLAS CRÍTICAS:
             const simbolo = SecuritySanitizer.cleanText(monedaData[1], 10);
             const tasa = SecuritySanitizer.sanitizeAmount(document.getElementById('fac-tasa').value);
 
+            const pedidoOrigenId = window._pedidoOrigenFacturacionId || null;
+
             const objetoFactura = {
                 nro: nroFactura, fecha: fechaActual, cliente, rif, direccion, telefono,
                 items, subtotal, descuento, iva, total, moneda, simbolo, tasa, disponibilidad,
                 estatusComercial: "Pendiente", 
                 notaInterna: "",
                 notaCredito: "",
-                abonos: [] 
+                abonos: [],
+                pedidoId: pedidoOrigenId
             };
 
             const ventanaPDF = window.open('', '_blank');
             if(!ventanaPDF) { alert("⚠️ Tu navegador bloqueó la ventana de impresión."); return; }
 
             try {
-                await addDoc(collection(db, "facturas"), objetoFactura);
+                const docFacRef = await addDoc(collection(db, "facturas"), objetoFactura);
+                if (window.facturasDBLocal) {
+                    window.facturasDBLocal[docFacRef.id] = { id: docFacRef.id, ...objetoFactura };
+                }
+
+                if (pedidoOrigenId) {
+                    const datosFacturacionPedido = {
+                        facturado: true,
+                        notaEntregaNro: nroFactura,
+                        facturaDocId: docFacRef.id,
+                        fechaFacturacion: fechaActual
+                    };
+                    await updateDoc(doc(db, "pedidos", pedidoOrigenId), datosFacturacionPedido);
+                    sincronizarCachePedidoFacturacion(pedidoOrigenId, datosFacturacionPedido);
+                    window._pedidoOrigenFacturacionId = null;
+                }
 
                 let clienteExiste = false;
                 const rifLimpio = (rif || '').trim().toUpperCase();
@@ -4748,6 +5071,9 @@ REGLAS CRÍTICAS:
 
                 window.actualizarPreviewFactura();
                 window.cargarHistorialFacturas();
+                if (pedidoOrigenId && typeof window.cargarPedidos === 'function') {
+                    window.cargarPedidos();
+                }
                 window.cargarDashboard();
                 window.cargarFinanzas();
                 window.abrirModoCajeroParaFactura(objetoFactura);

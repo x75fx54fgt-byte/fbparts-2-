@@ -2159,11 +2159,18 @@
                         <select id="pedidos-mes-filtro" onchange="window.cargarPedidos()" style="padding:6px 12px; border:1px solid #ccc; border-radius:6px; font-size:13px; background:#fff;"></select>
                         <span id="pedidos-contador" style="font-size:12px; color:#888; margin-left:4px;"></span>
 
-                        <!-- ⚠️ FILTRO RÁPIDO: PEDIDOS SIN GUÍA -->
-                        <button type="button" id="btn-filtro-sin-guia" onclick="window.toggleFiltroPedidosSinGuia()" 
-                                style="margin-left: auto; display: inline-flex; align-items: center; gap: 6px; padding: 6px 13px; border-radius: 6px; font-size: 12px; font-weight: 700; cursor: pointer; transition: all 0.2s; border: 1px solid #d97706; background: #fffbeb; color: #92400e;">
-                            <i class="fas fa-exclamation-triangle"></i> ⚠️ Sin Guía <span id="contador-sin-guia" style="background: #d97706; color: white; padding: 1px 6px; border-radius: 10px; font-size: 11px;">0</span>
-                        </button>
+                        <div style="margin-left: auto; display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                            <!-- ⚠️ FILTRO RÁPIDO: PEDIDOS SIN GUÍA -->
+                            <button type="button" id="btn-filtro-sin-guia" onclick="window.toggleFiltroPedidosSinGuia()" 
+                                    style="display: inline-flex; align-items: center; gap: 6px; padding: 6px 13px; border-radius: 6px; font-size: 12px; font-weight: 700; cursor: pointer; transition: all 0.2s; border: 1px solid #d97706; background: #fffbeb; color: #92400e;">
+                                <i class="fas fa-exclamation-triangle"></i> ⚠️ Sin Guía <span id="contador-sin-guia" style="background: #d97706; color: white; padding: 1px 6px; border-radius: 10px; font-size: 11px;">0</span>
+                            </button>
+                            <!-- 🧾 FILTRO RÁPIDO: PEDIDOS SIN FACTURAR -->
+                            <button type="button" id="btn-filtro-sin-facturar" onclick="window.toggleFiltroPedidosSinFacturar()" 
+                                    style="display: inline-flex; align-items: center; gap: 6px; padding: 6px 13px; border-radius: 6px; font-size: 12px; font-weight: 700; cursor: pointer; transition: all 0.2s; border: 1px solid #cbd5e1; background: #f8fafc; color: #475569;">
+                                <i class="fas fa-clock"></i> Sin Facturar <span id="contador-sin-facturar" style="background: #64748b; color: white; padding: 1px 6px; border-radius: 10px; font-size: 11px;">0</span>
+                            </button>
+                        </div>
                     </div>
                     <div style="overflow-x: auto;">
                         <table class="data-table">
@@ -5804,7 +5811,7 @@
             }
         }, 8000);
     </script>
-    <script type="module" src="admin_logic.js?v=20261127_centro_alertas_fcm_v3"></script>
+    <script type="module" src="admin_logic.js?v=20261202_ne_facturado_v1"></script>
 
 
     <!-- MODAL AUDITORIA INTERNA -->
