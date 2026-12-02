@@ -719,6 +719,8 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
                         tasaVivaEUR = parseFloat(eurSnap.data().Valor) || parseFloat(eurSnap.data().valor) || tasaVivaEUR;
                     }
                 } catch(e) { console.warn("Error leyendo tasas de Make"); }
+                window.tasaVivaBCV = tasaVivaBCV;
+                window.tasaVivaEUR = tasaVivaEUR;
 
                 // 3. CÁLCULO DE VENTAS Y CXC
                 const facSnap = await getDocs(collection(db, "facturas"));
@@ -1412,6 +1414,362 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
             };
         };
 
+        // =========================================================================
+        // 🧠 MOTOR DE EMPAREJAMIENTO INTELIGENTE PARA FACTURAS HISTÓRICAS (1 A 1)
+        // =========================================================================
+        const STOPWORDS_CLIENTE_NE = new Set(['ca', 'sa', 'srl', 'ltda', 'cia', 'inc', 'corp', 'de', 'del', 'la', 'las', 'el', 'los', 'y']);
+        const STOPWORDS_PRODUCTO_NE = new Set(['para', 'con', 'del', 'las', 'los', 'una', 'uno', 'por', 'sin', 'kit', 'und', 'unidad', 'unidades', 'juego', 'par', 'repuesto', 'repuestos']);
+
+        async function asegurarTasasVigentesNE() {
+            if (window.tasaVivaBCV && window.tasaVivaBCV > 1 && window.tasaVivaEUR && window.tasaVivaEUR > 0) {
+                return { tasaBCV: window.tasaVivaBCV, tasaEUR: window.tasaVivaEUR };
+            }
+            let tasaBCV = window.tasaVivaBCV || 42.00;
+            let tasaEUR = window.tasaVivaEUR || 1.08;
+            try {
+                const bcvSnap = await getDoc(doc(db, "configuracion", "tasa_bcv"));
+                if (bcvSnap.exists()) {
+                    tasaBCV = parseFloat(bcvSnap.data().Valor) || parseFloat(bcvSnap.data().valor) || tasaBCV;
+                }
+                const eurSnap = await getDoc(doc(db, "configuracion", "tasa_euro"));
+                if (eurSnap.exists()) {
+                    tasaEUR = parseFloat(eurSnap.data().Valor) || parseFloat(eurSnap.data().valor) || tasaEUR;
+                }
+            } catch (e) { /* respaldo por defecto */ }
+            window.tasaVivaBCV = tasaBCV;
+            window.tasaVivaEUR = tasaEUR;
+            return { tasaBCV, tasaEUR };
+        }
+
+        function normalizarTokensClienteNE(nombre) {
+            if (!nombre) return [];
+            let s = String(nombre)
+                .toLowerCase()
+                .normalize('NFD')
+                .replace(/[\u0300-\u036f]/g, '');
+            s = s.replace(/\bc\s*\.?\s*a\s*\.?\b/g, ' ca ');
+            s = s.replace(/\bs\s*\.?\s*a\s*\.?\b/g, ' sa ');
+            s = s.replace(/\bs\s*\.?\s*r\s*\.?\s*l\s*\.?\b/g, ' srl ');
+            s = s.replace(/[^a-z0-9\s]/g, ' ');
+            return s.split(/\s+/)
+                .filter(Boolean)
+                .filter(t => !STOPWORDS_CLIENTE_NE.has(t))
+                .map(t => {
+                    if (t.length >= 5 && t.endsWith('es') && !t.endsWith('tes') && !t.endsWith('les')) return t.slice(0, -2);
+                    if (t.length >= 4 && t.endsWith('s')) return t.slice(0, -1);
+                    return t;
+                });
+        }
+
+        function extraerDigitosTelefonoNE(valor) {
+            if (!valor) return '';
+            const digits = String(valor).replace(/\D/g, '');
+            if (digits.length < 7) return '';
+            return digits.length > 10 ? digits.slice(-10) : digits;
+        }
+
+        function clientesCoincidenNE(ped, fac) {
+            const telsPed = [ped?.telefono, ped?.celular, ped?.whatsapp, ped?.email]
+                .map(extraerDigitosTelefonoNE)
+                .filter(Boolean);
+            const telFac = extraerDigitosTelefonoNE(fac?.telefono);
+            let telefonoCoincide = false;
+            if (telFac && telsPed.length > 0) {
+                telefonoCoincide = telsPed.some(tp => {
+                    const len = Math.min(tp.length, telFac.length, 10);
+                    return len >= 7 && tp.slice(-len) === telFac.slice(-len);
+                });
+            }
+
+            const tPed = normalizarTokensClienteNE(ped?.cliente);
+            const tFac = normalizarTokensClienteNE(fac?.cliente);
+
+            let nombreScore = 0;
+            let nombreCoincide = false;
+
+            if (tPed.length > 0 && tFac.length > 0) {
+                const compactPed = tPed.join('');
+                const compactFac = tFac.join('');
+                if (compactPed === compactFac) {
+                    nombreScore = 1;
+                    nombreCoincide = true;
+                } else {
+                    const setFac = new Set(tFac);
+                    let matches = 0;
+                    tPed.forEach(tok => {
+                        if (setFac.has(tok)) {
+                            matches++;
+                        } else if (tok.length >= 4 && tFac.some(tf => tf.startsWith(tok) || tok.startsWith(tf))) {
+                            matches += 0.85;
+                        }
+                    });
+                    const minLen = Math.min(tPed.length, tFac.length);
+                    const maxLen = Math.max(tPed.length, tFac.length);
+                    const containment = matches / Math.max(1, minLen);
+                    const jaccard = matches / Math.max(1, (tPed.length + tFac.length - matches));
+
+                    if (containment >= 0.75 && !(minLen === 1 && maxLen >= 3 && tPed[0].length < 5 && !telefonoCoincide)) {
+                        nombreScore = Math.max(jaccard, containment * 0.9);
+                        nombreCoincide = true;
+                    } else if (telefonoCoincide && matches >= 1) {
+                        nombreScore = 0.7;
+                        nombreCoincide = true;
+                    }
+                }
+            }
+
+            const coincide = nombreCoincide || telefonoCoincide;
+            return { coincide, nombreScore, telefonoCoincide };
+        }
+
+        function convertirMontoFacturaAUSD(montoNominal, fac, tasas) {
+            const monto = parseFloat(montoNominal) || 0;
+            if (!monto) return 0;
+            const moneda = String(fac?.moneda || 'USD').toUpperCase().trim();
+            const tasaFac = parseFloat(fac?.tasa) || 0;
+            const bcv = (tasas && tasas.tasaBCV > 1) ? tasas.tasaBCV : (window.tasaVivaBCV || 42.00);
+            const eur = (tasas && tasas.tasaEUR > 0) ? tasas.tasaEUR : (window.tasaVivaEUR || 1.08);
+
+            if (moneda === 'VES' || moneda === 'BS') {
+                const divisor = tasaFac > 1 ? tasaFac : bcv;
+                return divisor > 0 ? (monto / divisor) : 0;
+            }
+            if (moneda === 'EUR') {
+                if (tasaFac > 0 && tasaFac < 10) return monto * tasaFac;
+                if (tasaFac >= 10 && bcv > 1) return monto * (tasaFac / bcv);
+                if (eur > 0 && eur < 10) return monto * eur;
+                if (eur >= 10 && bcv > 1) return monto * (eur / bcv);
+                return monto * 1.08;
+            }
+            return monto;
+        }
+
+        function parseFechaEmparejamientoNE(fechaStr) {
+            if (!fechaStr) return null;
+            const s = String(fechaStr).trim();
+            const mDMY = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})$/);
+            if (mDMY) {
+                const d = parseInt(mDMY[1], 10);
+                const m = parseInt(mDMY[2], 10) - 1;
+                let y = parseInt(mDMY[3], 10);
+                if (y < 100) y += 2000;
+                const dt = new Date(y, m, d);
+                if (!isNaN(dt.getTime())) return dt.getTime();
+            }
+            const mYMD = s.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})/);
+            if (mYMD) {
+                const dt = new Date(parseInt(mYMD[1], 10), parseInt(mYMD[2], 10) - 1, parseInt(mYMD[3], 10));
+                if (!isNaN(dt.getTime())) return dt.getTime();
+            }
+            const dt = new Date(s);
+            if (!isNaN(dt.getTime())) {
+                return new Date(dt.getFullYear(), dt.getMonth(), dt.getDate()).getTime();
+            }
+            return null;
+        }
+
+        function tokenizarProductoNE(texto) {
+            if (!texto) return [];
+            return String(texto)
+                .toLowerCase()
+                .normalize('NFD')
+                .replace(/[\u0300-\u036f]/g, '')
+                .replace(/[^a-z0-9\s]/g, ' ')
+                .split(/\s+/)
+                .filter(t => t.length >= 3 && !STOPWORDS_PRODUCTO_NE.has(t))
+                .map(t => (t.length >= 5 && t.endsWith('s')) ? t.slice(0, -1) : t);
+        }
+
+        function calcularSimilitudProductosNE(ped, fac) {
+            const pedItemsRaw = (Array.isArray(ped?.productos) && ped.productos.length > 0)
+                ? ped.productos.map(p => String(p?.nombre || p?.descripcion || p?.producto || ''))
+                : [String(ped?.producto || '')];
+            const facItemsRaw = (Array.isArray(fac?.items) && fac.items.length > 0)
+                ? fac.items.map(it => String(it?.descripcion || it?.nombre || ''))
+                : [];
+
+            if (facItemsRaw.length === 0) return 0;
+
+            const facTokenSet = new Set();
+            facItemsRaw.forEach(txt => {
+                tokenizarProductoNE(txt).forEach(tok => facTokenSet.add(tok));
+            });
+            if (facTokenSet.size === 0) return 0;
+
+            const pedItemsTokens = pedItemsRaw.map(tokenizarProductoNE).filter(arr => arr.length > 0);
+            if (pedItemsTokens.length === 0) return 0;
+
+            let itemsCoincidentes = 0;
+            const todosPedTokens = new Set();
+            let tokensCoincidentes = 0;
+
+            pedItemsTokens.forEach(toks => {
+                let hits = 0;
+                toks.forEach(t => {
+                    todosPedTokens.add(t);
+                    if (facTokenSet.has(t)) hits++;
+                });
+                const umbral = toks.length <= 2 ? 1 : Math.ceil(toks.length * 0.4);
+                if (hits >= umbral) itemsCoincidentes++;
+            });
+
+            todosPedTokens.forEach(t => {
+                if (facTokenSet.has(t)) tokensCoincidentes++;
+            });
+
+            const ratioItems = itemsCoincidentes / pedItemsTokens.length;
+            const ratioTokens = todosPedTokens.size > 0 ? (tokensCoincidentes / todosPedTokens.size) : 0;
+            return Math.max(ratioItems, ratioTokens);
+        }
+
+        function obtenerFacturasLibresNE(pedidosLista) {
+            const facturasMap = window.facturasDBLocal || {};
+            const pedIdsExistentes = new Set((pedidosLista || []).map(p => p.id));
+            const facturasYaUsadas = new Set();
+
+            // Marcar facturas ya vinculadas desde pedidos confirmados
+            (pedidosLista || []).forEach(p => {
+                if (p.facturaDocId) facturasYaUsadas.add(p.facturaDocId);
+                if (p.facturado === true && p.notaEntregaNro) {
+                    const m = buscarFacturaPorNro(p.notaEntregaNro);
+                    if (m) facturasYaUsadas.add(m.id);
+                }
+            });
+
+            const libres = [];
+            for (const [fId, fac] of Object.entries(facturasMap)) {
+                if (!fac) continue;
+                if (fac.estatusComercial === 'Anulada') continue;
+                if (facturasYaUsadas.has(fId)) continue;
+                if (fac.pedidoId && pedIdsExistentes.has(fac.pedidoId)) continue;
+                libres.push({ facturaDocId: fId, fac });
+            }
+            return libres;
+        }
+
+        function evaluarCoincidenciaPedidoFacturaNE(ped, facDocId, fac, tasas) {
+            // a) Cliente (nombre normalizado o teléfono)
+            const resCliente = clientesCoincidenNE(ped, fac);
+            if (!resCliente.coincide) return null;
+
+            // d) Cercanía de Fecha (-3 días antes hasta +20 días después)
+            const fechaPedMs = parseFechaEmparejamientoNE(ped?.fecha);
+            const fechaFacMs = parseFechaEmparejamientoNE(fac?.fecha);
+            if (fechaPedMs === null || fechaFacMs === null) return null;
+
+            const diffDias = Math.round((fechaFacMs - fechaPedMs) / 86400000);
+            if (diffDias < -3 || diffDias > 20) return null;
+
+            // b) Comparación de Monto (Multimoneda + IVA vs subtotalUSD y totalUSD, tolerancia ±$1.50)
+            const pedTotalUSD = parseFloat(ped?.total) || 0;
+            const subtotalUSD = convertirMontoFacturaAUSD(fac?.subtotal, fac, tasas);
+            const totalUSD = convertirMontoFacturaAUSD(fac?.total, fac, tasas);
+            const diffSub = subtotalUSD > 0 ? Math.abs(pedTotalUSD - subtotalUSD) : Infinity;
+            const diffTot = totalUSD > 0 ? Math.abs(pedTotalUSD - totalUSD) : Infinity;
+            const montoDiffUSD = Math.min(diffSub, diffTot);
+            const montoCoincide = pedTotalUSD > 0 && montoDiffUSD <= 1.50;
+
+            // c) Similitud de Productos (obligatoria para desempate y validación alternativa >= 50%)
+            const similitudProductos = calcularSimilitudProductosNE(ped, fac);
+
+            // Puerta de aceptación estricta
+            if (!montoCoincide && similitudProductos < 0.5) return null;
+
+            // Puntaje compuesto (prioriza similitud de productos + precisión de monto + cercanía de fecha + cliente)
+            const scoreProductos = similitudProductos * 100;
+            const scoreMonto = montoCoincide ? (45 - Math.min(montoDiffUSD, 1.50) * 15) : 0;
+            const scoreFecha = diffDias >= 0 ? Math.max(0, 22 - diffDias) : Math.max(0, 12 + diffDias);
+            const scoreCliente = (resCliente.nombreScore * 25) + (resCliente.telefonoCoincide ? 15 : 0);
+            const totalScore = scoreProductos + scoreMonto + scoreFecha + scoreCliente;
+
+            return {
+                pedidoId: ped.id,
+                facturaDocId: facDocId,
+                fac: { id: facDocId, ...fac },
+                score: totalScore,
+                detalle: {
+                    nombreScore: resCliente.nombreScore,
+                    telefonoCoincide: resCliente.telefonoCoincide,
+                    montoCoincide,
+                    montoDiffUSD: Number.isFinite(montoDiffUSD) ? montoDiffUSD : null,
+                    subtotalUSD,
+                    totalUSD,
+                    similitudProductos,
+                    diffDias
+                }
+            };
+        }
+
+        /**
+         * Busca la mejor factura histórica libre coincidente para un pedido individual
+         */
+        window.buscarFacturaCoincidenteParaPedido = function(ped, facturasExcluidasSet = new Set(), tasas = null) {
+            if (!ped) return null;
+            const infoConfirmado = window.resolverNotaEntregaPedido(ped, ped.id);
+            if (infoConfirmado.facturado) return null;
+
+            const tasasActivas = tasas || { tasaBCV: window.tasaVivaBCV || 42.00, tasaEUR: window.tasaVivaEUR || 1.08 };
+            const pedidosLista = window._pedidosTodosCache || Object.entries(window.pedidosDBLocal || {}).map(([id, p]) => ({ id, ...p }));
+            const facturasLibres = obtenerFacturasLibresNE(pedidosLista);
+
+            let mejorMatch = null;
+            for (const itemFac of facturasLibres) {
+                if (facturasExcluidasSet && facturasExcluidasSet.has(itemFac.facturaDocId)) continue;
+                const evalRes = evaluarCoincidenciaPedidoFacturaNE(ped, itemFac.facturaDocId, itemFac.fac, tasasActivas);
+                if (!evalRes) continue;
+                if (!mejorMatch || evalRes.score > mejorMatch.score) {
+                    mejorMatch = evalRes;
+                }
+            }
+            return mejorMatch;
+        };
+
+        /**
+         * Resuelve asignación estricta 1 a 1 global para todos los pedidos históricos sin vínculo guardado
+         */
+        window.calcularEmparejamientosHistoricos = function(pedidosLista, tasas = null) {
+            const lista = Array.isArray(pedidosLista) ? pedidosLista : (window._pedidosTodosCache || []);
+            const tasasActivas = tasas || { tasaBCV: window.tasaVivaBCV || 42.00, tasaEUR: window.tasaVivaEUR || 1.08 };
+            const facturasLibres = obtenerFacturasLibresNE(lista);
+
+            const pedidosSinVinculo = lista.filter(p => !window.resolverNotaEntregaPedido(p, p.id).facturado);
+            const candidatos = [];
+
+            for (const ped of pedidosSinVinculo) {
+                for (const itemFac of facturasLibres) {
+                    const evalRes = evaluarCoincidenciaPedidoFacturaNE(ped, itemFac.facturaDocId, itemFac.fac, tasasActivas);
+                    if (evalRes) {
+                        candidatos.push(evalRes);
+                    }
+                }
+            }
+
+            // Ordenar candidatos por mayor puntaje (desempatando por productos, monto y cercanía de fecha)
+            candidatos.sort((a, b) => {
+                if (Math.abs(b.score - a.score) > 0.01) return b.score - a.score;
+                if (Math.abs(b.detalle.similitudProductos - a.detalle.similitudProductos) > 0.01) {
+                    return b.detalle.similitudProductos - a.detalle.similitudProductos;
+                }
+                const diffA = a.detalle.montoDiffUSD ?? 9999;
+                const diffB = b.detalle.montoDiffUSD ?? 9999;
+                if (Math.abs(diffA - diffB) > 0.01) return diffA - diffB;
+                return Math.abs(a.detalle.diffDias) - Math.abs(b.detalle.diffDias);
+            });
+
+            const emparejamientos = new Map();
+            const pedidosUsados = new Set();
+            const facturasUsadas = new Set();
+
+            for (const cand of candidatos) {
+                if (pedidosUsados.has(cand.pedidoId) || facturasUsadas.has(cand.facturaDocId)) continue;
+                pedidosUsados.add(cand.pedidoId);
+                facturasUsadas.add(cand.facturaDocId);
+                emparejamientos.set(cand.pedidoId, cand);
+            }
+
+            return emparejamientos;
+        };
+
         window.enviarPedidoAFacturacion = function(docId) {
             const ped = window.pedidosDBLocal[docId];
             if(!ped) return;
@@ -1503,6 +1861,13 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
 
                 // Precargar facturas si window.facturasDBLocal está vacío para cruzar N/E
                 await asegurarFacturasCargadas();
+                const tasasVigentesNE = await asegurarTasasVigentesNE();
+
+                // Emparejamiento automático 1 a 1 para facturas históricas sin vínculo guardado
+                const emparejamientosAuto = window.calcularEmparejamientosHistoricos(window._pedidosTodosCache, tasasVigentesNE);
+                window._emparejamientosHistoricosCache = emparejamientosAuto;
+                const badgeAutoAsociar = document.getElementById('contador-auto-asociar');
+                if (badgeAutoAsociar) badgeAutoAsociar.textContent = emparejamientosAuto.size;
 
                 // Poblar selector de meses disponibles
                 const selectMes = document.getElementById('pedidos-mes-filtro');
@@ -1563,10 +1928,11 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
                 const badgeSinGuia = document.getElementById('contador-sin-guia');
                 if (badgeSinGuia) badgeSinGuia.textContent = pedidosSinGuiaGlobal.length;
 
-                // Contador en tiempo real de pedidos sin facturar
+                // Contador en tiempo real de pedidos sin facturar (incluye coincidencias automáticas como facturadas)
                 const pedidosSinFacturarGlobal = (window._pedidosTodosCache || []).filter(p => {
                     const infoNE = window.resolverNotaEntregaPedido(p, p.id);
-                    return !infoNE.facturado;
+                    const matchAuto = !infoNE.facturado && emparejamientosAuto.has(p.id);
+                    return !infoNE.facturado && !matchAuto;
                 });
                 const badgeSinFacturar = document.getElementById('contador-sin-facturar');
                 if (badgeSinFacturar) badgeSinFacturar.textContent = pedidosSinFacturarGlobal.length;
@@ -1585,7 +1951,8 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
                     if (window._filtroSoloSinFacturar) {
                         pedidosFiltrados = pedidosFiltrados.filter(p => {
                             const infoNE = window.resolverNotaEntregaPedido(p, p.id);
-                            return !infoNE.facturado;
+                            const matchAuto = !infoNE.facturado && emparejamientosAuto.has(p.id);
+                            return !infoNE.facturado && !matchAuto;
                         });
                     }
                 } else if (filtroMes !== 'todos') {
@@ -1680,12 +2047,16 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
                     // Badge de cambio/devolución
                     const esCambio = ped.esCambio ? `<span style="background:#e67e22;color:#fff;padding:1px 6px;border-radius:4px;font-size:10px;font-weight:bold;display:inline-block;margin-bottom:3px;">🔁 ${ped.etiquetaCambio || 'CAMBIO'}</span><br>` : '';
 
-                    // Badge de Nota de Entrega (Facturado vs Sin Facturar)
+                    // Badge de Nota de Entrega (Confirmado en BD vs Coincidencia Histórica Automática vs Sin Facturar)
                     const infoNE = window.resolverNotaEntregaPedido(ped, docId);
+                    const matchAuto = !infoNE.facturado ? emparejamientosAuto.get(docId) : null;
                     let badgeFacturacionHtml = '';
                     if (infoNE.facturado && infoNE.notaEntregaNro) {
                         const nroEsc = SecuritySanitizer.escapeHtml(infoNE.notaEntregaNro);
                         badgeFacturacionHtml = `<button type="button" onclick="window.verNotaEntregaDePedido('${docId}')" style="margin-top:4px; display:inline-flex; align-items:center; gap:4px; background:#dcfce7; color:#166534; border:1px solid #86efac; padding:3px 7px; border-radius:4px; font-size:11px; font-weight:bold; cursor:pointer;" title="Ver o gestionar Nota de Entrega #${nroEsc}"><i class="fas fa-file-invoice"></i> N/E #${nroEsc}</button>`;
+                    } else if (matchAuto && matchAuto.fac) {
+                        const nroAutoEsc = SecuritySanitizer.escapeHtml(String(matchAuto.fac.nro || '').trim());
+                        badgeFacturacionHtml = `<button type="button" onclick="window.gestionarCoincidenciaAutoPedido('${docId}')" style="margin-top:4px; display:inline-flex; align-items:center; gap:4px; background:#ecfeff; color:#0e7490; border:1px solid #67e8f9; padding:3px 7px; border-radius:4px; font-size:11px; font-weight:bold; cursor:pointer;" title="Coincidencia detectada automáticamente — Clic para ver o confirmar">✨ N/E #${nroAutoEsc}</button>`;
                     } else {
                         badgeFacturacionHtml = `<button type="button" onclick="window.vincularNotaEntregaManual('${docId}')" style="margin-top:4px; display:inline-flex; align-items:center; gap:4px; background:#f8fafc; color:#64748b; border:1px dashed #cbd5e1; padding:3px 7px; border-radius:4px; font-size:11px; font-weight:600; cursor:pointer;" title="Vincular Nota de Entrega o emitir nueva"><i class="fas fa-clock"></i> Sin facturar</button>`;
                     }
@@ -1841,13 +2212,7 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
                     facturaDocId: matchFac ? matchFac.id : null,
                     fechaFacturacion: ped.fechaFacturacion || (matchFac?.fac?.fecha || new Date().toLocaleDateString('es-VE'))
                 };
-                await updateDoc(doc(db, "pedidos", docId), datosAct);
-                sincronizarCachePedidoFacturacion(docId, datosAct);
-
-                if (matchFac) {
-                    await updateDoc(doc(db, "facturas", matchFac.id), { pedidoId: docId });
-                    window.facturasDBLocal[matchFac.id].pedidoId = docId;
-                }
+                await guardarVinculoPedidoFactura(docId, datosAct.facturaDocId, datosAct.notaEntregaNro, datosAct.fechaFacturacion);
                 await window.cargarPedidos();
             } catch (err) {
                 console.error("Error actualizando Nota de Entrega del pedido:", err);
@@ -1856,7 +2221,235 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
         };
 
         /**
-         * Permite vincular manualmente una Nota de Entrega ya emitida (ej. 0635) o abrir el facturador si se deja vacío
+         * Persiste el vínculo bidireccional entre pedido y factura en Firestore y sincroniza caches locales
+         */
+        async function guardarVinculoPedidoFactura(pedidoId, facturaDocId, notaEntregaNro, fechaFacturacion) {
+            const datosPed = {
+                facturado: true,
+                notaEntregaNro: String(notaEntregaNro || '').trim(),
+                facturaDocId: facturaDocId || null,
+                fechaFacturacion: fechaFacturacion || new Date().toLocaleDateString('es-VE')
+            };
+            await updateDoc(doc(db, "pedidos", pedidoId), datosPed);
+            sincronizarCachePedidoFacturacion(pedidoId, datosPed);
+
+            if (facturaDocId) {
+                await updateDoc(doc(db, "facturas", facturaDocId), { pedidoId });
+                if (window.facturasDBLocal && window.facturasDBLocal[facturaDocId]) {
+                    window.facturasDBLocal[facturaDocId].pedidoId = pedidoId;
+                }
+            }
+        }
+
+        /**
+         * Gestiona una coincidencia histórica detectada automáticamente (ver N/E, confirmar en BD o cambiar manualmente)
+         */
+        window.gestionarCoincidenciaAutoPedido = async function(docId) {
+            const ped = window.pedidosDBLocal ? window.pedidosDBLocal[docId] : null;
+            if (!ped) return;
+            await asegurarFacturasCargadas();
+            const tasas = await asegurarTasasVigentesNE();
+            const match = (window._emparejamientosHistoricosCache && window._emparejamientosHistoricosCache.get(docId))
+                || window.buscarFacturaCoincidenteParaPedido({ id: docId, ...ped }, new Set(), tasas);
+
+            if (!match || !match.fac) {
+                window.vincularNotaEntregaManual(docId);
+                return;
+            }
+
+            const fac = match.fac;
+            const det = match.detalle || {};
+            const razones = [];
+            if (det.montoCoincide) razones.push(`Monto (±$${(det.montoDiffUSD || 0).toFixed(2)})`);
+            if ((det.similitudProductos || 0) >= 0.5) razones.push(`Productos (${Math.round(det.similitudProductos * 100)}%)`);
+            if (typeof det.diffDias === 'number') razones.push(`Fecha (${det.diffDias >= 0 ? '+' : ''}${det.diffDias}d)`);
+
+            if (typeof Swal === 'undefined') {
+                if (confirm(`Coincidencia automática: N/E #${fac.nro} (${fac.cliente}).\n¿Confirmar y guardar vínculo?`)) {
+                    await guardarVinculoPedidoFactura(docId, match.facturaDocId, fac.nro, fac.fecha);
+                    await window.cargarPedidos();
+                } else {
+                    window.abrirVentanaFacturaExistente(fac, 'carta');
+                }
+                return;
+            }
+
+            const res = await Swal.fire({
+                title: `✨ Coincidencia Automática: N/E #${SecuritySanitizer.escapeHtml(fac.nro)}`,
+                html: `
+                    <div style="text-align:left; font-size:13px; line-height:1.5;">
+                        <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:10px; margin-bottom:10px;">
+                            <div style="font-weight:bold; color:#334155;">📦 Pedido: ${SecuritySanitizer.escapeHtml(ped.cliente || 'Cliente')}</div>
+                            <div style="color:#64748b; font-size:12px;">Fecha: ${SecuritySanitizer.escapeHtml(ped.fecha || 'N/A')} • Total: <b>$${Number(ped.total || 0).toFixed(2)}</b></div>
+                        </div>
+                        <div style="background:#ecfeff; border:1px solid #a5f3fc; border-radius:8px; padding:10px; margin-bottom:10px;">
+                            <div style="font-weight:bold; color:#0e7490;">🧾 N/E #${SecuritySanitizer.escapeHtml(fac.nro)} — ${SecuritySanitizer.escapeHtml(fac.cliente || '')}</div>
+                            <div style="color:#155e75; font-size:12px;">Fecha: ${SecuritySanitizer.escapeHtml(fac.fecha || 'N/A')} • Total: <b>${SecuritySanitizer.escapeHtml(fac.simbolo || '$')}${Number(fac.total || 0).toFixed(2)}</b></div>
+                            <div style="color:#0f766e; font-size:11px; margin-top:4px;">Criterios: ${SecuritySanitizer.escapeHtml(razones.join(' • ') || 'Coincidencia de cliente')}</div>
+                        </div>
+                        <div style="text-align:center; margin-top:6px;">
+                            <button type="button" onclick="Swal.close(); window.vincularNotaEntregaManual('${docId}');" style="background:none; border:none; color:#1d6fa5; text-decoration:underline; cursor:pointer; font-size:12px;">
+                                🔄 No es esta factura — Vincular otra manualmente
+                            </button>
+                        </div>
+                    </div>
+                `,
+                showCancelButton: true,
+                showDenyButton: true,
+                confirmButtonText: '✅ Confirmar y Guardar Vínculo',
+                denyButtonText: '📄 Ver Nota de Entrega',
+                cancelButtonText: 'Cerrar',
+                confirmButtonColor: '#166534',
+                denyButtonColor: '#0e7490'
+            });
+
+            if (res.isConfirmed) {
+                try {
+                    await guardarVinculoPedidoFactura(docId, match.facturaDocId, fac.nro, fac.fecha);
+                    await window.cargarPedidos();
+                    Swal.fire({ toast: true, position: 'top-end', icon: 'success', title: `N/E #${fac.nro} confirmada`, showConfirmButton: false, timer: 2200 });
+                } catch (e) {
+                    Swal.fire('Error', 'No se pudo guardar el vínculo: ' + e.message, 'error');
+                }
+            } else if (res.isDenied) {
+                window.abrirVentanaFacturaExistente(fac, 'carta');
+            }
+        };
+
+        /**
+         * Modal de revisión y guardado en lote de coincidencias históricas detectadas automáticamente
+         */
+        window.abrirModalAutoAsociarFacturas = async function() {
+            if (typeof Swal === 'undefined') {
+                alert("SweetAlert2 no está disponible.");
+                return;
+            }
+            if (!window._pedidosTodosCache) {
+                await window.cargarPedidos();
+            }
+            await asegurarFacturasCargadas();
+            const tasas = await asegurarTasasVigentesNE();
+            const matchesMap = window.calcularEmparejamientosHistoricos(window._pedidosTodosCache || [], tasas);
+            const listaMatches = [];
+            matchesMap.forEach((match, pedId) => {
+                const ped = window.pedidosDBLocal?.[pedId] || window._pedidosTodosCache?.find(p => p.id === pedId);
+                if (ped && match?.fac) listaMatches.push({ ped: { id: pedId, ...ped }, match });
+            });
+
+            if (listaMatches.length === 0) {
+                Swal.fire({
+                    icon: 'info',
+                    title: 'Sin coincidencias pendientes',
+                    text: 'No se encontraron facturas históricas libres con coincidencia segura para los pedidos sin facturar.',
+                    confirmButtonColor: '#385723'
+                });
+                return;
+            }
+
+            const filasHtml = listaMatches.map((item, idx) => {
+                const { ped, match } = item;
+                const fac = match.fac;
+                const det = match.detalle || {};
+                const tags = [];
+                if (det.montoCoincide) tags.push(`💰 ±$${(det.montoDiffUSD || 0).toFixed(2)}`);
+                if ((det.similitudProductos || 0) >= 0.5) tags.push(`📦 ${Math.round(det.similitudProductos * 100)}% prod.`);
+                if (typeof det.diffDias === 'number') tags.push(`📅 ${det.diffDias >= 0 ? '+' : ''}${det.diffDias}d`);
+
+                return `
+                    <label style="display:flex; align-items:flex-start; gap:10px; padding:10px; border:1px solid #e2e8f0; border-radius:8px; margin-bottom:8px; background:#fff; cursor:pointer; text-align:left;">
+                        <input type="checkbox" class="chk-auto-asociar-item" data-idx="${idx}" checked style="margin-top:4px; width:16px; height:16px; accent-color:#385723; flex-shrink:0;">
+                        <div style="flex:1; font-size:12px; line-height:1.4;">
+                            <div style="display:flex; flex-wrap:wrap; align-items:center; gap:6px;">
+                                <span style="font-weight:700; color:#1e293b;">${SecuritySanitizer.escapeHtml(ped.cliente || 'Cliente')}</span>
+                                <span style="color:#64748b;">(${SecuritySanitizer.escapeHtml(ped.fecha || 'S/F')} • $${Number(ped.total || 0).toFixed(2)})</span>
+                                <span style="font-weight:900; color:#0e7490;">⇄</span>
+                                <span style="background:#dcfce7; color:#166534; padding:1px 6px; border-radius:4px; font-weight:700;">N/E #${SecuritySanitizer.escapeHtml(fac.nro)}</span>
+                                <span style="color:#475569;">(${SecuritySanitizer.escapeHtml(fac.fecha || 'S/F')} • ${SecuritySanitizer.escapeHtml(fac.simbolo || '$')}${Number(fac.total || 0).toFixed(2)})</span>
+                            </div>
+                            <div style="font-size:11px; color:#64748b; margin-top:3px;">
+                                Factura a nombre de: <b>${SecuritySanitizer.escapeHtml(fac.cliente || '')}</b> • ${SecuritySanitizer.escapeHtml(tags.join(' | '))}
+                            </div>
+                        </div>
+                    </label>
+                `;
+            }).join('');
+
+            const res = await Swal.fire({
+                title: `🔄 Auto-Asociar Facturas Históricas (${listaMatches.length})`,
+                width: '760px',
+                html: `
+                    <div style="text-align:left; font-size:13px; color:#475569; margin-bottom:10px;">
+                        Verifica las parejas detectadas automáticamente (asignación estricta 1 a 1) y confirma las que deseas guardar en Firestore:
+                    </div>
+                    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; padding:4px 2px;">
+                        <label style="font-size:12px; font-weight:700; color:#385723; cursor:pointer; display:inline-flex; align-items:center; gap:6px;">
+                            <input type="checkbox" id="chk-auto-asociar-todos" checked style="width:15px; height:15px; accent-color:#385723;"> Seleccionar / Deseleccionar todos
+                        </label>
+                        <span style="font-size:11px; color:#64748b;">Excluye facturas anuladas o ya vinculadas</span>
+                    </div>
+                    <div style="max-height:360px; overflow-y:auto; padding-right:4px; background:#f8fafc; padding:8px; border-radius:8px; border:1px solid #e2e8f0;">
+                        ${filasHtml}
+                    </div>
+                `,
+                showCancelButton: true,
+                confirmButtonText: '💾 Guardar Vínculos Seleccionados',
+                cancelButtonText: 'Cancelar',
+                confirmButtonColor: '#385723',
+                didOpen: () => {
+                    const master = document.getElementById('chk-auto-asociar-todos');
+                    if (master) {
+                        master.addEventListener('change', () => {
+                            document.querySelectorAll('.chk-auto-asociar-item').forEach(cb => {
+                                cb.checked = master.checked;
+                            });
+                        });
+                    }
+                },
+                preConfirm: () => {
+                    const indices = [];
+                    document.querySelectorAll('.chk-auto-asociar-item:checked').forEach(cb => {
+                        indices.push(parseInt(cb.getAttribute('data-idx'), 10));
+                    });
+                    if (indices.length === 0) {
+                        Swal.showValidationMessage('Selecciona al menos una coincidencia para guardar.');
+                        return false;
+                    }
+                    return indices;
+                }
+            });
+
+            if (!res.isConfirmed || !Array.isArray(res.value)) return;
+
+            const seleccionados = res.value.map(i => listaMatches[i]).filter(Boolean);
+            Swal.fire({
+                title: 'Guardando vínculos en lote...',
+                html: `Sincronizando ${seleccionados.length} pedido(s) y Nota(s) de Entrega en Firestore...`,
+                allowOutsideClick: false,
+                didOpen: () => Swal.showLoading()
+            });
+
+            try {
+                for (let i = 0; i < seleccionados.length; i += 15) {
+                    const chunk = seleccionados.slice(i, i + 15);
+                    await Promise.all(chunk.map(({ ped, match }) =>
+                        guardarVinculoPedidoFactura(ped.id, match.facturaDocId, match.fac.nro, match.fac.fecha)
+                    ));
+                }
+                await window.cargarPedidos();
+                Swal.fire({
+                    icon: 'success',
+                    title: '✅ Vínculos Guardados',
+                    text: `Se asociaron correctamente ${seleccionados.length} pedido(s) con sus Notas de Entrega.`,
+                    confirmButtonColor: '#385723'
+                });
+            } catch (err) {
+                console.error("Error guardando lote auto-asociar:", err);
+                Swal.fire('Error', 'Ocurrió un error al guardar algunos vínculos: ' + err.message, 'error');
+            }
+        };
+
+        /**
+         * Permite vincular manualmente una Nota de Entrega con selector inteligente de facturas libres o ir a Facturación
          */
         window.vincularNotaEntregaManual = async function(docId) {
             const ped = window.pedidosDBLocal ? window.pedidosDBLocal[docId] : null;
@@ -1865,42 +2458,122 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
                 return;
             }
 
-            const entrada = prompt(
-                `🧾 Vincular Nota de Entrega para ${ped.cliente || 'Cliente'}:\n\n` +
-                `• Escribe el número de una Nota de Entrega ya emitida (ej. 0635) para vincularla.\n` +
-                `• O déjalo VACÍO y pulsa Aceptar para ir a Facturación y emitirla ahora.`,
-                ''
-            );
-            if (entrada === null) return;
+            await asegurarFacturasCargadas();
+            const pedidosLista = window._pedidosTodosCache || Object.entries(window.pedidosDBLocal || {}).map(([id, p]) => ({ id, ...p }));
+            const facturasLibres = obtenerFacturasLibresNE(pedidosLista);
 
-            const nroIngresado = SecuritySanitizer.cleanText(entrada.trim(), 30);
-            if (!nroIngresado) {
-                window.enviarPedidoAFacturacion(docId);
+            // Ordenar facturas libres de la más nueva a la más vieja
+            facturasLibres.sort((a, b) => {
+                const fa = parseFechaEmparejamientoNE(a.fac?.fecha) || 0;
+                const fb = parseFechaEmparejamientoNE(b.fac?.fecha) || 0;
+                if (fb !== fa) return fb - fa;
+                const na = parseInt(String(a.fac?.nro || '').replace(/\D/g, ''), 10) || 0;
+                const nb = parseInt(String(b.fac?.nro || '').replace(/\D/g, ''), 10) || 0;
+                return nb - na;
+            });
+
+            const delMismoCliente = [];
+            const otrasLibres = [];
+            facturasLibres.forEach(item => {
+                const cRes = clientesCoincidenNE(ped, item.fac);
+                if (cRes.coincide) delMismoCliente.push(item);
+                else otrasLibres.push(item);
+            });
+
+            if (typeof Swal === 'undefined') {
+                const entrada = prompt(`Escribe el número de Nota de Entrega para ${ped.cliente || 'Cliente'} (vacío para ir a Facturación):`, '');
+                if (entrada === null) return;
+                const nroLimpio = SecuritySanitizer.cleanText(entrada.trim(), 30);
+                if (!nroLimpio) { window.enviarPedidoAFacturacion(docId); return; }
+                const m = buscarFacturaPorNro(nroLimpio);
+                await guardarVinculoPedidoFactura(docId, m ? m.id : null, m ? m.fac.nro : nroLimpio, m?.fac?.fecha);
+                await window.cargarPedidos();
                 return;
             }
 
-            await asegurarFacturasCargadas();
-            const matchFac = buscarFacturaPorNro(nroIngresado);
-            const nroFinal = matchFac ? String(matchFac.fac.nro || nroIngresado).trim() : nroIngresado;
+            const renderOpt = ({ facturaDocId, fac }) => {
+                const nro = SecuritySanitizer.escapeHtml(String(fac.nro || 'S/N'));
+                const fecha = SecuritySanitizer.escapeHtml(String(fac.fecha || 'S/F'));
+                const cli = SecuritySanitizer.escapeHtml(String(fac.cliente || 'Cliente'));
+                const sim = SecuritySanitizer.escapeHtml(String(fac.simbolo || '$'));
+                const tot = Number(fac.total || 0).toFixed(2);
+                return `<option value="${SecuritySanitizer.escapeHtml(facturaDocId)}">#${nro} | ${fecha} | ${cli} | ${sim}${tot}</option>`;
+            };
+
+            let optionsHtml = '<option value="">-- Selecciona una factura existente --</option>';
+            if (delMismoCliente.length > 0) {
+                optionsHtml += `<optgroup label="⭐ Facturas recientes de este cliente (${delMismoCliente.length})">${delMismoCliente.map(renderOpt).join('')}</optgroup>`;
+            }
+            if (otrasLibres.length > 0) {
+                optionsHtml += `<optgroup label="📄 Otras facturas sin vincular (${otrasLibres.length})">${otrasLibres.slice(0, 150).map(renderOpt).join('')}</optgroup>`;
+            }
+
+            const res = await Swal.fire({
+                title: '🧾 Vincular Nota de Entrega',
+                width: '540px',
+                html: `
+                    <div style="text-align:left; font-size:13px;">
+                        <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:10px; margin-bottom:12px;">
+                            <div style="font-weight:700; color:#1e293b;">${SecuritySanitizer.escapeHtml(ped.cliente || 'Cliente')}</div>
+                            <div style="font-size:12px; color:#64748b;">Fecha: ${SecuritySanitizer.escapeHtml(ped.fecha || 'N/A')} • Monto: <b>$${Number(ped.total || 0).toFixed(2)}</b></div>
+                        </div>
+
+                        <label style="display:block; font-weight:700; color:#334155; margin-bottom:5px; font-size:12px;">1. Seleccionar factura existente sin vincular:</label>
+                        <select id="swal-select-factura-manual" style="width:100%; padding:9px 10px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px; background:#fff; margin-bottom:12px;">
+                            ${optionsHtml}
+                        </select>
+
+                        <label style="display:block; font-weight:700; color:#334155; margin-bottom:5px; font-size:12px;">2. O escribe un número de N/E manual (ej. 0635):</label>
+                        <input type="text" id="swal-input-nro-manual" placeholder="Ej: 0635" style="width:100%; box-sizing:border-box; padding:9px 10px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px;">
+                    </div>
+                `,
+                showCancelButton: true,
+                showDenyButton: true,
+                confirmButtonText: '🔗 Vincular Nota de Entrega',
+                denyButtonText: '🧾 Ir a Facturación y Crear N/E',
+                cancelButtonText: 'Cancelar',
+                confirmButtonColor: '#385723',
+                denyButtonColor: '#1d6fa5',
+                didOpen: () => {
+                    const sel = document.getElementById('swal-select-factura-manual');
+                    const inp = document.getElementById('swal-input-nro-manual');
+                    if (sel && inp) {
+                        sel.addEventListener('change', () => { if (sel.value) inp.value = ''; });
+                        inp.addEventListener('input', () => { if (inp.value.trim()) sel.value = ''; });
+                    }
+                },
+                preConfirm: () => {
+                    const facId = document.getElementById('swal-select-factura-manual')?.value || '';
+                    const nroManual = SecuritySanitizer.cleanText((document.getElementById('swal-input-nro-manual')?.value || '').trim(), 30);
+                    if (!facId && !nroManual) {
+                        Swal.showValidationMessage('Selecciona una factura de la lista, escribe un número manual o usa "Ir a Facturación y Crear N/E".');
+                        return false;
+                    }
+                    return { facId, nroManual };
+                }
+            });
+
+            if (res.isDenied) {
+                window.enviarPedidoAFacturacion(docId);
+                return;
+            }
+            if (!res.isConfirmed || !res.value) return;
 
             try {
-                const datosPed = {
-                    facturado: true,
-                    notaEntregaNro: nroFinal,
-                    facturaDocId: matchFac ? matchFac.id : null,
-                    fechaFacturacion: (matchFac?.fac?.fecha) || new Date().toLocaleDateString('es-VE')
-                };
-                await updateDoc(doc(db, "pedidos", docId), datosPed);
-                sincronizarCachePedidoFacturacion(docId, datosPed);
-
-                if (matchFac) {
-                    await updateDoc(doc(db, "facturas", matchFac.id), { pedidoId: docId });
-                    window.facturasDBLocal[matchFac.id].pedidoId = docId;
+                const { facId, nroManual } = res.value;
+                if (facId && window.facturasDBLocal?.[facId]) {
+                    const facSel = window.facturasDBLocal[facId];
+                    await guardarVinculoPedidoFactura(docId, facId, facSel.nro, facSel.fecha);
+                } else {
+                    const matchFac = buscarFacturaPorNro(nroManual);
+                    const nroFinal = matchFac ? String(matchFac.fac.nro || nroManual).trim() : nroManual;
+                    await guardarVinculoPedidoFactura(docId, matchFac ? matchFac.id : null, nroFinal, matchFac?.fac?.fecha);
                 }
                 await window.cargarPedidos();
+                Swal.fire({ toast: true, position: 'top-end', icon: 'success', title: 'Nota de Entrega vinculada', showConfirmButton: false, timer: 2200 });
             } catch (err) {
                 console.error("Error vinculando Nota de Entrega:", err);
-                alert("No se pudo vincular la Nota de Entrega: " + err.message);
+                Swal.fire('Error', 'No se pudo vincular la Nota de Entrega: ' + err.message, 'error');
             }
         };
 
