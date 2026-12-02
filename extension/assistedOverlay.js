@@ -357,24 +357,27 @@
             return { encontrado: false, error: 'No se encontraron filas activas en la tabla de Tealca' };
         }
 
-        // Extraer eventos detallados si existen
+        // Extraer eventos detallados sin duplicados (desktop + mobile)
         const eventosDetallados = [];
+        const eventosVistos = new Set();
         detallesTracking.forEach((det) => {
             const items = Array.from(det.querySelectorAll('.rastreo-detalle, .flex-detalle, .flex-detalle-first, .flex-detalle-last, .flex-one'));
-            items.forEach((item, pIdx) => {
+            items.forEach((item) => {
                 const statusTxt = (item.querySelector('.text-color')?.innerText || '').trim();
                 const descTxt = (item.querySelector('.text-description')?.innerText || '').trim();
                 let fecha = '';
                 let desc = descTxt;
                 const parts = descTxt.split(/\s*-\s*/);
-                if (parts.length >= 2 && /\d{2}[\/\-]\d{2}[\/\-]\d{4}/.test(parts[0])) {
+                if (parts.length >= 2 && /\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4}/.test(parts[0])) {
                     fecha = parts[0].trim();
                     desc = parts.slice(1).join(' - ').trim();
                 }
 
-                if (statusTxt || descTxt) {
+                const clave = `${statusTxt.toUpperCase()}|${fecha.toUpperCase()}|${desc.toUpperCase()}`;
+                if ((statusTxt || descTxt) && !eventosVistos.has(clave)) {
+                    eventosVistos.add(clave);
                     eventosDetallados.push({
-                        paso: pIdx + 1,
+                        paso: eventosDetallados.length + 1,
                         fecha: fecha,
                         hora: '',
                         estatus: statusTxt || 'Movimiento',

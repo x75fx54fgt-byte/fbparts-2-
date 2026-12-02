@@ -783,10 +783,10 @@
             const badgeTotal = document.getElementById('badge-total-eventos');
             container.innerHTML = '';
 
-            let lista = Array.isArray(movimientos) ? [...movimientos] : [];
+            let rawLista = Array.isArray(movimientos) ? [...movimientos] : [];
 
-            if (lista.length === 0) {
-                lista = [{
+            if (rawLista.length === 0) {
+                rawLista = [{
                     paso: 1,
                     fecha: dataDoc.fechaEmision || new Date().toLocaleDateString('es-VE'),
                     hora: '',
@@ -796,26 +796,55 @@
                 }];
             }
 
-            badgeTotal.innerText = `${lista.length} evento${lista.length === 1 ? '' : 's'}`;
-
-            if (lista.length > 1 && lista[0].paso === 1 && lista[lista.length - 1].paso > 1) {
-                lista.reverse();
+            // Ordenar cronológicamente inverso si vienen ascendentes antes de deduplicar
+            if (rawLista.length > 1 && rawLista[0].paso === 1 && rawLista[rawLista.length - 1].paso > 1) {
+                rawLista.reverse();
             }
+
+            // Normalizar fechas atrapadas en ubicación y eliminar duplicados exactos
+            const vistos = new Set();
+            const lista = [];
+
+            rawLista.forEach((ev) => {
+                let fechaLimpia = String(ev.fecha || '').trim();
+                let ubicLimpia = String(ev.ubicacion || '').trim();
+                const estatusLimpio = String(ev.estatus || 'Actualización').trim();
+
+                // Si la fecha quedó dentro de ubicación (ej: "12/1/2026 8:18:47 AM -")
+                const matchFechaEnUbic = ubicLimpia.match(/^(\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4}(?:\s+\d{1,2}:\d{2}(?::\d{2})?\s*(?:AM|PM)?)?)\s*-\s*(.*)$/i);
+                if (matchFechaEnUbic) {
+                    if (!fechaLimpia) fechaLimpia = matchFechaEnUbic[1].trim();
+                    ubicLimpia = matchFechaEnUbic[2].trim();
+                }
+
+                const claveUnica = `${estatusLimpio.toUpperCase()}|${fechaLimpia.toUpperCase()}|${ubicLimpia.toUpperCase()}`;
+                if (!vistos.has(claveUnica)) {
+                    vistos.add(claveUnica);
+                    lista.push({
+                        ...ev,
+                        fecha: fechaLimpia,
+                        estatus: estatusLimpio,
+                        ubicacion: ubicLimpia
+                    });
+                }
+            });
+
+            badgeTotal.innerText = `${lista.length} evento${lista.length === 1 ? '' : 's'}`;
 
             lista.forEach((item, index) => {
                 const esMasReciente = (index === 0);
 
                 let iconClass = 'fa-truck';
                 let iconBg = 'bg-blue-100 text-blue-700';
-                const estLower = String(item.estatus || '').toLowerCase();
+                const estLower = item.estatus.toLowerCase();
 
-                if (estLower.includes('entregad') || estLower.includes('recibid')) {
+                if (estLower.includes('entregad') || estLower.includes('recibid') || estLower.includes('recepci')) {
                     iconClass = 'fa-check-circle';
                     iconBg = 'bg-emerald-100 text-emerald-700';
                 } else if (estLower.includes('sucursal') || estLower.includes('oficina') || estLower.includes('taquilla') || estLower.includes('disponible')) {
                     iconClass = 'fa-building';
                     iconBg = 'bg-purple-100 text-purple-700';
-                } else if (estLower.includes('tienda') || estLower.includes('origen') || estLower.includes('recepcion')) {
+                } else if (estLower.includes('tienda') || estLower.includes('origen') || estLower.includes('creada')) {
                     iconClass = 'fa-boxes-packing';
                     iconBg = 'bg-amber-100 text-amber-700';
                 }
@@ -825,20 +854,18 @@
                     : '';
 
                 const cardBorder = esMasReciente ? 'border-[#385723] shadow-sm bg-white' : 'border-gray-200 bg-gray-50/70';
-
                 const fechaHoraStr = [item.fecha, item.hora].filter(Boolean).join(' • ') || 'Fecha registrada';
-                const ubicacionStr = [item.ubicacion, item.oficina].filter(Boolean).join(' — ') || 'En tránsito';
+                const ubicacionStr = [item.ubicacion, item.oficina].filter(Boolean).join(' — ') || 'Red Logística Tealca';
 
                 container.innerHTML += `
                     <div class="relative flex items-start gap-3">
                         <div class="absolute -left-10 mt-1 w-7 h-7 rounded-full ${iconBg} flex items-center justify-center text-xs font-bold shadow-xs z-10 ring-4 ring-white">
                             <i class="fas ${iconClass}"></i>
                         </div>
-
                         <div class="flex-1 border ${cardBorder} rounded-xl p-3 text-xs transition hover:shadow-xs">
                             <div class="flex flex-wrap items-center justify-between gap-1 mb-1">
                                 <div class="font-oswald text-sm font-bold text-gray-900 uppercase flex items-center">
-                                    <span>${item.estatus || 'Actualización'}</span>
+                                    <span>${item.estatus}</span>
                                     ${badgeReciente}
                                 </div>
                                 <div class="text-[11px] text-gray-500 font-medium">

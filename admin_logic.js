@@ -3337,6 +3337,30 @@ REGLAS CRÍTICAS:
                 alert("Error al actualizar la información del pedido."); 
             }
             btn.innerHTML = "Guardar"; btn.disabled = false;
+
+            // Sincronizar cambios manuales con tracking_publico
+                const guiasSync = (trackingVal || trackingMotVal || '').split(/[,;/]+/).map(s => s.trim()).filter(Boolean);
+                const estLowSync = (datosActualizados.estado || '').toLowerCase();
+                let estadoClaveSync = 'en_transito';
+                if (estLowSync.includes('entregad')) estadoClaveSync = 'entregado';
+                else if (estLowSync.includes('retiro') || estLowSync.includes('sucursal') || estLowSync.includes('casillero')) estadoClaveSync = 'en_sucursal';
+                else if (estLowSync.includes('pendiente')) estadoClaveSync = 'en_origen';
+
+                for (const gCod of guiasSync) {
+                    if (gCod.toLowerCase() === 'pendiente') continue;
+                    const payloadPublico = {
+                        codigoGuia: gCod,
+                        estadoActual: estadoClaveSync,
+                        estadoTexto: estadoClaveSync === 'entregado'
+                            ? 'Entregado al cliente (Confirmado por F&B Parts)'
+                            : `Estatus actualizado: ${datosActualizados.estado}`,
+                        fechaActualizacion: new Date().toISOString()
+                    };
+                    if (datosActualizados.rutasMotorizado) {
+                        payloadPublico.ciudadDestino = datosActualizados.rutasMotorizado.toUpperCase();
+                    }
+                    await setDoc(doc(db, "tracking_publico", gCod), payloadPublico, { merge: true });
+                }
         };
 
         window.eliminarPedido = async function() {
