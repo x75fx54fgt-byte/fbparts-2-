@@ -246,6 +246,66 @@
     // 3. EXTRACTORES ESPECIALIZADOS DE DOM (TEALCA, ZOOM Y GENÉRICO)
 
     /**
+     * Parsea fecha/hora de un evento para determinar orden cronológico real
+     */
+    function parseFechaEventoExt(fechaStr, horaStr) {
+        const str = `${fechaStr || ''} ${horaStr || ''}`.trim();
+        if (!str) return null;
+        const mDMY = str.match(/(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)?)?/i);
+        if (mDMY) {
+            const p1 = parseInt(mDMY[1], 10);
+            const p2 = parseInt(mDMY[2], 10);
+            let y = parseInt(mDMY[3], 10);
+            if (y < 100) y += 2000;
+            // Soportar DD/MM/YYYY y M/D/YYYY (cuando p2 > 12)
+            let day = p1, month = p2 - 1;
+            if (p2 > 12 && p1 <= 12) { day = p2; month = p1 - 1; }
+            let hr = mDMY[4] ? parseInt(mDMY[4], 10) : 0;
+            const min = mDMY[5] ? parseInt(mDMY[5], 10) : 0;
+            const sec = mDMY[6] ? parseInt(mDMY[6], 10) : 0;
+            const ampm = (mDMY[7] || '').toUpperCase();
+            if (ampm === 'PM' && hr < 12) hr += 12;
+            if (ampm === 'AM' && hr === 12) hr = 0;
+            const dt = new Date(y, month, day, hr, min, sec);
+            if (!isNaN(dt.getTime())) return dt.getTime();
+        }
+        const dtFallback = new Date(str);
+        return isNaN(dtFallback.getTime()) ? null : dtFallback.getTime();
+    }
+
+    function obtenerUltimoEventoCronologicoExt(eventos) {
+        if (!Array.isArray(eventos) || eventos.length === 0) return null;
+        if (eventos.length === 1) return eventos[0];
+        const tsPrimero = parseFechaEventoExt(eventos[0].fecha, eventos[0].hora);
+        const tsUltimo = parseFechaEventoExt(eventos[eventos.length - 1].fecha, eventos[eventos.length - 1].hora);
+        if (tsPrimero !== null && tsUltimo !== null) {
+            return tsPrimero > tsUltimo ? eventos[0] : eventos[eventos.length - 1];
+        }
+        // Si no hay fechas comparables, verificar si el primer elemento ya dice "entregado" o "tienda destino" mientras el último dice "creada"/"origen"
+        const norm0 = `${eventos[0].estatus || ''} ${eventos[0].ubicacion || ''}`.toLowerCase();
+        const normLast = `${eventos[eventos.length - 1].estatus || ''} ${eventos[eventos.length - 1].ubicacion || ''}`.toLowerCase();
+        if (/cread[oa]|tienda origen|recibido en origen/.test(normLast) && !/cread[oa]|tienda origen/.test(norm0)) {
+            return eventos[0];
+        }
+        return eventos[eventos.length - 1];
+    }
+
+    function evaluarEstadoDesdeUltimoEventoExt(eventos) {
+        const ultimo = obtenerUltimoEventoCronologicoExt(eventos);
+        if (!ultimo) return null;
+        const rawDesc = [ultimo.estatus, ultimo.ubicacion, ultimo.oficina].filter(Boolean).join(' — ').trim();
+        const norm = rawDesc.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+
+        if (/entregad[oa]|retirad[oa]\s+por\s+(el\s+)?(cliente|destinatario)|entrega\s+efectiva|entrega\s+efectuada|recibido\s+conforme/.test(norm)) {
+            return { estado: 'entregado', estadoEstandar: 'ENTREGADO', resumen: rawDesc, ultimoEvento: ultimo };
+        }
+        if (/tienda\s+destino|recepcion\s+en\s+tienda|oficina\s+destino|sucursal\s+destino|disponible\s+para\s+(el\s+)?retiro|listo\s+para\s+(el\s+)?retiro|en\s+taquilla|en\s+sucursal|por\s+retirar/.test(norm)) {
+            return { estado: 'en_sucursal', estadoEstandar: 'LISTO_RETIRO', resumen: rawDesc, ultimoEvento: ultimo };
+        }
+        return null;
+    }
+
+    /**
      * Extractor seguro para Tealca en el DOM
      * REGLA ESTRICTA: NUNCA buscar "Entregado" en document.body.innerText global.
      * Extrae exclusivamente las filas reales dentro de la tabla de resultados bajo ESTATUS GUÍA
@@ -444,6 +504,22 @@
             });
         }
 
+        // Validación por último evento cronológico detallado (corrige Tealca cuando resumen dice "En tránsito" pero ya llegó a tienda destino o fue entregado)
+        if (estadoNormalizado !== 'entregado' && eventosDetallados.length > 0) {
+            const overrideEvt = evaluarEstadoDesdeUltimoEventoExt(eventosDetallados);
+            if (overrideEvt) {
+                if (overrideEvt.estado === 'entregado') {
+                    estadoNormalizado = 'entregado';
+                    estadoEstandar = 'ENTREGADO';
+                    resumen = overrideEvt.resumen || resumen;
+                } else if (overrideEvt.estado === 'en_sucursal' && (estadoNormalizado === 'en_transito' || estadoNormalizado === 'en_origen')) {
+                    estadoNormalizado = 'en_sucursal';
+                    estadoEstandar = 'LISTO_RETIRO';
+                    resumen = overrideEvt.resumen || resumen;
+                }
+            }
+        }
+
         return {
             encontrado: true,
             carrier: 'tealca',
@@ -560,6 +636,22 @@
             estadoNormalizado = 'en_transito';
             estadoEstandar = 'EN_TRANSITO';
             resumen = 'En tránsito hacia destino (Zoom)';
+        }
+
+        // Validación de seguridad por último evento cronológico detallado en Zoom
+        if (movimientos.length > 0) {
+            const overrideZoom = evaluarEstadoDesdeUltimoEventoExt(movimientos);
+            if (overrideZoom) {
+                if (overrideZoom.estado === 'entregado') {
+                    estadoNormalizado = 'entregado';
+                    estadoEstandar = 'ENTREGADO';
+                    if (overrideZoom.resumen) resumen = overrideZoom.resumen;
+                } else if (overrideZoom.estado === 'en_sucursal' && estadoNormalizado !== 'entregado') {
+                    estadoNormalizado = 'en_sucursal';
+                    estadoEstandar = 'LISTO_RETIRO';
+                    if (overrideZoom.resumen) resumen = overrideZoom.resumen;
+                }
+            }
         }
 
         return {

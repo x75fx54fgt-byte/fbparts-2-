@@ -333,7 +333,7 @@ async function sincronizarTrackingPublico({ codigoGuia, pedido, carrier, normali
 
         if (estatusCodigo === 'entregado' || estatusEstandar === ESTADOS_ESTANDAR.ENTREGADO) {
             estadoClave = 'entregado';
-        } else if (estatusCodigo === 'en_sucursal' || estatusEstandar === ESTADOS_ESTANDAR.LISTO_RETIRO) {
+        } else if (estatusCodigo === 'en_sucursal' || estatusEstandar === ESTADOS_ESTANDAR.LISTO_RETIRO || estatusEstandar === 'EN_SUCURSAL') {
             estadoClave = 'en_sucursal';
         } else if (estatusCodigo === 'en_origen' || estatusEstandar === 'EN_ORIGEN') {
             estadoClave = 'en_origen';
@@ -907,6 +907,50 @@ async function consultarGuiaViaTab(carrier, numeroGuia) {
                     let historialMovs = [];
                     if (eventosDetallados.length > 0) {
                         historialMovs = eventosDetallados;
+
+                        // Validar cronológicamente el último evento detallado (corrige "En tránsito" cuando ya llegó a destino)
+                        const parseTsT = (fStr) => {
+                            if (!fStr) return null;
+                            const m = String(fStr).match(/(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)?)?/i);
+                            if (m) {
+                                const p1 = parseInt(m[1], 10), p2 = parseInt(m[2], 10);
+                                let y = parseInt(m[3], 10); if (y < 100) y += 2000;
+                                let d = p1, mo = p2 - 1;
+                                if (p2 > 12 && p1 <= 12) { d = p2; mo = p1 - 1; }
+                                let hr = m[4] ? parseInt(m[4], 10) : 0;
+                                const mn = m[5] ? parseInt(m[5], 10) : 0;
+                                const ap = (m[7] || '').toUpperCase();
+                                if (ap === 'PM' && hr < 12) hr += 12;
+                                if (ap === 'AM' && hr === 12) hr = 0;
+                                const dt = new Date(y, mo, d, hr, mn);
+                                if (!isNaN(dt.getTime())) return dt.getTime();
+                            }
+                            return null;
+                        };
+                        let ultEv = eventosDetallados[eventosDetallados.length - 1];
+                        if (eventosDetallados.length > 1) {
+                            const ts0 = parseTsT(eventosDetallados[0].fecha);
+                            const tsL = parseTsT(ultEv.fecha);
+                            if (ts0 !== null && tsL !== null) {
+                                ultEv = ts0 > tsL ? eventosDetallados[0] : ultEv;
+                            } else if (/cread[oa]|tienda origen|recibido en origen/i.test(`${ultEv.estatus} ${ultEv.ubicacion}`) && !/cread[oa]|tienda origen/i.test(`${eventosDetallados[0].estatus}`)) {
+                                ultEv = eventosDetallados[0];
+                            }
+                        }
+                        const descUlt = [ultEv.estatus, ultEv.ubicacion, ultEv.oficina].filter(Boolean).join(' — ').trim();
+                        const normUlt = descUlt.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+
+                        if (estCodigo !== 'entregado') {
+                            if (/entregad[oa]|retirad[oa]\s+por\s+(el\s+)?(cliente|destinatario)|entrega\s+efectiva|entrega\s+efectuada|recibido\s+conforme/.test(normUlt)) {
+                                estCodigo = 'entregado';
+                                estEstandar = 'ENTREGADO';
+                                if (descUlt) resTxt = descUlt;
+                            } else if (/tienda\s+destino|recepcion\s+en\s+tienda|oficina\s+destino|sucursal\s+destino|disponible\s+para\s+(el\s+)?retiro|listo\s+para\s+(el\s+)?retiro|en\s+taquilla|en\s+sucursal|por\s+retirar/.test(normUlt)) {
+                                estCodigo = 'en_sucursal';
+                                estEstandar = 'LISTO_RETIRO';
+                                if (descUlt) resTxt = descUlt;
+                            }
+                        }
                     } else {
                         filasExtraidas.forEach((f, idx) => {
                             historialMovs.push({
@@ -1021,6 +1065,53 @@ async function consultarGuiaViaTab(carrier, numeroGuia) {
 }
 
 /**
+ * Evalúa el estado real desde el último evento cronológico de historialMovimientos (para Zoom/Tealca en Service Worker)
+ */
+function evaluarEstadoDesdeUltimoEventoSW(movimientos) {
+    if (!Array.isArray(movimientos) || movimientos.length === 0) return null;
+    const parseTs = (fStr, hStr) => {
+        const s = `${fStr || ''} ${hStr || ''}`.trim();
+        if (!s) return null;
+        const m = s.match(/(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)?)?/i);
+        if (m) {
+            const p1 = parseInt(m[1], 10), p2 = parseInt(m[2], 10);
+            let y = parseInt(m[3], 10); if (y < 100) y += 2000;
+            let d = p1, mo = p2 - 1;
+            if (p2 > 12 && p1 <= 12) { d = p2; mo = p1 - 1; }
+            let hr = m[4] ? parseInt(m[4], 10) : 0;
+            const mn = m[5] ? parseInt(m[5], 10) : 0;
+            const ap = (m[7] || '').toUpperCase();
+            if (ap === 'PM' && hr < 12) hr += 12;
+            if (ap === 'AM' && hr === 12) hr = 0;
+            const dt = new Date(y, mo, d, hr, mn);
+            if (!isNaN(dt.getTime())) return dt.getTime();
+        }
+        return null;
+    };
+
+    let ult = movimientos[movimientos.length - 1];
+    if (movimientos.length > 1) {
+        const ts0 = parseTs(movimientos[0].fecha, movimientos[0].hora);
+        const tsL = parseTs(ult.fecha, ult.hora);
+        if (ts0 !== null && tsL !== null) {
+            ult = ts0 > tsL ? movimientos[0] : ult;
+        } else if (/cread[oa]|tienda origen|recibido en origen/i.test(`${ult.estatus} ${ult.ubicacion}`) && !/cread[oa]|tienda origen/i.test(`${movimientos[0].estatus}`)) {
+            ult = movimientos[0];
+        }
+    }
+
+    const desc = [ult.estatus, ult.ubicacion, ult.oficina].filter(Boolean).join(' — ').trim();
+    const norm = desc.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    if (/entregad[oa]|retirad[oa]\s+por\s+(el\s+)?(cliente|destinatario)|entrega\s+efectiva|entrega\s+efectuada|recibido\s+conforme/.test(norm)) {
+        return { estado: ESTADOS_ESTANDAR.ENTREGADO, resumen: desc };
+    }
+    if (/tienda\s+destino|recepcion\s+en\s+tienda|oficina\s+destino|sucursal\s+destino|disponible\s+para\s+(el\s+)?retiro|listo\s+para\s+(el\s+)?retiro|en\s+taquilla|en\s+sucursal|por\s+retirar/.test(norm)) {
+        return { estado: ESTADOS_ESTANDAR.LISTO_RETIRO, resumen: desc };
+    }
+    return null;
+}
+
+/**
  * Parsea el HTML de ZOOMTrack directamente en el Service Worker (sin DOMParser)
  * filtrando scripts, headers, navs y localizando el bloque "INFORMACIÓN DEL ENVÍO".
  */
@@ -1094,6 +1185,17 @@ function parsearHtmlTrackingZoom(htmlRaw) {
         // ¡Éxito! Contiene la información del envío. Se ignora cualquier mención a CleanTalk
         const seccionTracking = limpio.substring(matchEncabezado);
 
+        // Validación de seguridad por último evento cronológico de Zoom antes de clasificar en tránsito
+        const overrideZoomSW = evaluarEstadoDesdeUltimoEventoSW(historialMovimientos);
+        if (overrideZoomSW && overrideZoomSW.estado === ESTADOS_ESTANDAR.ENTREGADO) {
+            return {
+                estado: ESTADOS_ESTANDAR.ENTREGADO,
+                resumen: overrideZoomSW.resumen || 'Entregado al cliente (Confirmado por Zoom)',
+                historialMovimientos,
+                bloqueoTemporal: false
+            };
+        }
+
         // A) PRIORIDAD 1: ENTREGADO (Evaluar SIEMPRE antes que taquilla/oficina)
         if (/\b(entregad[oa]\s+al\s+cliente|retirad[oa]\s+por\s+destinatario|entregad[oa]s?|recibid[oa]s?\s+conforme|entregad[oa]\s+en\s+destino|entrega\s+efectuada|retirad[oa]\s+por|delivered|signed\s+by)\b/i.test(seccionTracking)) {
             const matchRecibido = seccionTracking.match(/recibid[oa]\s+por\s*:?\s*([A-Za-z\s]+)/i);
@@ -1119,6 +1221,14 @@ function parsearHtmlTrackingZoom(htmlRaw) {
         }
 
         // C) PRIORIDAD 3: LISTO_RETIRO (Solo si NO está entregado ni tiene novedad)
+        if (overrideZoomSW && overrideZoomSW.estado === ESTADOS_ESTANDAR.LISTO_RETIRO) {
+            return {
+                estado: ESTADOS_ESTANDAR.LISTO_RETIRO,
+                resumen: overrideZoomSW.resumen || 'Disponible para retiro en oficina/taquilla destino Zoom',
+                historialMovimientos,
+                bloqueoTemporal: false
+            };
+        }
         if (/\b(disponible\s+para\s+(el\s+)?retiro|en\s+taquilla|en\s+oficina\s+destino|en\s+ciudad\s+destino|en\s+oficina|en\s+agencia\s+destino|ready\s+for\s+pick-?up)\b/i.test(seccionTracking)) {
             return {
                 estado: ESTADOS_ESTANDAR.LISTO_RETIRO,
@@ -1465,7 +1575,18 @@ export async function ejecutarRastreoSecuencial(forzar = false) {
                     }
                 } else if (resultadoPortal && resultadoPortal.datosZoom) {
                     normalizado = normalizarEstatus(resultadoPortal.texto);
-                    tarea.guia.historialMovimientos = resultadoPortal.datosZoom.historialMovimientos || [];
+                    const movsZ = resultadoPortal.datosZoom.historialMovimientos || [];
+                    tarea.guia.historialMovimientos = movsZ;
+                    const overrideZ = evaluarEstadoDesdeUltimoEventoSW(movsZ);
+                    if (overrideZ) {
+                        if (overrideZ.estado === ESTADOS_ESTANDAR.ENTREGADO) {
+                            normalizado.estado = ESTADOS_ESTANDAR.ENTREGADO;
+                            if (overrideZ.resumen) normalizado.resumen = overrideZ.resumen;
+                        } else if (overrideZ.estado === ESTADOS_ESTANDAR.LISTO_RETIRO && normalizado.estado !== ESTADOS_ESTANDAR.ENTREGADO) {
+                            normalizado.estado = ESTADOS_ESTANDAR.LISTO_RETIRO;
+                            if (overrideZ.resumen) normalizado.resumen = overrideZ.resumen;
+                        }
+                    }
                 } else if (resultadoPortal && resultadoPortal.exito) {
                     normalizado = normalizarEstatus(resultadoPortal.texto);
                 } else {

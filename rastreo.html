@@ -78,6 +78,7 @@
         /* Step connector progress bar */
         .step-line-fill {
             transition: width 0.6s cubic-bezier(0.4, 0, 0.2, 1);
+            max-width: calc(100% - 4rem);
         }
 
         /* Timeline connector line */
@@ -284,7 +285,7 @@
                     <div class="absolute top-1/2 left-8 right-8 -translate-y-1/2 h-1.5 bg-gray-200 rounded-full z-0"></div>
 
                     <!-- Línea activa de progreso -->
-                    <div id="barra-progreso-fill" class="step-line-fill absolute top-1/2 left-8 -translate-y-1/2 h-1.5 bg-[#385723] rounded-full z-0" style="width: 50%;"></div>
+                    <div id="barra-progreso-fill" class="step-line-fill absolute top-1/2 left-8 -translate-y-1/2 h-1.5 bg-[#385723] rounded-full z-0" style="width: 50%; max-width: calc(100% - 4rem);"></div>
 
                     <!-- Los 4 pasos interactivos -->
                     <div class="relative z-10 flex items-center justify-between">
@@ -324,6 +325,42 @@
                             <div class="text-[10px] text-gray-400 hidden sm:block">Completado</div>
                         </div>
                     </div>
+                </div>
+            </section>
+
+            <!-- 2.5. MAPA DE SEDE / PUNTO DE RETIRO -->
+            <section id="seccion-mapa-sede" class="hidden bg-white rounded-2xl p-4 sm:p-5 shadow-sm border border-gray-200/80 transition-all">
+                <div class="flex flex-wrap items-start justify-between gap-2 mb-3">
+                    <div class="min-w-0 flex-1">
+                        <div class="flex flex-wrap items-center gap-2">
+                            <h2 id="titulo-mapa-sede" class="font-oswald text-base font-bold text-gray-800 uppercase tracking-wide flex items-center gap-2">
+                                📍 Última Sede / Plataforma Reportada
+                            </h2>
+                            <span id="badge-mapa-sede" class="hidden text-[10px] font-oswald font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200">
+                                Listo para retirar
+                            </span>
+                        </div>
+                        <p id="nombre-sede-mapa" class="text-xs text-gray-600 mt-1 font-medium truncate">
+                            Consultando ubicación...
+                        </p>
+                    </div>
+                    <a id="btn-como-llegar-mapa" href="https://www.google.com/maps" target="_blank" rel="noopener noreferrer"
+                       class="inline-flex items-center gap-1.5 bg-[#385723] hover:bg-[#283f19] text-white text-xs font-oswald font-semibold uppercase tracking-wider px-3 py-2 rounded-xl shadow-xs transition flex-shrink-0">
+                        <i class="fas fa-diamond-turn-right"></i>
+                        <span>Cómo llegar</span>
+                    </a>
+                </div>
+
+                <!-- Botón colapsable cuando el envío ya fue entregado -->
+                <div id="wrap-btn-mapa-entregado" class="hidden">
+                    <button type="button" id="btn-toggle-mapa-entregado" onclick="window.mostrarMapaEntregado()"
+                        class="w-full py-2.5 px-4 rounded-xl border border-gray-300 bg-gray-50 hover:bg-gray-100 text-gray-700 text-xs font-oswald font-bold uppercase tracking-wider flex items-center justify-center gap-2 transition">
+                        <span>🗺️ Ver ubicación de entrega</span>
+                    </button>
+                </div>
+
+                <div id="wrap-iframe-mapa-sede" class="mt-1">
+                    <iframe id="iframe-mapa-sede" class="w-full h-64 sm:h-72 rounded-xl border border-gray-200" loading="lazy" referrerpolicy="no-referrer-when-downgrade" allowfullscreen></iframe>
                 </div>
             </section>
 
@@ -391,6 +428,7 @@
     </footer>
 
     <script>
+        const GOOGLE_MAPS_EMBED_API_KEY = 'AIzaSyC01Xs2xANGhK7P4mV5fcIwZDI2iRC1IOw';
         const FIREBASE_CONFIG = {
             apiKey: "AIzaSyC9bOFYHL68yoksRU9G2dwLSxCfMrSW-ew",
             projectId: "fb-parts-app"
@@ -400,6 +438,7 @@
         let _guiaActualCargada = null;
         let _listaGuiasDespacho = [];
         let _indiceGuiaActiva = 0;
+        let _mapaPendienteUrl = '';
 
         function parseFirestoreValue(val) {
             if (!val || typeof val !== 'object') return null;
@@ -597,6 +636,346 @@
             }
         }
 
+        function normalizarTextoRastreo(txt) {
+            return String(txt || '')
+                .toLowerCase()
+                .normalize('NFD')
+                .replace(/[\u0300-\u036f]/g, '')
+                .replace(/\s+/g, ' ')
+                .trim();
+        }
+
+        function parseFechaTimestampRastreo(fechaStr, horaStr) {
+            const str = `${fechaStr || ''} ${horaStr || ''}`.trim();
+            if (!str) return null;
+            const m = str.match(/(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)?)?/i);
+            if (m) {
+                const p1 = parseInt(m[1], 10);
+                const p2 = parseInt(m[2], 10);
+                let y = parseInt(m[3], 10);
+                if (y < 100) y += 2000;
+                let day = p1, month = p2 - 1;
+                if (p2 > 12 && p1 <= 12) { day = p2; month = p1 - 1; }
+                let hr = m[4] ? parseInt(m[4], 10) : 0;
+                const min = m[5] ? parseInt(m[5], 10) : 0;
+                const sec = m[6] ? parseInt(m[6], 10) : 0;
+                const ampm = (m[7] || '').toUpperCase();
+                if (ampm === 'PM' && hr < 12) hr += 12;
+                if (ampm === 'AM' && hr === 12) hr = 0;
+                const dt = new Date(y, month, day, hr, min, sec);
+                if (!isNaN(dt.getTime())) return dt.getTime();
+            }
+            return null;
+        }
+
+        function obtenerMovimientosOrdenadosLimpiados(movimientos, dataDoc = null) {
+            let rawLista = Array.isArray(movimientos) ? [...movimientos] : [];
+
+            if (rawLista.length === 0 && dataDoc) {
+                rawLista = [{
+                    paso: 1,
+                    fecha: dataDoc.fechaEmision || new Date().toLocaleDateString('es-VE'),
+                    hora: '',
+                    estatus: dataDoc.estadoTexto || 'Despacho registrado en sistema de envíos',
+                    ubicacion: dataDoc.ciudadDestino || 'Sede Principal F&B Parts',
+                    oficina: dataDoc.agencia || 'Centro de Despacho'
+                }];
+            }
+
+            if (rawLista.length > 1) {
+                const ts0 = parseFechaTimestampRastreo(rawLista[0].fecha, rawLista[0].hora);
+                const tsLast = parseFechaTimestampRastreo(rawLista[rawLista.length - 1].fecha, rawLista[rawLista.length - 1].hora);
+                if (ts0 !== null && tsLast !== null) {
+                    if (tsLast > ts0) rawLista.reverse();
+                } else if (rawLista[0].paso === 1 && rawLista[rawLista.length - 1].paso > 1) {
+                    rawLista.reverse();
+                } else {
+                    const n0 = normalizarTextoRastreo(`${rawLista[0].estatus || ''} ${rawLista[0].ubicacion || ''}`);
+                    const nL = normalizarTextoRastreo(`${rawLista[rawLista.length - 1].estatus || ''} ${rawLista[rawLista.length - 1].ubicacion || ''}`);
+                    if ((n0.includes('creada') || n0.includes('tienda origen')) && !nL.includes('creada') && !nL.includes('tienda origen')) {
+                        rawLista.reverse();
+                    }
+                }
+            }
+
+            const vistos = new Set();
+            const lista = [];
+            rawLista.forEach((ev) => {
+                let fechaLimpia = String(ev.fecha || '').trim();
+                let ubicLimpia = String(ev.ubicacion || '').trim();
+                const estatusLimpio = String(ev.estatus || 'Actualización').trim();
+
+                const matchFechaEnUbic = ubicLimpia.match(/^(\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4}(?:\s+\d{1,2}:\d{2}(?::\d{2})?\s*(?:AM|PM)?)?)\s*-\s*(.*)$/i);
+                if (matchFechaEnUbic) {
+                    if (!fechaLimpia) fechaLimpia = matchFechaEnUbic[1].trim();
+                    ubicLimpia = matchFechaEnUbic[2].trim();
+                }
+
+                const claveUnica = `${estatusLimpio.toUpperCase()}|${fechaLimpia.toUpperCase()}|${ubicLimpia.toUpperCase()}`;
+                if (!vistos.has(claveUnica)) {
+                    vistos.add(claveUnica);
+                    lista.push({
+                        ...ev,
+                        fecha: fechaLimpia,
+                        estatus: estatusLimpio,
+                        ubicacion: ubicLimpia
+                    });
+                }
+            });
+
+            return lista;
+        }
+
+        function construirDescripcionRealEvento(ev) {
+            if (!ev) return '';
+            const est = String(ev.estatus || '').trim();
+            const ubic = String(ev.ubicacion || '').trim();
+            const ofic = String(ev.oficina || '').trim();
+            const partes = [];
+            if (est) partes.push(est);
+            if (ubic && !est.toUpperCase().includes(ubic.toUpperCase())) partes.push(ubic);
+            if (ofic && !est.toUpperCase().includes(ofic.toUpperCase()) && !ubic.toUpperCase().includes(ofic.toUpperCase())) partes.push(ofic);
+            return partes.join(' — ');
+        }
+
+        function inferirEstadoDesdeHistorial(estadoActual, estadoTexto, movimientos) {
+            const estadoInicial = String(estadoActual || 'en_transito').toLowerCase().trim() || 'en_transito';
+            const lista = obtenerMovimientosOrdenadosLimpiados(movimientos);
+            const ultimoEvento = lista.length > 0 ? lista[0] : null;
+
+            let estadoFinal = estadoInicial;
+            let estadoTextoFinal = String(estadoTexto || '').trim() || 'Despacho activo en ruta hacia destino.';
+            let fueElevado = false;
+
+            if (ultimoEvento) {
+                const descReal = construirDescripcionRealEvento(ultimoEvento);
+                const normUltimo = normalizarTextoRastreo(`${ultimoEvento.estatus || ''} ${ultimoEvento.ubicacion || ''} ${ultimoEvento.oficina || ''}`);
+
+                const esEntregadoHist = /\b(entregad[oa]|retirad[oa]\s+por\s+(el\s+)?cliente|entrega\s+efectiva|entrega\s+efectuada)\b/.test(normUltimo);
+                const esSucursalHist = /(tienda\s+destino|recepcion\s+en\s+tienda|oficina\s+destino|sucursal\s+destino|disponible\s+para(\s+el)?\s+retiro|listo\s+para(\s+el)?\s+retiro|en\s+taquilla|en\s+sucursal|por\s+retirar)/.test(normUltimo);
+
+                if (estadoInicial !== 'entregado') {
+                    if (esEntregadoHist) {
+                        estadoFinal = 'entregado';
+                        fueElevado = true;
+                    } else if (esSucursalHist && estadoInicial !== 'en_sucursal') {
+                        estadoFinal = 'en_sucursal';
+                        fueElevado = true;
+                    }
+                }
+
+                const normEstadoTxt = normalizarTextoRastreo(estadoTextoFinal);
+                const esTextoGenerico = !normEstadoTxt ||
+                    normEstadoTxt.startsWith('en transito hacia destino') ||
+                    normEstadoTxt.startsWith('despacho activo') ||
+                    normEstadoTxt.startsWith('despacho registrado');
+
+                if ((fueElevado || esTextoGenerico) && descReal) {
+                    if (estadoFinal === 'en_sucursal' && esSucursalHist) {
+                        estadoTextoFinal = `Disponible en sucursal: ${descReal}`;
+                    } else if (estadoFinal === 'entregado' && esEntregadoHist) {
+                        estadoTextoFinal = `Entregado al cliente: ${descReal}`;
+                    } else if (fueElevado) {
+                        estadoTextoFinal = descReal;
+                    }
+                }
+            }
+
+            return { estadoFinal, estadoTextoFinal, ultimoEvento, fueElevado };
+        }
+
+        function capitalizarTitulosMapa(txt) {
+            return String(txt || '')
+                .toLowerCase()
+                .replace(/\b([a-záéíóúñü])/g, m => m.toUpperCase())
+                .trim();
+        }
+
+        function limpiarTextoSedeMapa(txt) {
+            if (!txt) return '';
+            return String(txt)
+                .replace(/\bRECEPCI[OÓ]N\s+EN\b/gi, ' ')
+                .replace(/\bRECEPCION\s+EN\b/gi, ' ')
+                .replace(/\bDESPACHO\s+DE\b/gi, ' ')
+                .replace(/\bCON\s+DESTINO(\s+A)?\b/gi, ' ')
+                .replace(/\bDISPONIBLE\s+PARA(\s+EL)?\s+RETIRO(\s+EN)?\b/gi, ' ')
+                .replace(/\bLIST[OA]\s+PARA(\s+EL)?\s+RETIRO(\s+EN)?\b/gi, ' ')
+                .replace(/\b(TIENDA|OFICINA|SUCURSAL)\s+DESTINO\b/gi, ' ')
+                .replace(/\bEN\s+LA\s+TIENDA\b/gi, ' ')
+                .replace(/\bPLATAFORMA(\s+LOG[IÍ]STICA)?\b/gi, ' ')
+                .replace(/\b\d{3,6}\s*-\s*/g, ' ')
+                .replace(/\s*[-–—]+\s*/g, ' ')
+                .replace(/\s+/g, ' ')
+                .trim();
+        }
+
+        function esTextoUbicacionGenericoMapa(txtLimpio) {
+            if (!txtLimpio || txtLimpio.length < 3) return true;
+            const norm = normalizarTextoRastreo(txtLimpio);
+            if (!norm || norm === 'venezuela' || norm === 'n/a' || norm === 's/n') return true;
+            return /^(en\s+transito|en\s+camino|en\s+ruta|movimiento\s+registrado|actualizacion|despacho\s+registrado|despacho\s+activo|entregado\s+al\s+cliente|recibido\s+en\s+agencia|guia\s+creada|red\s+logistica|sede\s+principal|direccion\s+acordada)/.test(norm);
+        }
+
+        function construirConsultaMapaSede(data, estadoFinal, ultimoEvento) {
+            const courierRaw = String(data?.courier || data?.agencia || 'ENCOMIENDA').trim();
+            const agenciaRaw = String(data?.agencia || courierRaw).trim();
+            const normEnvio = normalizarTextoRastreo(`${courierRaw} ${agenciaRaw}`);
+
+            // 1. Retiro en Tienda / Sede F&B Parts
+            if (normEnvio.includes('retiro') || normEnvio.includes('tienda fb') || normEnvio.includes('f&b') || normEnvio.includes('local')) {
+                return {
+                    visible: true,
+                    modo: 'place',
+                    query: 'Inversiones FB Parts, 15 Pje. Porvenir, Caracas 1010, Venezuela',
+                    etiqueta: 'Sede Principal Inversiones FB Parts (Caracas)'
+                };
+            }
+
+            // 2. Delivery / Motorizado sin sede física pública
+            if (normEnvio.includes('motorizado') || normEnvio.includes('delivery')) {
+                return { visible: false };
+            }
+
+            // 3. Encomienda (Tealca, Zoom, MRW, Handling, Intercargo, RLU, etc.)
+            let courierNombre = capitalizarTitulosMapa(courierRaw.replace(/\s*\(.*?\)\s*/g, ' ').trim());
+            if (!courierNombre || courierNombre.toLowerCase() === 'encomienda') {
+                courierNombre = capitalizarTitulosMapa(agenciaRaw) || 'Encomienda';
+            }
+
+            const ciudadFallback = String(data?.ciudadDestino || '').trim();
+            const ciudadValida = !esTextoUbicacionGenericoMapa(ciudadFallback) ? ciudadFallback : '';
+
+            const candidatosRaw = [
+                ultimoEvento?.oficina,
+                ultimoEvento?.ubicacion,
+                ultimoEvento?.estatus,
+                data?.estadoTexto
+            ].filter(Boolean);
+
+            const partesSede = [];
+            candidatosRaw.forEach(raw => {
+                const limpio = limpiarTextoSedeMapa(raw);
+                if (!limpio || esTextoUbicacionGenericoMapa(limpio)) return;
+                const normL = normalizarTextoRastreo(limpio);
+                // Evitar agregar solo el nombre del courier o duplicados
+                if (normL === normalizarTextoRastreo(courierNombre)) return;
+                if (!partesSede.some(p => normalizarTextoRastreo(p).includes(normL) || normL.includes(normalizarTextoRastreo(p)))) {
+                    partesSede.push(limpio);
+                }
+            });
+
+            // Priorizar la descripción específica de oficina/tienda más rica
+            let sedeEspecifica = '';
+            if (partesSede.length > 0) {
+                sedeEspecifica = partesSede[0];
+                // Si el primer fragmento era corto (ej. oficina) y el segundo aporta ciudad/sector distinto, unirlos
+                if (partesSede.length > 1 && sedeEspecifica.split(/\s+/).length <= 2) {
+                    const extra = partesSede[1];
+                    if (!normalizarTextoRastreo(sedeEspecifica).includes(normalizarTextoRastreo(extra))) {
+                        sedeEspecifica = `${sedeEspecifica} ${extra}`;
+                    }
+                }
+            }
+
+            if (sedeEspecifica && !esTextoUbicacionGenericoMapa(sedeEspecifica)) {
+                const sedeFormateada = capitalizarTitulosMapa(sedeEspecifica);
+                const esSoloCiudad = ciudadValida && normalizarTextoRastreo(sedeFormateada) === normalizarTextoRastreo(ciudadValida);
+                const yaTieneCourier = normalizarTextoRastreo(sedeFormateada).startsWith(normalizarTextoRastreo(courierNombre));
+                const qBase = yaTieneCourier ? sedeFormateada : `${courierNombre} ${sedeFormateada}`;
+                const queryFinal = qBase.toLowerCase().includes('venezuela') ? qBase : `${qBase}, Venezuela`;
+
+                return {
+                    visible: true,
+                    modo: esSoloCiudad ? 'search' : 'place',
+                    query: queryFinal,
+                    etiqueta: `${courierNombre} — ${sedeFormateada}`
+                };
+            }
+
+            if (ciudadValida) {
+                const ciudadFormateada = capitalizarTitulosMapa(ciudadValida);
+                return {
+                    visible: true,
+                    modo: 'search',
+                    query: `${courierNombre} ${ciudadFormateada}, Venezuela`,
+                    etiqueta: `${courierNombre} — ${ciudadFormateada}`
+                };
+            }
+
+            return { visible: false };
+        }
+
+        function construirUrlEmbedMapa(modo, query) {
+            const qEnc = encodeURIComponent(query);
+            if (typeof GOOGLE_MAPS_EMBED_API_KEY === 'string' && GOOGLE_MAPS_EMBED_API_KEY.trim() !== '') {
+                const endpoint = modo === 'place' ? 'place' : 'search';
+                return `https://www.google.com/maps/embed/v1/${endpoint}?key=${GOOGLE_MAPS_EMBED_API_KEY.trim()}&q=${qEnc}&language=es&region=VE`;
+            }
+            return `https://maps.google.com/maps?q=${qEnc}&hl=es&z=15&output=embed`;
+        }
+
+        window.mostrarMapaEntregado = function() {
+            const wrapBtn = document.getElementById('wrap-btn-mapa-entregado');
+            const wrapIframe = document.getElementById('wrap-iframe-mapa-sede');
+            const iframe = document.getElementById('iframe-mapa-sede');
+            if (!wrapIframe || !iframe || !_mapaPendienteUrl) return;
+            iframe.src = _mapaPendienteUrl;
+            wrapIframe.classList.remove('hidden');
+            if (wrapBtn) wrapBtn.classList.add('hidden');
+        };
+
+        function renderizarMapaSede(data, estadoFinal, ultimoEvento) {
+            const seccion = document.getElementById('seccion-mapa-sede');
+            const tituloEl = document.getElementById('titulo-mapa-sede');
+            const badgeEl = document.getElementById('badge-mapa-sede');
+            const nombreEl = document.getElementById('nombre-sede-mapa');
+            const btnLlegar = document.getElementById('btn-como-llegar-mapa');
+            const wrapBtnEntregado = document.getElementById('wrap-btn-mapa-entregado');
+            const wrapIframe = document.getElementById('wrap-iframe-mapa-sede');
+            const iframe = document.getElementById('iframe-mapa-sede');
+
+            if (!seccion || !iframe) return;
+
+            const consulta = construirConsultaMapaSede(data, estadoFinal, ultimoEvento);
+            if (!consulta || !consulta.visible) {
+                seccion.classList.add('hidden');
+                iframe.removeAttribute('src');
+                _mapaPendienteUrl = '';
+                return;
+            }
+
+            seccion.classList.remove('hidden');
+            const embedUrl = construirUrlEmbedMapa(consulta.modo, consulta.query);
+            const mapsLink = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(consulta.query)}`;
+            _mapaPendienteUrl = embedUrl;
+
+            if (nombreEl) nombreEl.innerText = consulta.etiqueta || consulta.query;
+            if (btnLlegar) btnLlegar.href = mapsLink;
+
+            if (estadoFinal === 'en_sucursal') {
+                seccion.className = 'bg-white rounded-2xl p-4 sm:p-5 shadow-sm border-2 border-[#385723] transition-all';
+                if (tituloEl) tituloEl.innerHTML = '🏪 Punto de Retiro Disponible';
+                if (badgeEl) badgeEl.classList.remove('hidden');
+                if (wrapBtnEntregado) wrapBtnEntregado.classList.add('hidden');
+                if (wrapIframe) wrapIframe.classList.remove('hidden');
+                iframe.src = embedUrl;
+            } else if (estadoFinal === 'entregado') {
+                seccion.className = 'bg-white rounded-2xl p-4 sm:p-5 shadow-sm border border-gray-200/80 transition-all';
+                if (tituloEl) tituloEl.innerHTML = '📍 Ubicación de Entrega';
+                if (badgeEl) badgeEl.classList.add('hidden');
+                if (wrapBtnEntregado) wrapBtnEntregado.classList.remove('hidden');
+                if (wrapIframe) wrapIframe.classList.add('hidden');
+                iframe.removeAttribute('src');
+            } else {
+                seccion.className = 'bg-white rounded-2xl p-4 sm:p-5 shadow-sm border border-gray-200/80 transition-all';
+                if (tituloEl) tituloEl.innerHTML = '📍 Última Sede / Plataforma Reportada';
+                if (badgeEl) badgeEl.classList.add('hidden');
+                if (wrapBtnEntregado) wrapBtnEntregado.classList.add('hidden');
+                if (wrapIframe) wrapIframe.classList.remove('hidden');
+                iframe.src = embedUrl;
+            }
+        }
+
         function renderizarSelectorMultiBulto() {
             const seccionMulti = document.getElementById('seccion-multibulto');
             const gridBultos = document.getElementById('grid-selector-bultos');
@@ -613,12 +992,15 @@
             seccionMulti.classList.remove('hidden');
             txtTotal.innerText = _listaGuiasDespacho.length;
 
-            const entregados = _listaGuiasDespacho.filter(g => g.estadoActual === 'entregado').length;
+            const estadosInferidos = _listaGuiasDespacho.map(item =>
+                inferirEstadoDesdeHistorial(item.estadoActual, item.estadoTexto, item.historialMovimientos || [])
+            );
+            const entregados = estadosInferidos.filter(info => info.estadoFinal === 'entregado').length;
             badgeResumen.innerText = `${entregados} de ${_listaGuiasDespacho.length} entregados`;
 
             gridBultos.innerHTML = _listaGuiasDespacho.map((item, idx) => {
                 const activo = idx === _indiceGuiaActiva;
-                const est = item.estadoActual || 'en_transito';
+                const est = estadosInferidos[idx]?.estadoFinal || 'en_transito';
 
                 let pillTexto = 'En Tránsito';
                 let pillClass = 'bg-blue-100 text-blue-800';
@@ -711,14 +1093,20 @@
                 document.getElementById('txt-fecha-actualizacion').innerText = 'Al día';
             }
 
-            document.getElementById('txt-detalle-resumen').innerText = data.estadoTexto || 'Despacho activo en ruta hacia destino.';
+            const { estadoFinal, estadoTextoFinal, ultimoEvento } = inferirEstadoDesdeHistorial(
+                data.estadoActual,
+                data.estadoTexto,
+                data.historialMovimientos || []
+            );
+
+            document.getElementById('txt-detalle-resumen').innerText = estadoTextoFinal;
 
             const btnWs = document.getElementById('btn-whatsapp-soporte');
             if (btnWs) {
                 btnWs.href = `https://wa.me/584120161036?text=Hola%20F%26B%20Parts,%20tengo%20una%20consulta%20sobre%20mi%20despacho%20guia%20${encodeURIComponent(guia)}`;
             }
 
-            const estadoClave = (data.estadoActual || 'en_transito').toLowerCase();
+            const estadoClave = estadoFinal;
             let pasoActivo = 2;
             let badgeTexto = 'EN TRÁNSITO';
             let badgeClasses = 'bg-blue-100 text-blue-800 border-blue-200';
@@ -742,13 +1130,13 @@
                 badgeTexto = 'EN SUCURSAL DESTINO';
                 badgeClasses = 'bg-purple-100 text-purple-800 border-purple-200';
                 pctProgreso = '75% COMPLETADO';
-                pctFill = '82%';
+                pctFill = '78%';
             } else if (estadoClave === 'entregado') {
                 pasoActivo = 4;
                 badgeTexto = 'ENTREGADO';
                 badgeClasses = 'bg-emerald-100 text-emerald-800 border-emerald-200';
                 pctProgreso = '100% COMPLETADO';
-                pctFill = '100%';
+                pctFill = 'calc(100% - 4rem)';
             }
 
             document.getElementById('txt-estado-badge').innerText = badgeTexto;
@@ -776,6 +1164,7 @@
             }
 
             renderizarTimeline(data.historialMovimientos || [], data);
+            renderizarMapaSede(data, estadoFinal, ultimoEvento);
         }
 
         function renderizarTimeline(movimientos, dataDoc) {
@@ -783,51 +1172,7 @@
             const badgeTotal = document.getElementById('badge-total-eventos');
             container.innerHTML = '';
 
-            let rawLista = Array.isArray(movimientos) ? [...movimientos] : [];
-
-            if (rawLista.length === 0) {
-                rawLista = [{
-                    paso: 1,
-                    fecha: dataDoc.fechaEmision || new Date().toLocaleDateString('es-VE'),
-                    hora: '',
-                    estatus: dataDoc.estadoTexto || 'Despacho registrado en sistema de envíos',
-                    ubicacion: dataDoc.ciudadDestino || 'Sede Principal F&B Parts',
-                    oficina: dataDoc.agencia || 'Centro de Despacho'
-                }];
-            }
-
-            // Ordenar cronológicamente inverso si vienen ascendentes antes de deduplicar
-            if (rawLista.length > 1 && rawLista[0].paso === 1 && rawLista[rawLista.length - 1].paso > 1) {
-                rawLista.reverse();
-            }
-
-            // Normalizar fechas atrapadas en ubicación y eliminar duplicados exactos
-            const vistos = new Set();
-            const lista = [];
-
-            rawLista.forEach((ev) => {
-                let fechaLimpia = String(ev.fecha || '').trim();
-                let ubicLimpia = String(ev.ubicacion || '').trim();
-                const estatusLimpio = String(ev.estatus || 'Actualización').trim();
-
-                // Si la fecha quedó dentro de ubicación (ej: "12/1/2026 8:18:47 AM -")
-                const matchFechaEnUbic = ubicLimpia.match(/^(\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4}(?:\s+\d{1,2}:\d{2}(?::\d{2})?\s*(?:AM|PM)?)?)\s*-\s*(.*)$/i);
-                if (matchFechaEnUbic) {
-                    if (!fechaLimpia) fechaLimpia = matchFechaEnUbic[1].trim();
-                    ubicLimpia = matchFechaEnUbic[2].trim();
-                }
-
-                const claveUnica = `${estatusLimpio.toUpperCase()}|${fechaLimpia.toUpperCase()}|${ubicLimpia.toUpperCase()}`;
-                if (!vistos.has(claveUnica)) {
-                    vistos.add(claveUnica);
-                    lista.push({
-                        ...ev,
-                        fecha: fechaLimpia,
-                        estatus: estatusLimpio,
-                        ubicacion: ubicLimpia
-                    });
-                }
-            });
+            const lista = obtenerMovimientosOrdenadosLimpiados(movimientos, dataDoc);
 
             badgeTotal.innerText = `${lista.length} evento${lista.length === 1 ? '' : 's'}`;
 
@@ -855,7 +1200,7 @@
 
                 const cardBorder = esMasReciente ? 'border-[#385723] shadow-sm bg-white' : 'border-gray-200 bg-gray-50/70';
                 const fechaHoraStr = [item.fecha, item.hora].filter(Boolean).join(' • ') || 'Fecha registrada';
-                const ubicacionStr = [item.ubicacion, item.oficina].filter(Boolean).join(' — ') || 'Red Logística Tealca';
+                const ubicacionStr = [item.ubicacion, item.oficina].filter(Boolean).join(' — ') || `Red Logística ${dataDoc?.courier || dataDoc?.agencia || 'Nacional'}`;
 
                 container.innerHTML += `
                     <div class="relative flex items-start gap-3">
