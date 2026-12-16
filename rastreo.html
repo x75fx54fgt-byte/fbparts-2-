@@ -8,9 +8,11 @@
     <!-- PWA & Mobile Meta Tags -->
     <meta name="theme-color" content="#385723">
     <meta name="apple-mobile-web-app-capable" content="yes">
-    <meta name="apple-mobile-web-app-status-bar-style" content="default">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="F&B Rastreo">
     <link rel="icon" type="image/png" href="/logo-fb-parts.png">
-    <link rel="apple-touch-icon" href="/logo-fb-parts.png">
+    <link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+    <link rel="apple-touch-icon" sizes="180x180" href="img/apple-touch-icon.png">
 
     <!-- Fonts: Oswald (Headings & Identifiers) & Roboto (Body) -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -50,7 +52,17 @@
             font-family: 'Roboto', sans-serif;
             background-color: #eef3f0;
             color: #333333;
+            min-height: 100dvh;
             -webkit-tap-highlight-color: transparent;
+        }
+        @media (max-width: 768px) {
+            input, select, textarea {
+                font-size: 16px !important;
+            }
+            button, a[href], .btn-touch {
+                min-height: 40px;
+                touch-action: manipulation;
+            }
         }
 
         .font-oswald {
@@ -106,7 +118,7 @@
         }
     </style>
 </head>
-<body class="min-h-screen flex flex-col">
+<body class="flex flex-col" style="min-height: 100dvh;">
 
     <!-- HEADER OFICIAL F&B PARTS -->
     <header class="bg-[#385723] text-white safe-top shadow-md sticky top-0 z-40">
@@ -1084,8 +1096,10 @@
 
             if (data.fechaActualizacion) {
                 try {
-                    const d = new Date(data.fechaActualizacion);
-                    document.getElementById('txt-fecha-actualizacion').innerText = d.toLocaleDateString('es-VE') + ' ' + d.toLocaleTimeString('es-VE', { hour: '2-digit', minute: '2-digit' });
+                    const d = parseFechaSeguraRastreo(data.fechaActualizacion);
+                    document.getElementById('txt-fecha-actualizacion').innerText = d
+                        ? (d.toLocaleDateString('es-VE') + ' ' + d.toLocaleTimeString('es-VE', { hour: '2-digit', minute: '2-digit' }))
+                        : String(data.fechaActualizacion);
                 } catch(e) {
                     document.getElementById('txt-fecha-actualizacion').innerText = 'Al día';
                 }
@@ -1257,13 +1271,64 @@
             consultarDespacho({ guia });
         }
 
+        function parseFechaSeguraRastreo(valor) {
+            if (!valor) return null;
+            if (valor instanceof Date) return isNaN(valor.getTime()) ? null : valor;
+            if (typeof valor === 'number') {
+                const d = new Date(valor);
+                return isNaN(d.getTime()) ? null : d;
+            }
+            const s = String(valor).trim();
+            if (!s) return null;
+            const dmy = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?$/);
+            if (dmy) {
+                let y = parseInt(dmy[3], 10);
+                if (y < 100) y += 2000;
+                const d = new Date(y, parseInt(dmy[2], 10) - 1, parseInt(dmy[1], 10), parseInt(dmy[4] || '12', 10), parseInt(dmy[5] || '0', 10), parseInt(dmy[6] || '0', 10));
+                return isNaN(d.getTime()) ? null : d;
+            }
+            const sqlIso = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?/);
+            if (sqlIso && !s.includes('Z') && !s.includes('+')) {
+                const d = new Date(parseInt(sqlIso[1], 10), parseInt(sqlIso[2], 10) - 1, parseInt(sqlIso[3], 10), parseInt(sqlIso[4] || '12', 10), parseInt(sqlIso[5] || '0', 10), parseInt(sqlIso[6] || '0', 10));
+                return isNaN(d.getTime()) ? null : d;
+            }
+            const d = new Date(s);
+            return isNaN(d.getTime()) ? null : d;
+        }
+
+        async function copiarTextoSeguroRastreo(texto) {
+            if (!texto) return false;
+            try {
+                if (navigator.clipboard && navigator.clipboard.writeText) {
+                    await navigator.clipboard.writeText(texto);
+                    return true;
+                }
+            } catch (e) {}
+            try {
+                const ta = document.createElement('textarea');
+                ta.value = texto;
+                ta.setAttribute('readonly', '');
+                ta.style.position = 'fixed';
+                ta.style.top = '0';
+                ta.style.left = '-9999px';
+                document.body.appendChild(ta);
+                ta.focus();
+                ta.select();
+                ta.setSelectionRange(0, 99999);
+                const ok = document.execCommand('copy');
+                document.body.removeChild(ta);
+                if (ok) return true;
+            } catch (e2) {}
+            return false;
+        }
+
         async function copiarNumeroGuia() {
             if (!_guiaActualCargada?.codigoGuia) return;
             const guia = _guiaActualCargada.codigoGuia;
-            try {
-                await navigator.clipboard.writeText(guia);
+            const ok = await copiarTextoSeguroRastreo(guia);
+            if (ok) {
                 alert(`Número de guía ${guia} copiado al portapapeles.`);
-            } catch(e) {
+            } else {
                 prompt("Copia el número de guía:", guia);
             }
         }
@@ -1286,10 +1351,10 @@
                 } catch(e) {}
             }
 
-            try {
-                await navigator.clipboard.writeText(urlActual);
+            const ok = await copiarTextoSeguroRastreo(urlActual);
+            if (ok) {
                 alert("¡Enlace de rastreo copiado al portapapeles! Listo para enviar por WhatsApp o correo.");
-            } catch(e) {
+            } else {
                 prompt("Copia el enlace de rastreo:", urlActual);
             }
         }

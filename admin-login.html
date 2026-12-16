@@ -2,9 +2,16 @@
 <html lang="es">
 <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="F&B Admin" />
+    <meta name="theme-color" content="#385723" />
+    <link rel="manifest" href="manifest-admin.json" />
+    <link rel="apple-touch-icon" href="img/apple-touch-icon.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="img/apple-touch-icon.png" />
     <title>Acceso Administrativo | F&B Parts</title>
-    <link rel="icon" type="image/png" href="img/favicon.png">
+    <link rel="icon" type="image/png" href="img/icon-192.png">
     <script src="https://cdn.tailwindcss.com"></script>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
     
@@ -14,9 +21,9 @@
     <link rel="stylesheet" href="styles.css">
 
     <style>
-        body { background-color: #385723; display: flex; flex-direction: column; min-height: 100vh; justify-content: center; margin: 0; }
+        body { background-color: #385723; display: flex; flex-direction: column; min-height: 100dvh; justify-content: center; margin: 0; padding-top: env(safe-area-inset-top, 0px); padding-bottom: env(safe-area-inset-bottom, 0px); overscroll-behavior: contain; }
         
-        .login-container { max-width: 400px; margin: auto; padding: 0 20px; width: 100%; box-sizing: border-box; }
+        .login-container { max-width: 400px; margin: auto; padding: 16px 20px; width: 100%; box-sizing: border-box; }
         .login-card { background: white; border: none; padding: 40px 30px; border-radius: 10px; box-shadow: 0 10px 30px rgba(0,0,0,0.2); text-align: center; }
         
         .logo-container { display: flex; justify-content: center; align-items: center; width: 100%; margin-bottom: 15px; }
@@ -26,12 +33,12 @@
         
         .form-group { margin-bottom: 20px; text-align: left; position: relative; }
         .form-group label { display: block; font-weight: bold; margin-bottom: 5px; font-size: 13px; color: #555; }
-        .form-group input { width: 100%; padding: 12px; padding-left: 40px; border: 1px solid #ccc; border-radius: 4px; font-size: 15px; outline: none; box-sizing: border-box; }
+        .form-group input { width: 100%; padding: 12px; padding-left: 40px; border: 1px solid #ccc; border-radius: 4px; font-size: 16px; outline: none; box-sizing: border-box; min-height: 44px; }
         .form-group input:focus { border-color: #385723; }
         
         .input-icon { position: absolute; left: 15px; top: 38px; color: #999; }
 
-        .btn-action { background: #385723; color: white; border: none; padding: 12px; font-family: 'Oswald', sans-serif; font-size: 16px; cursor: pointer; border-radius: 4px; width: 100%; transition: background .2s; margin-top: 10px; letter-spacing: 1px; }
+        .btn-action { background: #385723; color: white; border: none; padding: 12px; font-family: 'Oswald', sans-serif; font-size: 16px; cursor: pointer; border-radius: 4px; width: 100%; min-height: 44px; touch-action: manipulation; transition: background .2s; margin-top: 10px; letter-spacing: 1px; }
         .btn-action:hover { background: #2c441b; }
         .btn-action:disabled { background: #999; cursor: not-allowed; }
         
@@ -92,7 +99,7 @@
             <a href="index.html" class="back-link"><i class="fas fa-arrow-left"></i> Volver a la página pública</a>
 
             <div style="margin-top: 12px;">
-                <button type="button" onclick="recuperarContrasenaAdmin()" style="background: none; border: none; color: #555; font-size: 12px; cursor: pointer; text-decoration: underline; transition: color 0.2s;" onmouseover="this.style.color='#385723'" onmouseout="this.style.color='#555'">
+                <button type="button" onclick="recuperarContrasenaAdmin()" style="background: none; border: none; color: #555; font-size: 12px; cursor: pointer; text-decoration: underline; min-height: 40px; padding: 8px 12px; touch-action: manipulation;">
                     <i class="fas fa-key"></i> ¿Olvidaste tu contraseña maestra?
                 </button>
             </div>
@@ -103,7 +110,7 @@
 
     <script type="module">
         import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
-        import { getAuth, signInWithEmailAndPassword, onAuthStateChanged, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+        import { getAuth, signInWithEmailAndPassword, onAuthStateChanged, sendPasswordResetEmail, setPersistence, browserLocalPersistence } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 
         const firebaseConfig = {
             apiKey: "AIzaSyC9bOFYHL68yoksRU9G2dwLSxCfMrSW-ew",
@@ -116,6 +123,7 @@
 
         const app = initializeApp(firebaseConfig);
         const auth = getAuth(app);
+        setPersistence(auth, browserLocalPersistence).catch(() => {});
 
         const adminLoginForm = document.getElementById('admin-login-form');
         const errorMessage = document.getElementById('error-message');
@@ -224,13 +232,15 @@
                 }
 
                 // Guardar credenciales de sesión administrativa en localStorage (permanente y confiable)
-                localStorage.setItem('fyb_admin_session', JSON.stringify({
-                    email: emailAutenticado,
-                    localId: data.localId,
-                    idToken: data.idToken,
-                    refreshToken: data.refreshToken,
-                    timestamp: Date.now()
-                }));
+                try {
+                    localStorage.setItem('fyb_admin_session', JSON.stringify({
+                        email: emailAutenticado,
+                        localId: data.localId,
+                        idToken: data.idToken,
+                        refreshToken: data.refreshToken,
+                        timestamp: Date.now()
+                    }));
+                } catch(e) {}
 
                 // Sincronizar el SDK de Firebase Auth para que Firestore reconozca la sesión del usuario
                 try {

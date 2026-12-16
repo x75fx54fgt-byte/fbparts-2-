@@ -1,5 +1,5 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
-        import { getAuth, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+        import { getAuth, onAuthStateChanged, signOut, setPersistence, browserLocalPersistence } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
         import { getFirestore, collection, getDocs, getDoc, setDoc, addDoc, doc, updateDoc, deleteDoc, query, where, arrayUnion, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
         import { getStorage, ref as storageRef, uploadBytes, getDownloadURL } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-storage.js";
         import { getMessaging, getToken, onMessage, isSupported } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-messaging.js";
@@ -148,6 +148,7 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
 
         const app = initializeApp(firebaseConfig);
         const auth = getAuth(app);
+        setPersistence(auth, browserLocalPersistence).catch(() => {});
         const db = getFirestore(app);
         const storage = getStorage(app);
 
@@ -167,6 +168,535 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
         window.currentAdminDocId = null;
         window._pedidoOrigenFacturacionId = null;
         window._filtroSoloSinFacturar = false; 
+
+        // ==========================================
+        // 📱 MÓDULO RESILIENTE iOS PWA & SAFARI WEBKIT
+        // ==========================================
+        window.esPWAoMovil = function() {
+            return (
+                window.navigator.standalone === true ||
+                (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) ||
+                window.innerWidth <= 900
+            );
+        };
+
+        function storageLeer(key, useSession = false) {
+            try {
+                const st = useSession ? window.sessionStorage : window.localStorage;
+                return st ? st.getItem(key) : null;
+            } catch (e) {
+                return null;
+            }
+        }
+
+        function storageGuardar(key, valor, useSession = false) {
+            try {
+                const st = useSession ? window.sessionStorage : window.localStorage;
+                if (st) st.setItem(key, String(valor));
+                return true;
+            } catch (e) {
+                return false;
+            }
+        }
+
+        function storageEliminar(key, useSession = false) {
+            try {
+                const st = useSession ? window.sessionStorage : window.localStorage;
+                if (st) st.removeItem(key);
+                return true;
+            } catch (e) {
+                return false;
+            }
+        }
+
+        /**
+         * Parser de fechas compatible 100% con Safari / WebKit
+         * Evita Invalid Date para formatos DD/MM/YYYY, YYYY-MM-DD HH:mm:ss y Firestore Timestamp
+         */
+        window.parseFechaSegura = function(valor) {
+            if (!valor) return null;
+            if (valor instanceof Date) return isNaN(valor.getTime()) ? null : valor;
+            if (typeof valor === 'number') {
+                const d = new Date(valor);
+                return isNaN(d.getTime()) ? null : d;
+            }
+            if (typeof valor === 'object') {
+                if (typeof valor.toDate === 'function') {
+                    try {
+                        const d = valor.toDate();
+                        return d instanceof Date && !isNaN(d.getTime()) ? d : null;
+                    } catch (e) {}
+                }
+                if (typeof valor.seconds === 'number') {
+                    const d = new Date(valor.seconds * 1000);
+                    return isNaN(d.getTime()) ? null : d;
+                }
+            }
+            const s = String(valor).trim();
+            if (!s) return null;
+            const dmy = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/);
+            if (dmy) {
+                let y = parseInt(dmy[3], 10);
+                if (y < 100) y += 2000;
+                const d = new Date(y, parseInt(dmy[2], 10) - 1, parseInt(dmy[1], 10), parseInt(dmy[4] || '12', 10), parseInt(dmy[5] || '0', 10), parseInt(dmy[6] || '0', 10));
+                return isNaN(d.getTime()) ? null : d;
+            }
+            const ymd = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?$/);
+            if (ymd) {
+                const d = new Date(parseInt(ymd[1], 10), parseInt(ymd[2], 10) - 1, parseInt(ymd[3], 10), parseInt(ymd[4] || '12', 10), parseInt(ymd[5] || '0', 10), parseInt(ymd[6] || '0', 10));
+                return isNaN(d.getTime()) ? null : d;
+            }
+            const fallback = new Date(s);
+            return isNaN(fallback.getTime()) ? null : fallback;
+        };
+
+        /**
+         * Copia al portapapeles de forma segura en iOS Safari / Standalone incluso tras await
+         */
+        window.copiarTextoSeguro = async function(texto) {
+            const val = String(texto ?? '');
+            if (!val) return false;
+
+            try {
+                if (navigator.clipboard && navigator.clipboard.writeText) {
+                    await navigator.clipboard.writeText(val);
+                    return true;
+                }
+            } catch (e) {}
+
+            try {
+                const ta = document.createElement('textarea');
+                ta.value = val;
+                ta.setAttribute('readonly', '');
+                ta.style.position = 'fixed';
+                ta.style.top = '0';
+                ta.style.left = '-9999px';
+                ta.style.fontSize = '16px';
+                document.body.appendChild(ta);
+                ta.focus();
+                ta.select();
+                ta.setSelectionRange(0, 99999);
+                const ok = document.execCommand('copy');
+                document.body.removeChild(ta);
+                if (ok) return true;
+            } catch (e2) {}
+
+            if (typeof Swal !== 'undefined') {
+                Swal.fire({
+                    title: 'Copiar manualmente',
+                    html: `<p style="font-size:12.5px; color:#475569; margin-bottom:8px;">iOS protegió el portapapeles. Mantén presionado el recuadro para copiar:</p><textarea readonly style="width:100%; min-height:110px; font-size:14px; padding:10px; border:1px solid #cbd5e1; border-radius:8px; color:#1e293b; background:#f8fafc;" onclick="this.focus();this.select();this.setSelectionRange(0,99999);">${SecuritySanitizer.escapeHtml(val)}</textarea>`,
+                    confirmButtonText: 'Listo',
+                    confirmButtonColor: '#385723'
+                });
+            } else {
+                window.prompt('Copia este texto:', val);
+            }
+            return false;
+        };
+
+        /**
+         * Abre enlaces externos (WhatsApp, Gmail, Maps) sin bloqueo silencioso tras await en iOS PWA
+         */
+        window.abrirEnlaceExternoSeguro = function(url, etiqueta = 'Abrir enlace') {
+            if (!url) return false;
+            if (!window.esPWAoMovil()) {
+                const win = window.open(url, '_blank', 'noopener,noreferrer');
+                if (win) return true;
+            }
+
+            const safeUrl = SecuritySanitizer.escapeHtml(url);
+            const safeLabel = SecuritySanitizer.escapeHtml(etiqueta);
+            if (typeof Swal !== 'undefined') {
+                Swal.fire({
+                    title: safeLabel,
+                    html: `
+                        <p style="font-size:13px; color:#475569; margin-bottom:14px;">Toca el botón verde para abrir el enlace de forma segura sin perder tu sesión en la app:</p>
+                        <a href="${safeUrl}" target="_blank" rel="noopener noreferrer" onclick="if(typeof Swal!=='undefined')Swal.close();" style="display:inline-flex; align-items:center; justify-content:center; gap:8px; width:100%; min-height:46px; padding:12px 16px; background:#25D366; color:#ffffff; font-weight:700; font-size:15px; border-radius:10px; text-decoration:none; box-shadow:0 4px 12px rgba(37,211,102,0.28); margin-bottom:10px;">
+                            <i class="fas fa-external-link-alt"></i> ${safeLabel}
+                        </a>
+                        <button type="button" onclick="window.copiarTextoSeguro('${safeUrl.replace(/'/g, "\\'")}')" style="width:100%; min-height:42px; padding:8px 14px; background:#f1f5f9; color:#334155; border:1px solid #cbd5e1; border-radius:8px; font-weight:600; font-size:13px; cursor:pointer;">
+                            📋 Copiar enlace
+                        </button>
+                    `,
+                    showConfirmButton: false,
+                    showCloseButton: true
+                });
+            } else {
+                window.open(url, '_blank', 'noopener,noreferrer');
+            }
+            return true;
+        };
+
+        /**
+         * Redimensiona y comprime imágenes en <canvas> (máx 1600px, JPEG 0.82) para proteger RAM del iPhone
+         */
+        window.comprimirImagenCanvas = function(fileOrBlob, maxDim = 1600, quality = 0.82) {
+            return new Promise((resolve, reject) => {
+                if (!fileOrBlob) {
+                    reject(new Error('No se seleccionó ningún archivo.'));
+                    return;
+                }
+                const nombre = String(fileOrBlob.name || '').toLowerCase();
+                const tipo = String(fileOrBlob.type || '').toLowerCase();
+                if (tipo && !tipo.startsWith('image/') && !/\.(jpg|jpeg|png|webp|heic|heif)$/i.test(nombre)) {
+                    reject(new Error('Formato no válido. Selecciona una foto o imagen (JPG, PNG, WEBP).'));
+                    return;
+                }
+
+                const objectUrl = URL.createObjectURL(fileOrBlob);
+                const img = new Image();
+
+                img.onload = function() {
+                    try {
+                        let w = img.naturalWidth || img.width || 0;
+                        let h = img.naturalHeight || img.height || 0;
+                        if (!w || !h) {
+                            URL.revokeObjectURL(objectUrl);
+                            reject(new Error('La imagen está vacía o dañada.'));
+                            return;
+                        }
+                        if (w > maxDim || h > maxDim) {
+                            if (w >= h) {
+                                h = Math.round((h * maxDim) / w);
+                                w = maxDim;
+                            } else {
+                                w = Math.round((w * maxDim) / h);
+                                h = maxDim;
+                            }
+                        }
+
+                        const canvas = document.createElement('canvas');
+                        canvas.width = w;
+                        canvas.height = h;
+                        const ctx = canvas.getContext('2d');
+                        ctx.fillStyle = '#ffffff';
+                        ctx.fillRect(0, 0, w, h);
+                        ctx.drawImage(img, 0, 0, w, h);
+                        URL.revokeObjectURL(objectUrl);
+
+                        const dataUrl = canvas.toDataURL('image/jpeg', quality);
+                        canvas.toBlob((blobSalida) => {
+                            if (!blobSalida) {
+                                reject(new Error('No se pudo comprimir la imagen en memoria.'));
+                                return;
+                            }
+                            const baseName = (fileOrBlob.name || 'imagen').replace(/\.[^.]+$/, '');
+                            let archivoComprimido = blobSalida;
+                            try {
+                                archivoComprimido = new File([blobSalida], `${baseName}.jpg`, { type: 'image/jpeg' });
+                            } catch (e) {}
+                            resolve({
+                                blob: archivoComprimido,
+                                dataUrl,
+                                width: w,
+                                height: h,
+                                originalBytes: fileOrBlob.size || 0,
+                                compressedBytes: blobSalida.size || 0
+                            });
+                        }, 'image/jpeg', quality);
+                    } catch (err) {
+                        URL.revokeObjectURL(objectUrl);
+                        reject(err);
+                    }
+                };
+
+                img.onerror = function() {
+                    URL.revokeObjectURL(objectUrl);
+                    reject(new Error('iPhone/navegador no pudo decodificar este formato de imagen (ej. HEIC). Toma una captura o selecciona JPG/PNG.'));
+                };
+
+                img.src = objectUrl;
+            });
+        };
+
+        // ==========================================
+        // 📄 VISOR INTERNO DE DOCUMENTOS PWA Y PDF NATIVO
+        // ==========================================
+        window._visorDocumentoActual = null;
+
+        window.abrirVisorDocumentoPWA = function({ titulo = 'Documento F&B Parts', htmlContenido = '', nombreArchivo = 'Documento_FBParts.pdf', esTicket58 = false } = {}) {
+            const modal = document.getElementById('modal-visor-documento');
+            const tituloEl = document.getElementById('visor-doc-titulo');
+            const scaleWrap = document.getElementById('visor-doc-scale-wrap');
+            const contEl = document.getElementById('visor-doc-contenido');
+            const scrollEl = document.getElementById('visor-doc-scroll');
+            if (!modal || !contEl) return false;
+
+            window._visorDocumentoActual = { titulo, htmlContenido, nombreArchivo, esTicket58 };
+            if (tituloEl) tituloEl.textContent = titulo;
+            contEl.innerHTML = htmlContenido;
+
+            // Ajustar ancho y escala visual legible en iPhone sin deformar al exportar PDF
+            if (scaleWrap) {
+                scaleWrap.style.transform = '';
+                scaleWrap.style.transformOrigin = 'top left';
+                if (esTicket58) {
+                    scaleWrap.style.width = '320px';
+                    scaleWrap.style.maxWidth = '100%';
+                    scaleWrap.style.padding = '14px 12px';
+                } else {
+                    const vw = Math.max(window.innerWidth || 390, 320);
+                    if (vw < 820) {
+                        scaleWrap.style.width = '780px';
+                        scaleWrap.style.maxWidth = 'none';
+                        const ratio = Math.min(1, (vw - 24) / 780);
+                        scaleWrap.style.transform = `scale(${ratio.toFixed(3)})`;
+                        scaleWrap.style.marginBottom = `-${Math.round((1 - ratio) * 400)}px`;
+                    } else {
+                        scaleWrap.style.width = '800px';
+                        scaleWrap.style.maxWidth = '100%';
+                        scaleWrap.style.marginBottom = '0';
+                    }
+                    scaleWrap.style.padding = '0';
+                }
+            }
+
+            modal.style.display = 'flex';
+            if (scrollEl) scrollEl.scrollTop = 0;
+            return true;
+        };
+
+        window.cerrarVisorDocumentoPWA = function() {
+            const modal = document.getElementById('modal-visor-documento');
+            if (modal) modal.style.display = 'none';
+            document.body.classList.remove('visor-imprimiendo');
+        };
+
+        window.imprimirDocumentoVisorActual = function() {
+            const modal = document.getElementById('modal-visor-documento');
+            if (!modal || modal.style.display === 'none') return;
+            document.body.classList.add('visor-imprimiendo');
+            const limpiar = () => {
+                document.body.classList.remove('visor-imprimiendo');
+                window.removeEventListener('afterprint', limpiar);
+            };
+            window.addEventListener('afterprint', limpiar);
+            setTimeout(() => {
+                window.print();
+            }, 120);
+            setTimeout(limpiar, 4000);
+        };
+
+        window.compartirPdfDocumentoActual = async function() {
+            const info = window._visorDocumentoActual;
+            const sourceEl = document.getElementById('visor-doc-contenido');
+            const scaleWrap = document.getElementById('visor-doc-scale-wrap');
+            const btn = document.getElementById('btn-visor-compartir-pdf');
+            if (!info || !sourceEl) return;
+
+            if (typeof html2pdf === 'undefined') {
+                alert('⚠️ La librería PDF aún está cargando. Usa "🖨️ Imprimir" -> Guardar en PDF o intenta en unos segundos.');
+                return;
+            }
+
+            const origHtml = btn ? btn.innerHTML : '';
+            const prevTransform = scaleWrap ? scaleWrap.style.transform : '';
+            const prevMargin = scaleWrap ? scaleWrap.style.marginBottom : '';
+            if (btn) {
+                btn.disabled = true;
+                btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Generando PDF...';
+            }
+
+            try {
+                // Quitar temporalmente transform CSS para capturar el PDF a escala 1:1 nítida
+                if (scaleWrap) {
+                    scaleWrap.style.transform = 'none';
+                    scaleWrap.style.marginBottom = '0';
+                }
+
+                const filename = (info.nombreArchivo || 'Documento_FBParts.pdf').endsWith('.pdf')
+                    ? info.nombreArchivo
+                    : `${info.nombreArchivo}.pdf`;
+
+                const opt = {
+                    margin: info.esTicket58 ? 4 : 8,
+                    filename,
+                    image: { type: 'jpeg', quality: 0.96 },
+                    html2canvas: { scale: 2, useCORS: true, logging: false, backgroundColor: '#ffffff' },
+                    jsPDF: { unit: 'mm', format: info.esTicket58 ? [58, 210] : 'letter', orientation: 'portrait' }
+                };
+
+                const pdfBlob = await html2pdf().set(opt).from(sourceEl).outputPdf('blob');
+                const pdfFile = new File([pdfBlob], filename, { type: 'application/pdf' });
+
+                if (navigator.canShare && navigator.canShare({ files: [pdfFile] })) {
+                    await navigator.share({
+                        files: [pdfFile],
+                        title: info.titulo || 'Documento F&B Parts'
+                    });
+                } else {
+                    // Respaldo automático de descarga directa en escritorio o navegadores sin File Share
+                    const blobUrl = URL.createObjectURL(pdfBlob);
+                    const a = document.createElement('a');
+                    a.href = blobUrl;
+                    a.download = filename;
+                    document.body.appendChild(a);
+                    a.click();
+                    document.body.removeChild(a);
+                    setTimeout(() => URL.revokeObjectURL(blobUrl), 5000);
+                }
+            } catch (err) {
+                if (err && err.name === 'AbortError') return;
+                console.error('Error generando/compartiendo PDF:', err);
+                alert('No se pudo generar o compartir el PDF: ' + (err?.message || err));
+            } finally {
+                if (scaleWrap) {
+                    scaleWrap.style.transform = prevTransform;
+                    scaleWrap.style.marginBottom = prevMargin;
+                }
+                if (btn) {
+                    btn.disabled = false;
+                    btn.innerHTML = origHtml || '📤 Compartir PDF';
+                }
+            }
+        };
+
+        /**
+         * 🔄 Limpia cachés antiguas, actualiza Service Worker y recarga el panel
+         */
+        window.actualizarAppPWA = async function() {
+            try {
+                if (typeof Swal !== 'undefined') {
+                    Swal.fire({
+                        title: 'Actualizando Aplicación...',
+                        text: 'Limpiando caché y sincronizando última versión',
+                        allowOutsideClick: false,
+                        didOpen: () => Swal.showLoading()
+                    });
+                }
+
+                if ('caches' in window) {
+                    const keys = await caches.keys();
+                    await Promise.all(keys.map(k => caches.delete(k)));
+                }
+
+                if ('serviceWorker' in navigator) {
+                    const regs = await navigator.serviceWorker.getRegistrations();
+                    for (const reg of regs) {
+                        try {
+                            if (reg.active) reg.active.postMessage({ type: 'CLEAR_ALL_CACHES' });
+                            if (reg.waiting) reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+                            await reg.update();
+                        } catch (e) {}
+                    }
+                }
+            } catch (e) {
+                console.warn('Aviso al actualizar app PWA:', e);
+            } finally {
+                window.location.replace(window.location.pathname + '?v=' + Date.now());
+            }
+        };
+
+        /**
+         * 🩺 Modal de Diagnóstico PWA para pruebas en iPhone
+         */
+        window.abrirDiagnosticoPWA = async function() {
+            const esStandalone = (window.navigator.standalone === true || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches));
+            const versionCargada = window.FB_PWA_VERSION || 'N/A';
+            let swEstado = 'No soportado';
+            try {
+                if ('serviceWorker' in navigator) {
+                    const reg = await navigator.serviceWorker.getRegistration();
+                    if (!reg) swEstado = 'Sin registro activo';
+                    else if (reg.active) swEstado = `Activo (${reg.active.state})`;
+                    else if (reg.waiting) swEstado = 'Esperando activación';
+                    else if (reg.installing) swEstado = 'Instalando';
+                }
+            } catch (e) {
+                swEstado = 'Error consultando SW';
+            }
+
+            const resolucion = `${window.innerWidth}x${window.innerHeight}px (screen ${window.screen?.width || 0}x${window.screen?.height || 0}, DPR ${window.devicePixelRatio || 1})`;
+            const usuarioAuth = auth.currentUser ? `Conectado (${auth.currentUser.email || auth.currentUser.uid})` : (verificarSesionAdminLocal() ? 'Sesión Local Activa (Auth sincronizando)' : 'Desconectado');
+            const errores = Array.isArray(window._pwaErroresLog) ? window._pwaErroresLog : [];
+
+            const resumenTexto = [
+                `F&B Parts PWA Diagnóstico`,
+                `Versión: ${versionCargada}`,
+                `Modo Standalone: ${esStandalone ? 'Sí' : 'No'}`,
+                `Service Worker: ${swEstado}`,
+                `Resolución: ${resolucion}`,
+                `Firebase Auth: ${usuarioAuth}`,
+                `Errores (${errores.length}):`,
+                ...(errores.length ? errores.map(e => `[${e.hora}] (${e.tipo}) ${e.archivo}:${e.linea} -> ${e.mensaje}`) : ['Ninguno registrado'])
+            ].join('\n');
+
+            window._ultimoDiagnosticoPWATexto = resumenTexto;
+
+            const listaErroresHtml = errores.length
+                ? errores.map(e => `<div style="padding:6px 8px; border-bottom:1px solid #e2e8f0; font-size:11px; font-family:monospace; color:#991b1b; word-break:break-word;"><strong>[${SecuritySanitizer.escapeHtml(e.hora)}] ${SecuritySanitizer.escapeHtml(e.tipo)}</strong> (${SecuritySanitizer.escapeHtml(e.archivo)}:${e.linea})<br>${SecuritySanitizer.escapeHtml(e.mensaje)}</div>`).join('')
+                : '<div style="padding:12px; text-align:center; color:#166534; font-size:12px;">✅ Sin errores capturados en esta sesión.</div>';
+
+            if (typeof Swal !== 'undefined') {
+                Swal.fire({
+                    title: '🩺 Diagnóstico PWA',
+                    width: 600,
+                    html: `
+                        <div style="text-align:left; font-size:12.5px; color:#1e293b; line-height:1.55;">
+                            <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:10px; margin-bottom:12px;">
+                                <div><strong>Standalone:</strong> ${esStandalone ? '✅ Sí (PWA)' : '🌐 No (Safari/Web)'}</div>
+                                <div><strong>Versión:</strong> <code>${SecuritySanitizer.escapeHtml(versionCargada)}</code></div>
+                                <div><strong>Service Worker:</strong> ${SecuritySanitizer.escapeHtml(swEstado)}</div>
+                                <div><strong>Resolución:</strong> ${SecuritySanitizer.escapeHtml(resolucion)}</div>
+                                <div style="grid-column:1 / -1;"><strong>Firebase Auth:</strong> ${SecuritySanitizer.escapeHtml(usuarioAuth)}</div>
+                            </div>
+                            <div style="font-weight:700; color:#334155; margin-bottom:6px; display:flex; justify-content:space-between; align-items:center;">
+                                <span>Últimos Errores (${errores.length}/20)</span>
+                                <button type="button" onclick="window.copiarTextoSeguro(window._ultimoDiagnosticoPWATexto || '')" style="background:#385723; color:#fff; border:none; padding:6px 10px; border-radius:6px; font-size:11.5px; font-weight:700; cursor:pointer; min-height:36px;">
+                                    📋 Copiar Diagnóstico
+                                </button>
+                            </div>
+                            <div style="max-height:200px; overflow-y:auto; border:1px solid #cbd5e1; border-radius:8px; background:#ffffff;">
+                                ${listaErroresHtml}
+                            </div>
+                        </div>
+                    `,
+                    confirmButtonText: 'Cerrar',
+                    confirmButtonColor: '#385723'
+                });
+            } else {
+                alert(resumenTexto);
+            }
+        };
+
+        // Recuperación de spinners, modales y sesión al regresar desde segundo plano / WhatsApp en iOS
+        window._ultimoOcultamientoPWA = 0;
+        function recuperarEstadoTrasSegundoPlano() {
+            // 1. Limpiar pantalla de bloqueo si hay sesión local válida
+            const ls = document.getElementById('auth-loading-screen');
+            const aw = document.getElementById('app-wrapper');
+            if (ls && ls.style.display !== 'none' && verificarSesionAdminLocal()) {
+                ls.style.display = 'none';
+                if (aw) aw.style.display = 'flex';
+            }
+
+            // 2. Reactivar botones que hayan quedado con spinner colgado tras suspensión de red iOS
+            document.querySelectorAll('button[disabled]').forEach(btn => {
+                if (btn.innerHTML && btn.innerHTML.includes('fa-spinner') && !btn.dataset.keepDisabled) {
+                    btn.disabled = false;
+                    if (btn.id === 'btn-analizar-precio-foto') btn.innerHTML = '<i class="fas fa-magic"></i> ✨ Analizar Precio con IA';
+                    else if (btn.id === 'btn-visor-compartir-pdf') btn.innerHTML = '📤 Compartir PDF';
+                }
+            });
+
+            // 3. Validar silenciosamente que Firebase Auth mantenga token vigente
+            if (auth.currentUser && typeof auth.currentUser.getIdToken === 'function') {
+                auth.currentUser.getIdToken(false).catch(() => {});
+            }
+        }
+
+        document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'hidden') {
+                window._ultimoOcultamientoPWA = Date.now();
+            } else if (document.visibilityState === 'visible') {
+                recuperarEstadoTrasSegundoPlano();
+            }
+        });
+        window.addEventListener('pageshow', (event) => {
+            if (event.persisted) {
+                recuperarEstadoTrasSegundoPlano();
+            }
+        });
         
         let salesChartInstance = null; 
 
@@ -314,15 +844,15 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
                 if (token) {
                     console.log('🔑 [FCM] Token Push obtenido:', token.substring(0, 15) + '...');
                     window.currentFCMToken = token;
-                    try { localStorage.setItem('fcm_token_guardado', token); } catch(e){}
+                    storageGuardar('fcm_token_guardado', token);
 
                     // Obtener preferencias guardadas localmente o por defecto activadas
                     const prefsPush = {
-                        pedidos: localStorage.getItem('fb_fcm_pref_pedidos') !== 'false',
-                        guias: localStorage.getItem('fb_fcm_pref_guias') !== 'false',
-                        cobros: localStorage.getItem('fb_fcm_pref_cobros') !== 'false',
-                        stock: localStorage.getItem('fb_fcm_pref_stock') !== 'false',
-                        tasaBCV: localStorage.getItem('fb_fcm_pref_tasaBCV') !== 'false'
+                        pedidos: storageLeer('fb_fcm_pref_pedidos') !== 'false',
+                        guias: storageLeer('fb_fcm_pref_guias') !== 'false',
+                        cobros: storageLeer('fb_fcm_pref_cobros') !== 'false',
+                        stock: storageLeer('fb_fcm_pref_stock') !== 'false',
+                        tasaBCV: storageLeer('fb_fcm_pref_tasaBCV') !== 'false'
                     };
 
                     // Guardar en Firestore: fcm_tokens/{token}
@@ -427,7 +957,7 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
         // ==========================================
         function verificarSesionAdminLocal() {
             try {
-                const raw = localStorage.getItem('fyb_admin_session');
+                const raw = storageLeer('fyb_admin_session');
                 if (!raw) return null;
                 const s = JSON.parse(raw);
                 const esAdmin = (s.email === 'fybinversiones.ccs@gmail.com' || s.email === 'admin@fybparts.com');
@@ -472,16 +1002,14 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
                 
                 // Actualizar o respaldar sesión en almacenamiento local
                 if (userEmail === 'fybinversiones.ccs@gmail.com' || userEmail === 'admin@fybparts.com') {
-                    try {
-                        localStorage.setItem('fyb_admin_session', JSON.stringify({
-                            email: userEmail,
-                            localId: user.uid,
-                            timestamp: Date.now()
-                        }));
-                    } catch(e) {}
+                    storageGuardar('fyb_admin_session', JSON.stringify({
+                        email: userEmail,
+                        localId: user.uid,
+                        timestamp: Date.now()
+                    }));
                     
-                    if (!sessionStorage.getItem('audit_login_done')) {
-                        sessionStorage.setItem('audit_login_done', 'true');
+                    if (!storageLeer('audit_login_done', true)) {
+                        storageGuardar('audit_login_done', 'true', true);
                         setTimeout(() => { if(window.registrarAuditoria) window.registrarAuditoria("LOGIN", "El usuario inició sesión en el panel."); }, 2000);
                     }
                     
@@ -543,7 +1071,7 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
             setTimeout(() => {
                 if (!auth.currentUser) {
                     console.error("Sesión de Firebase expirada o no válida. Forzando cierre de sesión.");
-                    try { localStorage.removeItem('fyb_admin_session'); } catch(e){}
+                    storageEliminar('fyb_admin_session');
                     window.location.href = "admin-login.html";
                 }
             }, 4000);
@@ -552,9 +1080,7 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
         window.cerrarSesion = function() {
             if(confirm("¿Estás seguro de que deseas cerrar sesión?")) {
                 if(window.registrarAuditoria) window.registrarAuditoria("LOGOUT", "El usuario cerró sesión en el panel.");
-                try {
-                    localStorage.removeItem('fyb_admin_session');
-                } catch(e) {}
+                storageEliminar('fyb_admin_session');
                 signOut(auth).then(() => {
                     window.location.href = "admin-login.html";
                 }).catch(() => {
@@ -1867,8 +2393,8 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
                             const partes = p.fecha.split('/');
                             if (partes.length === 3) mesesSet.add(`${partes[2]}-${partes[1].padStart(2,'0')}`); // YYYY-MM
                             else {
-                                const d = new Date(p.fecha);
-                                if (!isNaN(d)) mesesSet.add(`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`);
+                                const d = window.parseFechaSegura(p.fecha);
+                                if (d) mesesSet.add(`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`);
                             }
                         }
                     });
@@ -1949,8 +2475,8 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
                         let ym = '';
                         if (partes.length === 3) ym = `${partes[2]}-${partes[1].padStart(2,'0')}`;
                         else {
-                            const d = new Date(p.fecha);
-                            if (!isNaN(d)) ym = `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;
+                            const d = window.parseFechaSegura(p.fecha);
+                            if (d) ym = `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;
                         }
                         return ym === filtroMes;
                     });
@@ -1959,10 +2485,8 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
                 // Orden descendente: más nuevo primero
                 pedidosFiltrados.sort((a, b) => {
                     const parseFecha = f => {
-                        if (!f) return 0;
-                        const p = f.split('/');
-                        if (p.length === 3) return new Date(`${p[2]}-${p[1]}-${p[0]}`).getTime();
-                        return new Date(f).getTime() || 0;
+                        const d = window.parseFechaSegura(f);
+                        return d ? d.getTime() : 0;
                     };
                     return parseFecha(b.fecha) - parseFecha(a.fecha);
                 });
@@ -2610,15 +3134,27 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
             for (let i = 0; i < nuevas.length; i++) {
                 const file = nuevas[i];
                 try {
-                    const base64 = await window.leerArchivoComoDataUrl(file);
+                    const comprimida = await window.comprimirImagenCanvas(file, 1600, 0.82);
                     window._guiaCola.push({
-                        blob: file,
-                        base64: base64,
-                        filename: file.name || `guia_${Date.now()}_${i + 1}.png`,
+                        blob: comprimida.blob,
+                        base64: comprimida.dataUrl,
+                        filename: (file.name || `guia_${Date.now()}_${i + 1}`).replace(/\.[^.]+$/, '') + '.jpg',
                         dataExtraida: null
                     });
                 } catch (e) {
-                    console.error("Error leyendo archivo de imagen de guía:", e);
+                    console.warn("Compresión fallback en guía, intentando lectura directa:", e);
+                    try {
+                        const base64 = await window.leerArchivoComoDataUrl(file);
+                        window._guiaCola.push({
+                            blob: file,
+                            base64: base64,
+                            filename: file.name || `guia_${Date.now()}_${i + 1}.png`,
+                            dataExtraida: null
+                        });
+                    } catch (e2) {
+                        console.error("Error leyendo archivo de imagen de guía:", e2);
+                        alert("⚠️ No se pudo cargar la imagen (" + (e?.message || "formato incompatible") + ").");
+                    }
                 }
             }
 
@@ -4045,16 +4581,7 @@ REGLAS CRÍTICAS:
                 return;
             }
 
-            try {
-                await navigator.clipboard.writeText(info.url);
-            } catch (e) {
-                const temp = document.createElement('input');
-                temp.value = info.url;
-                document.body.appendChild(temp);
-                temp.select();
-                document.execCommand('copy');
-                document.body.removeChild(temp);
-            }
+            await window.copiarTextoSeguro(info.url);
 
             if (btnEl) {
                 const htmlOriginal = btnEl.innerHTML;
@@ -4095,16 +4622,7 @@ REGLAS CRÍTICAS:
             }
             const texto = window.generarTextoMensajeGuia(ped);
             try {
-                if (navigator.clipboard && navigator.clipboard.writeText) {
-                    await navigator.clipboard.writeText(texto);
-                } else {
-                    const ta = document.createElement('textarea');
-                    ta.value = texto;
-                    document.body.appendChild(ta);
-                    ta.select();
-                    document.execCommand('copy');
-                    document.body.removeChild(ta);
-                }
+                await window.copiarTextoSeguro(texto);
                 if (typeof Swal !== 'undefined') {
                     Swal.fire({
                         icon: 'success',
@@ -4167,7 +4685,7 @@ REGLAS CRÍTICAS:
                     width: '85vw'
                 });
             } else {
-                window.open(src, '_blank');
+                window.abrirEnlaceExternoSeguro(src, 'Ver Guía de Envío');
             }
         };
 
@@ -5228,16 +5746,7 @@ REGLAS CRÍTICAS:
             const rawStr = btnEl.getAttribute('data-precio-iva-raw') || '0.00';
             const sep = window._separadorDecimalCaja || '.';
             const textoCopiar = sep === ',' ? rawStr.replace('.', ',') : rawStr;
-            try {
-                await navigator.clipboard.writeText(textoCopiar);
-            } catch (e) {
-                const ta = document.createElement('textarea');
-                ta.value = textoCopiar;
-                document.body.appendChild(ta);
-                ta.select();
-                document.execCommand('copy');
-                document.body.removeChild(ta);
-            }
+            await window.copiarTextoSeguro(textoCopiar);
             const origHtml = btnEl.innerHTML;
             const origBg = btnEl.style.background;
             const origColor = btnEl.style.color;
@@ -5254,16 +5763,7 @@ REGLAS CRÍTICAS:
         window.copiarValorCajaBs = async function(rawDotStr, btnEl) {
             const sep = window._separadorDecimalCaja || '.';
             const textoFinal = sep === ',' ? String(rawDotStr).replace('.', ',') : String(rawDotStr);
-            try {
-                await navigator.clipboard.writeText(textoFinal);
-            } catch (e) {
-                const ta = document.createElement('textarea');
-                ta.value = textoFinal;
-                document.body.appendChild(ta);
-                ta.select();
-                document.execCommand('copy');
-                document.body.removeChild(ta);
-            }
+            await window.copiarTextoSeguro(textoFinal);
             if (btnEl) {
                 const orig = btnEl.innerHTML;
                 const origBg = btnEl.style.background;
@@ -5690,7 +6190,7 @@ REGLAS CRÍTICAS:
                             </div>
                             <div style="display: flex; justify-content: space-between; padding: 3px 0; border-bottom: 1px solid #eee; color: #d9534f; -webkit-print-color-adjust: exact;">
                                 <span>DESCUENTO:</span>
-                                <strong>-${prefResumen}${formatearMontoLegible(descuentoNum)}</strong>
+                                <strong>${descuentoNum > 0.004 ? '-' : ''}${prefResumen}${formatearMontoLegible(Math.abs(descuentoNum) < 0.005 ? 0 : descuentoNum)}</strong>
                             </div>
                             <div style="display: flex; justify-content: space-between; padding: 3px 0; border-bottom: 1px solid #eee;">
                                 <span>16% IVA:</span>
@@ -5946,10 +6446,30 @@ REGLAS CRÍTICAS:
         };
 
         window.imprimirFacturaCarta = function(fac, ventanaExterna = null) {
-            const ventanaPDF = ventanaExterna || window.open('', '_blank');
-            if(!ventanaPDF) { alert("⚠️ Tu navegador bloqueó la ventana de impresión."); return; }
-            
             const docHTML = construirHTMLFactura(fac);
+            const nroDoc = (fac && fac.nro) ? fac.nro : (document.getElementById('fac-nro')?.value || 'Doc');
+
+            if (!ventanaExterna && typeof window.esPWAoMovil === 'function' && window.esPWAoMovil()) {
+                window.abrirVisorDocumentoPWA({
+                    titulo: `Nota de Entrega #${nroDoc}`,
+                    htmlContenido: docHTML,
+                    nombreArchivo: `Nota_Entrega_FB_${String(nroDoc).replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf`,
+                    esTicket58: false
+                });
+                return;
+            }
+
+            const ventanaPDF = ventanaExterna || window.open('', '_blank');
+            if (!ventanaPDF) {
+                window.abrirVisorDocumentoPWA({
+                    titulo: `Nota de Entrega #${nroDoc}`,
+                    htmlContenido: docHTML,
+                    nombreArchivo: `Nota_Entrega_FB_${String(nroDoc).replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf`,
+                    esTicket58: false
+                });
+                return;
+            }
+
             const finalStyle = '<style>body{background:white;margin:0;padding:20px;-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important;color-adjust:exact!important;}@media print{@page{size:letter portrait;margin:0.5cm;}body{padding:0;}.no-print{display:none!important;}*{-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important;color-adjust:exact!important;}}</style>';
             const htmlParte1 = '<!DOCTYPE html>\n<html lang="es">\n<head>\n<meta charset="UTF-8">\n<title>Nota de Entrega F&B #' + (fac && fac.nro ? fac.nro : '') + '</title>\n' + finalStyle + '\n</head>\n<body>\n';
             const htmlParte2 = '\n<div style="text-align:center;margin:40px 0;" class="no-print"><button onclick="window.print()" style="background:#28a745;color:white;border:none;padding:15px 30px;font-size:18px;font-weight:bold;border-radius:6px;cursor:pointer;">🖨️ Imprimir Factura Carta</button></div>\n</b' + 'ody>\n</h' + 'tml>';
@@ -5961,10 +6481,29 @@ REGLAS CRÍTICAS:
         };
 
         window.imprimirTicket58 = function(fac, ventanaExterna = null) {
-            const ventanaPDF = ventanaExterna || window.open('', '_blank');
-            if(!ventanaPDF) { alert("⚠️ Tu navegador bloqueó la ventana de impresión."); return; }
-            
             const ticketHTML = construirHTMLFacturaTicket58(fac);
+            const nroDoc = (fac && fac.nro) ? fac.nro : (document.getElementById('fac-nro')?.value || 'Doc');
+
+            if (!ventanaExterna && typeof window.esPWAoMovil === 'function' && window.esPWAoMovil()) {
+                window.abrirVisorDocumentoPWA({
+                    titulo: `Ticket 58mm #${nroDoc}`,
+                    htmlContenido: `<div class="ticket-box" style="width:100%;max-width:300px;margin:0 auto;padding:8px 6px;background:#fff;color:#000;">${ticketHTML}</div>`,
+                    nombreArchivo: `Ticket_FB_${String(nroDoc).replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf`,
+                    esTicket58: true
+                });
+                return;
+            }
+
+            const ventanaPDF = ventanaExterna || window.open('', '_blank');
+            if (!ventanaPDF) {
+                window.abrirVisorDocumentoPWA({
+                    titulo: `Ticket 58mm #${nroDoc}`,
+                    htmlContenido: `<div class="ticket-box" style="width:100%;max-width:300px;margin:0 auto;padding:8px 6px;background:#fff;color:#000;">${ticketHTML}</div>`,
+                    nombreArchivo: `Ticket_FB_${String(nroDoc).replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf`,
+                    esTicket58: true
+                });
+                return;
+            }
             const finalStyle = `
                 <style>
                     @page {
@@ -6166,8 +6705,8 @@ REGLAS CRÍTICAS:
                 pedidoId: pedidoOrigenId
             };
 
-            const ventanaPDF = window.open('', '_blank');
-            if(!ventanaPDF) { alert("⚠️ Tu navegador bloqueó la ventana de impresión."); return; }
+            const usarVisorInterno = typeof window.esPWAoMovil === 'function' && window.esPWAoMovil();
+            const ventanaPDF = usarVisorInterno ? null : window.open('', '_blank');
 
             try {
                 const docFacRef = await addDoc(collection(db, "facturas"), objetoFactura);
@@ -6217,7 +6756,7 @@ REGLAS CRÍTICAS:
                 window.cargarFinanzas();
                 window.abrirModoCajeroParaFactura(objetoFactura);
 
-            } catch (error) { console.error(error); ventanaPDF.close(); alert("Hubo un error al guardar la factura."); }
+            } catch (error) { console.error(error); if (ventanaPDF) try { ventanaPDF.close(); } catch(e){} alert("Hubo un error al guardar la factura."); }
         };
 
         window.abrirVentanaFacturaExistente = function(fac, formato = 'carta') {
@@ -6488,23 +7027,35 @@ REGLAS CRÍTICAS:
 
         function construirHTMLCotizacion(datos = null) {
             let cliente, rif, direccion, telefono, vehiculo, anio, itemsHTML = '', subtotal, descuento, iva, total, nro, disponibilidad;
-            const fechaActual = new Date().toLocaleDateString("es-VE");
+            const fechaActual = (datos && datos.fecha) ? datos.fecha : new Date().toLocaleDateString("es-VE");
+            const fmt2 = (val) => {
+                const n = Number(parseFloat(String(val ?? 0).replace(/,/g, ''))) || 0;
+                return (Math.abs(n) < 0.005 ? 0 : n).toFixed(2);
+            };
 
             if (datos) {
-                cliente = datos.cliente; rif = datos.rif; direccion = datos.direccion; telefono = datos.telefono;
-                vehiculo = datos.vehiculo; anio = datos.anio; subtotal = datos.subtotal; descuento = datos.descuento;
-                iva = datos.iva; total = datos.total; nro = datos.nro; 
+                cliente = datos.cliente || ''; rif = datos.rif || ''; direccion = datos.direccion || ''; telefono = datos.telefono || '';
+                vehiculo = datos.vehiculo || ''; anio = datos.anio || '';
+                subtotal = fmt2(datos.subtotal);
+                const descNum = Math.max(0, Number(datos.descuento) || 0);
+                descuento = fmt2(descNum);
+                iva = fmt2(datos.iva);
+                total = fmt2(datos.total);
+                nro = datos.nro || '0000';
                 disponibilidad = datos.disponibilidad || 'ENTREGA INMEDIATA';
 
-                datos.items.forEach(item => {
-                    const totalLinea = (parseFloat(item.cantidad) * parseFloat(item.precioUnitario)) - parseFloat(item.descuento);
+                (datos.items || []).forEach(item => {
+                    const cantNum = parseFloat(item.cantidad) || 0;
+                    const puNum = parseFloat(item.precioUnitario) || 0;
+                    const descItemNum = Math.max(0, parseFloat(item.descuento) || 0);
+                    const totalLinea = (cantNum * puNum) - descItemNum;
                     itemsHTML += `
                         <tr style="border-bottom: 1px solid #eee; -webkit-print-color-adjust: exact; print-color-adjust: exact;">
-                            <td style="padding: 6px 10px; text-align: center;">${item.cantidad}</td>
-                            <td style="padding: 6px 10px;">${item.descripcion}</td>
-                            <td style="padding: 6px 10px; text-align: right;">$${Number(item.precioUnitario).toFixed(2)}</td>
-                            <td style="padding: 6px 10px; text-align: right; color: #d9534f;">-$${Number(item.descuento).toFixed(2)}</td>
-                            <td style="padding: 6px 10px; text-align: right; font-weight: bold;">$${totalLinea.toFixed(2)}</td>
+                            <td style="padding: 6px 10px; text-align: center;">${cantNum}</td>
+                            <td style="padding: 6px 10px;">${item.descripcion || ''}</td>
+                            <td style="padding: 6px 10px; text-align: right;">$${fmt2(puNum)}</td>
+                            <td style="padding: 6px 10px; text-align: right; color: #d9534f;">${descItemNum > 0.004 ? '-' : ''}$${fmt2(descItemNum)}</td>
+                            <td style="padding: 6px 10px; text-align: right; font-weight: bold;">$${fmt2(totalLinea)}</td>
                         </tr>
                     `;
                 });
@@ -6515,28 +7066,28 @@ REGLAS CRÍTICAS:
                 telefono = document.getElementById('cot-telefono')?.value || '';
                 vehiculo = document.getElementById('cot-vehiculo')?.value || '';
                 anio = document.getElementById('cot-anio')?.value || '';
-                subtotal = document.getElementById('cot-subtotal')?.innerText || '0.00';
-                descuento = document.getElementById('cot-total-desc')?.innerText || '0.00';
-                iva = document.getElementById('cot-iva')?.innerText || '0.00';
-                total = document.getElementById('cot-total-general')?.innerText || '0.00';
+                subtotal = fmt2(document.getElementById('cot-subtotal')?.innerText);
+                descuento = fmt2(document.getElementById('cot-total-desc')?.innerText);
+                iva = fmt2(document.getElementById('cot-iva')?.innerText);
+                total = fmt2(document.getElementById('cot-total-general')?.innerText);
                 nro = document.getElementById('cot-nro')?.value || '0000';
                 disponibilidad = document.getElementById('cot-disponibilidad')?.value || 'ENTREGA INMEDIATA';
 
                 const rows = document.querySelectorAll('.cotizacion-item-row');
                 rows.forEach(row => {
-                    const cant = row.querySelector('.item-cant')?.value || 1;
+                    const cant = parseFloat(row.querySelector('.item-cant')?.value) || 1;
                     const desc = row.querySelector('.item-desc')?.value || '';
                     const precio = parseFloat(row.querySelector('.item-precio')?.value) || 0;
-                    const descval = parseFloat(row.querySelector('.item-descval')?.value) || 0;
-                    const totalLinea = (parseFloat(cant) * precio) - descval;
+                    const descval = Math.max(0, parseFloat(row.querySelector('.item-descval')?.value) || 0);
+                    const totalLinea = (cant * precio) - descval;
 
                     itemsHTML += `
                         <tr style="border-bottom: 1px solid #eee; -webkit-print-color-adjust: exact; print-color-adjust: exact;">
                             <td style="padding: 6px 10px; text-align: center;">${cant}</td>
                             <td style="padding: 6px 10px;">${desc}</td>
-                            <td style="padding: 6px 10px; text-align: right;">$${precio.toFixed(2)}</td>
-                            <td style="padding: 6px 10px; text-align: right; color: #d9534f;">-$${descval.toFixed(2)}</td>
-                            <td style="padding: 6px 10px; text-align: right; font-weight: bold;">$${totalLinea.toFixed(2)}</td>
+                            <td style="padding: 6px 10px; text-align: right;">$${fmt2(precio)}</td>
+                            <td style="padding: 6px 10px; text-align: right; color: #d9534f;">${descval > 0.004 ? '-' : ''}$${fmt2(descval)}</td>
+                            <td style="padding: 6px 10px; text-align: right; font-weight: bold;">$${fmt2(totalLinea)}</td>
                         </tr>
                     `;
                 });
@@ -6597,7 +7148,7 @@ REGLAS CRÍTICAS:
                             </div>
                             <div style="display: flex; justify-content: space-between; padding: 3px 0; border-bottom: 1px solid #eee; color: #d9534f; -webkit-print-color-adjust: exact;">
                                 <span>DESCUENTO:</span>
-                                <strong>-$${descuento}</strong>
+                                <strong>${parseFloat(descuento) > 0.004 ? '-' : ''}$${descuento}</strong>
                             </div>
                             <div style="display: flex; justify-content: space-between; padding: 3px 0; border-bottom: 1px solid #eee;">
                                 <span>16% IVA:</span>
@@ -6672,8 +7223,8 @@ REGLAS CRÍTICAS:
                 notaInterna: ""
             };
 
-            const ventanaPDF = window.open('', '_blank');
-            if(!ventanaPDF) { alert("⚠️ Tu navegador bloqueó la ventana de impresión."); return; }
+            const usarVisorInterno = typeof window.esPWAoMovil === 'function' && window.esPWAoMovil();
+            const ventanaPDF = usarVisorInterno ? null : window.open('', '_blank');
 
             try {
                 await addDoc(collection(db, "cotizaciones"), objetoCotizacion);
@@ -6694,24 +7245,53 @@ REGLAS CRÍTICAS:
                 }
 
                 const docHTML = construirHTMLCotizacion(objetoCotizacion);
-                const finalStyle = '<style>body{background:white;margin:0;padding:20px;-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important;color-adjust:exact!important;}@media print{@page{margin:0.5cm;}body{padding:0;}.no-print{display:none!important;}*{-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important;color-adjust:exact!important;}}</style>';
-                const htmlParte1 = '<!DOCTYPE html>\n<html lang="es">\n<head>\n<meta charset="UTF-8">\n<title>Cotización Oficial</title>\n' + finalStyle + '\n</head>\n<body>\n';
-                const htmlParte2 = '\n<div style="text-align:center;margin:40px 0;" class="no-print"><button onclick="window.print()" style="background:#1d6fa5;color:white;border:none;padding:15px 30px;font-size:18px;font-weight:bold;border-radius:6px;cursor:pointer;">🖨️ Imprimir o Guardar PDF</button></div>\n</b' + 'ody>\n</h' + 'tml>';
+                if (usarVisorInterno || !ventanaPDF) {
+                    window.abrirVisorDocumentoPWA({
+                        titulo: `Cotización #${nroCotizacion}`,
+                        htmlContenido: docHTML,
+                        nombreArchivo: `Cotizacion_FB_${String(nroCotizacion).replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf`,
+                        esTicket58: false
+                    });
+                } else {
+                    const finalStyle = '<style>body{background:white;margin:0;padding:20px;-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important;color-adjust:exact!important;}@media print{@page{margin:0.5cm;}body{padding:0;}.no-print{display:none!important;}*{-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important;color-adjust:exact!important;}}</style>';
+                    const htmlParte1 = '<!DOCTYPE html>\n<html lang="es">\n<head>\n<meta charset="UTF-8">\n<title>Cotización Oficial</title>\n' + finalStyle + '\n</head>\n<body>\n';
+                    const htmlParte2 = '\n<div style="text-align:center;margin:40px 0;" class="no-print"><button onclick="window.print()" style="background:#1d6fa5;color:white;border:none;padding:15px 30px;font-size:18px;font-weight:bold;border-radius:6px;cursor:pointer;">🖨️ Imprimir o Guardar PDF</button></div>\n</b' + 'ody>\n</h' + 'tml>';
 
-                ventanaPDF.document.open();
-                ventanaPDF.document.write(htmlParte1 + docHTML + htmlParte2);
-                ventanaPDF.document.close();
-                setTimeout(() => { ventanaPDF.focus(); ventanaPDF.print(); }, 800);
+                    ventanaPDF.document.open();
+                    ventanaPDF.document.write(htmlParte1 + docHTML + htmlParte2);
+                    ventanaPDF.document.close();
+                    setTimeout(() => { ventanaPDF.focus(); ventanaPDF.print(); }, 800);
+                }
 
                 window.cargarHistorialCotizaciones();
-            } catch (error) { console.error(error); ventanaPDF.close(); alert("Hubo un error al guardar la cotización."); }
+            } catch (error) { console.error(error); if (ventanaPDF) try { ventanaPDF.close(); } catch(e){} alert("Hubo un error al guardar la cotización."); }
         };
 
         window.abrirVentanaCotizacionExistente = function(cot) {
-            const ventanaPDF = window.open('', '_blank');
-            if(!ventanaPDF) { alert("⚠️ Permite las ventanas emergentes."); return; }
-            
             const docHTML = construirHTMLCotizacion(cot);
+            const nroCot = (cot && cot.nro) ? cot.nro : 'Doc';
+
+            if (typeof window.esPWAoMovil === 'function' && window.esPWAoMovil()) {
+                window.abrirVisorDocumentoPWA({
+                    titulo: `Cotización #${nroCot}`,
+                    htmlContenido: docHTML,
+                    nombreArchivo: `Cotizacion_FB_${String(nroCot).replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf`,
+                    esTicket58: false
+                });
+                return;
+            }
+
+            const ventanaPDF = window.open('', '_blank');
+            if (!ventanaPDF) {
+                window.abrirVisorDocumentoPWA({
+                    titulo: `Cotización #${nroCot}`,
+                    htmlContenido: docHTML,
+                    nombreArchivo: `Cotizacion_FB_${String(nroCot).replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf`,
+                    esTicket58: false
+                });
+                return;
+            }
+            
             const finalStyle = '<style>body{background:white;margin:0;padding:20px;-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important;color-adjust:exact!important;}@media print{@page{margin:0.5cm;}body{padding:0;}.no-print{display:none!important;}*{-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important;color-adjust:exact!important;}}</style>';
             const htmlParte1 = '<!DOCTYPE html>\n<html lang="es">\n<head>\n<meta charset="UTF-8">\n<title>Cotización Oficial</title>\n' + finalStyle + '\n</head>\n<body>\n';
             const htmlParte2 = '\n<div style="text-align:center;margin:40px 0;" class="no-print"><button onclick="window.print()" style="background:#1d6fa5;color:white;border:none;padding:15px 30px;font-size:18px;font-weight:bold;border-radius:6px;cursor:pointer;">🖨️ Imprimir o Guardar PDF</button></div>\n</b' + 'ody>\n</h' + 'tml>';
@@ -6962,12 +7542,13 @@ REGLAS CRÍTICAS:
             const cot = window.cotizacionesDBLocal[docId];
             if(!cot) return;
             
-            const texto = `Hola ${cot.cliente},\n\nTe adjunto la información de tu cotización *Nro: #${cot.nro}*.\n\n*Total:* $${cot.total}\n\nQuedamos a tu disposición para concretar el despacho o resolver cualquier duda.\n\nSaludos,\nEquipo F&B Parts`;
-            let phone = cot.telefono.replace(/\D/g, ''); 
+            const totalCotFmt = Number(cot.total || 0).toFixed(2);
+            const texto = `Hola ${cot.cliente},\n\nTe adjunto la información de tu cotización *Nro: #${cot.nro}*.\n\n*Total:* $${totalCotFmt}\n\nQuedamos a tu disposición para concretar el despacho o resolver cualquier duda.\n\nSaludos,\nEquipo F&B Parts`;
+            let phone = (cot.telefono || '').replace(/\D/g, ''); 
             if (phone.length >= 10 && !phone.startsWith('58')) {
                 phone = '58' + phone.slice(-10);
             }
-            window.open(`https://wa.me/${phone}?text=${encodeURIComponent(texto)}`, '_blank');
+            window.abrirEnlaceExternoSeguro(`https://wa.me/${phone}?text=${encodeURIComponent(texto)}`, 'Enviar Cotización por WhatsApp');
         };
 
         window.abrirModalCorreoIA = function(docId) {
@@ -6979,7 +7560,8 @@ REGLAS CRÍTICAS:
             document.getElementById('ia-cliente-cot').textContent = cot.cliente;
             document.getElementById('ia-contexto').value = '';
             
-            const textoBasico = `Estimado/a ${cot.cliente},\n\nDe acuerdo a su solicitud, adjunto la información referente a la cotización #${cot.nro} para su vehículo ${cot.vehiculo}.\n\nEl total estimado es de $${cot.total}. \n\nQuedo a su entera disposición para cualquier duda.\n\nAtentamente,\nF&B Parts`;
+            const totalCotFmt = Number(cot.total || 0).toFixed(2);
+            const textoBasico = `Estimado/a ${cot.cliente},\n\nDe acuerdo a su solicitud, adjunto la información referente a la cotización #${cot.nro} para su vehículo ${cot.vehiculo}.\n\nEl total estimado es de $${totalCotFmt}. \n\nQuedo a su entera disposición para cualquier duda.\n\nAtentamente,\nF&B Parts`;
             document.getElementById('ia-respuesta').value = textoBasico;
             
             document.getElementById('modal-ia-correo').style.display = 'flex';
@@ -7013,12 +7595,12 @@ REGLAS CRÍTICAS:
             - Cliente: ${cot.cliente}
             - Vehículo: ${cot.vehiculo}
             - Nro Cotización: #${cot.nro}
-            - Total: $${cot.total}
+            - Total: $${Number(cot.total || 0).toFixed(2)}
             
             REPUESTOS COTIZADOS:\n`;
             
             cot.items.forEach(i => {
-                promptTexto += `- ${i.cantidad}x ${i.descripcion} ($${i.precioUnitario})\n`;
+                promptTexto += `- ${i.cantidad}x ${i.descripcion} ($${Number(i.precioUnitario || 0).toFixed(2)})\n`;
             });
             
             if (contexto !== "") {
@@ -7063,7 +7645,7 @@ REGLAS CRÍTICAS:
             const cuerpo = encodeURIComponent(document.getElementById('ia-respuesta').value);
             
             // Abre una pestaña nueva directo en la ventana de redactar de Gmail
-            window.open(`https://mail.google.com/mail/?view=cm&fs=1&tf=1&su=${asunto}&body=${cuerpo}`, '_blank');
+            window.abrirEnlaceExternoSeguro(`https://mail.google.com/mail/?view=cm&fs=1&tf=1&su=${asunto}&body=${cuerpo}`, 'Abrir Redacción en Gmail');
         };
 
         // =========================================================================
@@ -8052,15 +8634,14 @@ REGLAS CRÍTICAS:
             setTimeout(limpiar, 2500);
         };
 
-        window.copiarTextoContrato = function() {
+        window.copiarTextoContrato = async function() {
             const canvas = document.getElementById('contrato-documento-imprimible');
             if (!canvas) return;
             const texto = canvas.innerText;
-            navigator.clipboard.writeText(texto).then(() => {
+            const ok = await window.copiarTextoSeguro(texto);
+            if (ok) {
                 alert("📋 Texto legal del contrato copiado al portapapeles con éxito.");
-            }).catch(() => {
-                alert("No se pudo copiar automáticamente. Por favor selecciónalo manualmente.");
-            });
+            }
         };
 
         // =========================================================================
@@ -8681,8 +9262,9 @@ REGLAS CRÍTICAS:
         // ==========================================
         // FUNCIONES COMPLEMENTARIAS Y CAJERO
         // ==========================================
-        window.copiarAlPortapapeles = function(texto, btnElement) {
-            navigator.clipboard.writeText(texto).then(() => {
+        window.copiarAlPortapapeles = async function(texto, btnElement) {
+            const ok = await window.copiarTextoSeguro(texto);
+            if (ok && btnElement) {
                 const originalHTML = btnElement.innerHTML;
                 btnElement.innerHTML = '<i class="fas fa-check"></i> ¡Copiado!';
                 btnElement.classList.add('copied');
@@ -8690,7 +9272,7 @@ REGLAS CRÍTICAS:
                     btnElement.innerHTML = originalHTML;
                     btnElement.classList.remove('copied');
                 }, 1500);
-            }).catch(err => { console.error(err); alert("Error copiando al portapapeles."); });
+            }
         };
 
         window.abrirModoCajeroParaFactura = function(factura) {
@@ -9024,7 +9606,7 @@ REGLAS CRÍTICAS:
                 ['pedidos', 'guias', 'cobros', 'stock', 'tasaBCV'].forEach(cat => {
                     const el = document.getElementById('pref-push-' + cat);
                     if (el) {
-                        const val = localStorage.getItem('fb_fcm_pref_' + cat);
+                        const val = storageLeer('fb_fcm_pref_' + cat);
                         el.checked = val === null ? true : (val === 'true');
                     }
                 });
@@ -9050,8 +9632,8 @@ REGLAS CRÍTICAS:
         // 3. Guardar preferencia individual en localStorage y Firestore
         window.guardarPreferenciaPush = async function(categoria, activo) {
             try {
-                localStorage.setItem('fb_fcm_pref_' + categoria, activo ? 'true' : 'false');
-                const token = window.currentFCMToken || localStorage.getItem('fcm_token_guardado');
+                storageGuardar('fb_fcm_pref_' + categoria, activo ? 'true' : 'false');
+                const token = window.currentFCMToken || storageLeer('fcm_token_guardado');
                 if (token && typeof setDoc === 'function' && typeof db !== 'undefined') {
                     await setDoc(doc(db, "fcm_tokens", token), {
                         preferencias: {
@@ -9221,9 +9803,8 @@ REGLAS CRÍTICAS:
 
                             let diasTranscurridos = 0;
                             if (fac.fecha) {
-                                const partes = fac.fecha.split('/');
-                                if (partes.length === 3) {
-                                    const fechaFac = new Date(partes[2], partes[1] - 1, partes[0]);
+                                const fechaFac = window.parseFechaSegura(fac.fecha);
+                                if (fechaFac) {
                                     diasTranscurridos = Math.floor((hoy.getTime() - fechaFac.getTime()) / (1000 * 3600 * 24));
                                 }
                             }
@@ -9275,10 +9856,9 @@ REGLAS CRÍTICAS:
                         const estatusActivo = selectEstatus.options[selectEstatus.selectedIndex].text.toUpperCase();
 
                         if (estatusActivo.includes('CRÉDITO') && !estatusActivo.includes('PAGADO')) {
-                            const partesFecha = fechaStr.split('/');
+                            const fechaFactura = window.parseFechaSegura(fechaStr);
                             let diasTranscurridos = 0;
-                            if (partesFecha.length === 3) {
-                                const fechaFactura = new Date(partesFecha[2], partesFecha[1] - 1, partesFecha[0]);
+                            if (fechaFactura) {
                                 diasTranscurridos = Math.floor((hoy.getTime() - fechaFactura.getTime()) / (1000 * 3600 * 24));
                             }
                             countCobros++;
@@ -9897,7 +10477,7 @@ DATOS DEL REPUESTO:
             }
             url += `?text=${encodeURIComponent(mensaje)}`;
             
-            window.open(url, '_blank');
+            window.abrirEnlaceExternoSeguro(url, 'Enviar Cobro por WhatsApp');
             document.getElementById('modal-cobrador-ia').style.display = 'none';
         };
 
@@ -10444,14 +11024,14 @@ REGLAS DE EXTRACCIÓN:
          * Obtiene o solicita la API Key de Gemini
          */
         window.obtenerApiKeyGemini = function(forzarPrompt = false) {
-            let key = sessionStorage.getItem('fb_gemini_api_key') || localStorage.getItem('fb_gemini_api_key') || '';
+            let key = storageLeer('fb_gemini_api_key', true) || storageLeer('fb_gemini_api_key') || '';
             if (!key || forzarPrompt) {
                 const input = prompt("🔑 Ingresa tu Gemini API Key (Google AI Studio) para autocompletar repuestos con IA:\n(Se guardará únicamente en esta sesión)", key);
                 if (input !== null) {
                     key = input.trim();
                     if (key) {
-                        sessionStorage.setItem('fb_gemini_api_key', key);
-                        localStorage.setItem('fb_gemini_api_key', key);
+                        storageGuardar('fb_gemini_api_key', key, true);
+                        storageGuardar('fb_gemini_api_key', key);
                     }
                 }
             }
@@ -11328,8 +11908,50 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
                 productosHTML = `<tr><td style="padding: 2px 0; border-bottom: 1px dashed #000; font-size: 13px;"><b>${ped.cantidad || 1}x</b> ${ped.producto || 'Repuesto'}</td></tr>`;
             }
 
+            const ticketInnerHtml = `
+                <div style="width: 58mm; max-width: 100%; margin: 0 auto; padding: 4mm 2mm; font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif; color: #000; background: #fff; box-sizing: border-box;">
+                    <h2 style="margin: 0 0 5px 0; font-size: 18px; text-align: center; text-transform: uppercase; border-bottom: 2px solid #000; padding-bottom: 5px;">F&B PARTS</h2>
+                    <p style="text-align: center; font-weight: bold; font-size: 14px; margin: 0 0 10px 0;">ORDEN DE DESPACHO</p>
+                    <p style="margin: 3px 0; font-size: 13px;"><b>Fecha:</b> ${ped.fecha || new Date().toLocaleDateString("es-VE")}</p>
+                    <div style="border: 1px solid #000; padding: 5px; margin-bottom: 5px; border-radius: 3px;">
+                        <p style="font-size: 11px; margin: 0;">CLIENTE DESTINO:</p>
+                        <p style="font-weight: bold; font-size: 16px; margin: 2px 0;">${ped.cliente || ''}</p>
+                        <p style="margin: 2px 0; font-size: 13px;"><b>Tlf/Correo:</b> ${ped.email || ''}</p>
+                    </div>
+                    <span style="font-weight: bold; font-size: 15px; text-align: center; display: block; margin: 5px 0; border: 1px dashed #000; padding: 4px;">🚚 ${ped.envio || ''}</span>
+                    ${ped.tracking ? `<p style="text-align:center; font-size: 13px;">Guía: <b>${ped.tracking}</b></p>` : ''}
+                    <p style="margin-top: 10px; font-weight: bold; border-bottom: 1px solid #000; font-size: 13px;">CONTENIDO DEL PAQUETE:</p>
+                    <table style="width: 100%; border-collapse: collapse; margin-top: 5px;">
+                        ${productosHTML}
+                    </table>
+                    <p style="text-align: center; font-size: 11px; margin-top: 15px;">
+                        *** GRACIAS POR SU COMPRA ***<br>
+                        www.fybparts.com
+                    </p>
+                    <div style="text-align: center; margin-top: 20px; font-size: 12px; color: #000; border-top: 1px dashed #000; padding-top: 5px; margin-bottom: 15px;">✂ - - - - - - - - - - - - </div>
+                </div>
+            `;
+
+            if (typeof window.esPWAoMovil === 'function' && window.esPWAoMovil()) {
+                window.abrirVisorDocumentoPWA({
+                    titulo: `Etiqueta Despacho 58mm`,
+                    htmlContenido: ticketInnerHtml,
+                    nombreArchivo: `Etiqueta_FB_${String(ped.tracking || docId).replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf`,
+                    esTicket58: true
+                });
+                return;
+            }
+
             const ventanaTicket = window.open('', '_blank', 'width=400,height=600');
-            if(!ventanaTicket) { alert("⚠️ Tu navegador bloqueó la ventana de impresión."); return; }
+            if (!ventanaTicket) {
+                window.abrirVisorDocumentoPWA({
+                    titulo: `Etiqueta Despacho 58mm`,
+                    htmlContenido: ticketInnerHtml,
+                    nombreArchivo: `Etiqueta_FB_${String(ped.tracking || docId).replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf`,
+                    esTicket58: true
+                });
+                return;
+            }
 
             // CSS Mágico para impresoras de 58mm
             const estiloTermico = `
@@ -12118,16 +12740,26 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
         window.subirComprobanteStorage = async function(archivo) {
             if (!archivo) return '';
             try {
+                let archivoFinal = archivo;
+                const tipoOrig = String(archivo.type || '').toLowerCase();
+                if (tipoOrig.startsWith('image/') && tipoOrig !== 'image/gif') {
+                    try {
+                        const comp = await window.comprimirImagenCanvas(archivo, 1600, 0.82);
+                        if (comp && comp.blob) archivoFinal = comp.blob;
+                    } catch (errComp) {
+                        console.warn('Compresión previa omitida en comprobante:', errComp);
+                    }
+                }
                 const timestamp = Date.now();
-                const extension = archivo.name ? archivo.name.split('.').pop() : 'jpg';
-                const cleanName = archivo.name ? archivo.name.replace(/[^a-zA-Z0-9._-]/g, '_') : 'comprobante.jpg';
+                const extension = archivoFinal.name ? archivoFinal.name.split('.').pop() : 'jpg';
+                const cleanName = archivoFinal.name ? archivoFinal.name.replace(/[^a-zA-Z0-9._-]/g, '_') : 'comprobante.jpg';
                 const fileRef = storageRef(storage, `comprobantes/${timestamp}_${cleanName}`);
                 
                 const metadata = {
-                    contentType: archivo.type || (extension.toLowerCase() === 'pdf' ? 'application/pdf' : 'image/jpeg')
+                    contentType: archivoFinal.type || (extension.toLowerCase() === 'pdf' ? 'application/pdf' : 'image/jpeg')
                 };
                 
-                const snapshot = await uploadBytes(fileRef, archivo, metadata);
+                const snapshot = await uploadBytes(fileRef, archivoFinal, metadata);
                 const downloadURL = await getDownloadURL(snapshot.ref);
                 return downloadURL;
             } catch (error) {
@@ -12630,7 +13262,7 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
 
                 const telefonosChoferes = { "Jhon": "584120000000", "Bryan": "584120161036" };
                 const numeroDestino = telefonosChoferes[chofer] || "";
-                window.open(`https://api.whatsapp.com/send?phone=${numeroDestino}&text=${encodeURIComponent(waText)}`, '_blank');
+                window.abrirEnlaceExternoSeguro(`https://api.whatsapp.com/send?phone=${numeroDestino}&text=${encodeURIComponent(waText)}`, 'Enviar Ruta por WhatsApp al Chofer');
 
             } catch(error) {
                 console.error(error); alert("Hubo un error al guardar: " + error.message);
@@ -12700,9 +13332,8 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
                         const mesesSetR = new Set();
                         Object.values(window.rutasAgrupadasLocal).forEach(r => {
                             if (r.fecha) {
-                                const p = r.fecha.split('/');
-                                if (p.length === 3) mesesSetR.add(`${p[2]}-${p[1].padStart(2,'0')}`);
-                                else { const d = new Date(r.fecha); if(!isNaN(d)) mesesSetR.add(`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`); }
+                                const d = window.parseFechaSegura(r.fecha);
+                                if (d) mesesSetR.add(`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`);
                             }
                         });
                         mesesSetR.add(mesActualR);
@@ -12906,17 +13537,27 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
             if (indexParada === undefined || indexParada === null) throw new Error("indexParada es obligatorio.");
             if (!archivoImagen) throw new Error("archivoImagen es obligatorio.");
 
+            let archivoFinal = archivoImagen;
+            if (String(archivoImagen.type || '').toLowerCase().startsWith('image/')) {
+                try {
+                    const comp = await window.comprimirImagenCanvas(archivoImagen, 1600, 0.82);
+                    if (comp && comp.blob) archivoFinal = comp.blob;
+                } catch (errComp) {
+                    console.warn('Compresión previa omitida en ruta en vivo:', errComp);
+                }
+            }
+
             // 1. Subir la nueva imagen a Storage en carpeta comprobantes/
             const timestamp = Date.now();
-            const extension = archivoImagen.name ? archivoImagen.name.split('.').pop() : 'jpg';
-            const cleanName = archivoImagen.name ? archivoImagen.name.replace(/[^a-zA-Z0-9._-]/g, '_') : 'comprobante.jpg';
+            const extension = archivoFinal.name ? archivoFinal.name.split('.').pop() : 'jpg';
+            const cleanName = archivoFinal.name ? archivoFinal.name.replace(/[^a-zA-Z0-9._-]/g, '_') : 'comprobante.jpg';
             const fileRef = storageRef(storage, `comprobantes/${timestamp}_${cleanName}`);
 
             const metadata = {
-                contentType: archivoImagen.type || (extension.toLowerCase() === 'pdf' ? 'application/pdf' : 'image/jpeg')
+                contentType: archivoFinal.type || (extension.toLowerCase() === 'pdf' ? 'application/pdf' : 'image/jpeg')
             };
 
-            const snapshot = await uploadBytes(fileRef, archivoImagen, metadata);
+            const snapshot = await uploadBytes(fileRef, archivoFinal, metadata);
             const comprobanteUrl = await getDownloadURL(snapshot.ref);
 
             // 2. Hacer updateDoc a la base de datos apuntando a esa ruta específica
@@ -13781,6 +14422,19 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
     </div>
 </body>
 </html>`;
+            }
+
+            if (typeof window.esPWAoMovil === 'function' && window.esPWAoMovil()) {
+                const bodyMatch = htmlContent.match(/<body[^>]*>([\s\S]*?)<\/body>/i);
+                const styleMatch = htmlContent.match(/<style[^>]*>[\s\S]*?<\/style>/i);
+                const cuerpoVisor = (styleMatch ? styleMatch[0] : '') + (bodyMatch ? bodyMatch[1] : htmlContent);
+                window.abrirVisorDocumentoPWA({
+                    titulo: `Cierre ${mesNombre} ${data.anio}`,
+                    htmlContenido: `<div style="background:#fff; color:#222; padding:16px;">${cuerpoVisor}</div>`,
+                    nombreArchivo: `Cierre_FB_${mesNombre}_${data.anio}.pdf`,
+                    esTicket58: isTermico
+                });
+                return;
             }
 
             let iframe = document.getElementById('printFrameCierre');
@@ -16436,15 +17090,9 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
                     return `${yyyy}-${mm}-${dd}`;
                 }
             }
-            // 3. Objeto Timestamp de Firestore
-            if (fecha && typeof fecha.toDate === 'function') {
-                try { fecha = fecha.toDate(); } catch(e) {}
-            } else if (fecha && typeof fecha.seconds === 'number') {
-                fecha = new Date(fecha.seconds * 1000);
-            }
-            // 4. Objeto Date estándar
-            const d = new Date(fecha);
-            if (!isNaN(d.getTime())) {
+            // 3 y 4. Timestamp de Firestore o Date estándar vía parseFechaSegura
+            const d = window.parseFechaSegura(fecha);
+            if (d) {
                 const yyyy = d.getFullYear();
                 const mm = String(d.getMonth() + 1).padStart(2, '0');
                 const dd = String(d.getDate()).padStart(2, '0');
@@ -16581,8 +17229,8 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
                     return `${parts[2].substring(0, 4)}-${parts[1].padStart(2, '0')}-${parts[0].padStart(2, '0')}`;
                 }
             }
-            const d = new Date(fecha);
-            if (!isNaN(d.getTime())) return d.toISOString().split('T')[0];
+            const d = window.parseFechaSegura(fecha);
+            if (d) return d.toISOString().split('T')[0];
             return new Date().toISOString().split('T')[0];
         };
 
@@ -17061,16 +17709,8 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
 
                 // Registro cronológico
                 if (trans.fecha) {
-                    let d = null;
-                    if (typeof trans.fecha === 'string' && trans.fecha.includes('/')) {
-                        const parts = trans.fecha.split('/');
-                        if (parts.length === 3) {
-                            d = new Date(`${parts[2]}-${parts[1].padStart(2, '0')}-${parts[0].padStart(2, '0')}`);
-                        }
-                    } else {
-                        d = new Date(trans.fecha);
-                    }
-                    if (d && !isNaN(d.getTime())) {
+                    const d = window.parseFechaSegura(trans.fecha);
+                    if (d) {
                         acc[nombreKey].fechas.push(d);
                     }
                 }
@@ -18278,7 +18918,7 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
             if (elNota) elNota.innerText = nota;
         };
 
-        window.copiarCotizacionEnvio = function() {
+        window.copiarCotizacionEnvio = async function() {
             const total = document.getElementById('calc-costo-total')?.innerText || '0.00';
             const agencia = document.getElementById('calc-agencia-select')?.selectedOptions[0]?.text || '';
             const peso = document.getElementById('calc-peso-input')?.value || '1';
@@ -18286,14 +18926,15 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
 
             const texto = `Cotización Logística F&B Parts:\n- Operador: ${agencia}\n- Destino: ${destino}\n- Peso Carga: ${peso} Kg\n- Costo Estimado: $${total} USD`;
 
-            navigator.clipboard.writeText(texto).then(() => {
+            const ok = await window.copiarTextoSeguro(texto);
+            if (ok) {
                 const btnSpan = document.getElementById('btn-copiar-calc-text');
                 if (btnSpan) {
                     const orig = btnSpan.innerText;
                     btnSpan.innerText = "¡Copiado al Portapapeles!";
                     setTimeout(() => { btnSpan.innerText = orig; }, 2000);
                 }
-            }).catch(() => alert("No se pudo copiar el texto."));
+            }
         };
 
         // =========================================================================
@@ -18370,39 +19011,34 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
             }
         };
 
-        window.procesarFotoPrecioBlob = function(fileOrBlob) {
+        window.procesarFotoPrecioBlob = async function(fileOrBlob) {
             if (!fileOrBlob) return;
-            if (fileOrBlob.type && !fileOrBlob.type.startsWith('image/')) {
-                alert("Por favor selecciona un archivo de imagen válido (JPG, PNG, WEBP).");
-                return;
-            }
+            const alertEl = document.getElementById('precio-foto-status-alert');
+            const imgPreview = document.getElementById('precio-foto-img-preview');
+            const previewBox = document.getElementById('precio-foto-preview-box');
+            const fileInfo = document.getElementById('precio-foto-file-info');
+            const btnAnalizar = document.getElementById('btn-analizar-precio-foto');
 
-            const reader = new FileReader();
-            reader.onload = function(e) {
-                window._precioFotoBlob = fileOrBlob;
-                window._precioFotoBase64 = e.target.result;
+            try {
+                const comp = await window.comprimirImagenCanvas(fileOrBlob, 1600, 0.82);
+                window._precioFotoBlob = comp.blob;
+                window._precioFotoBase64 = comp.dataUrl;
 
-                const imgPreview = document.getElementById('precio-foto-img-preview');
-                const previewBox = document.getElementById('precio-foto-preview-box');
-                const fileInfo = document.getElementById('precio-foto-file-info');
-                const btnAnalizar = document.getElementById('btn-analizar-precio-foto');
-
-                if (imgPreview) imgPreview.src = e.target.result;
+                if (imgPreview) imgPreview.src = comp.dataUrl;
                 if (previewBox) previewBox.style.display = 'block';
                 if (fileInfo) {
-                    const sizeKb = (fileOrBlob.size / 1024).toFixed(1);
-                    fileInfo.textContent = `${fileOrBlob.name || 'Captura pegada'} (${sizeKb} KB)`;
+                    const sizeKb = (comp.compressedBytes / 1024).toFixed(1);
+                    fileInfo.textContent = `${fileOrBlob.name || 'Captura optimizada'} (${sizeKb} KB • ${comp.width}x${comp.height}px)`;
                 }
                 if (btnAnalizar) {
                     btnAnalizar.disabled = false;
                     btnAnalizar.innerHTML = '<i class="fas fa-magic"></i> ✨ Analizar Precio con IA';
                 }
-
-                // Ocultar alerta de estado previa
-                const alertEl = document.getElementById('precio-foto-status-alert');
                 if (alertEl) alertEl.style.display = 'none';
-            };
-            reader.readAsDataURL(fileOrBlob);
+            } catch (err) {
+                console.error('Error procesando imagen en canvas:', err);
+                alert('⚠️ No se pudo procesar la foto: ' + (err?.message || 'Formato no compatible con Safari. Usa JPG o PNG.'));
+            }
         };
 
         window.limpiarFotoPrecioIA = function() {

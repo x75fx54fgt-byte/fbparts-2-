@@ -66,11 +66,13 @@ self.addEventListener('notificationclick', (event) => {
 // 📦 GESTIÓN DE CACHÉ PWA Y ESTRATEGIAS OFFLINE
 // =========================================================================
 
-const CACHE_NAME = 'fbparts-admin-pwa-v6';
+const SW_VERSION = '2026.12.16-v7';
+const CACHE_NAME = 'fbparts-admin-pwa-v7';
 
 // Recursos base del App Shell (solo estáticos)
 const APP_SHELL = [
     './admin.html',
+    './admin-login.html',
     './manifest-admin.json',
     './styles.css',
     './styles-mobile-admin.css',
@@ -80,14 +82,22 @@ const APP_SHELL = [
     './img/apple-touch-icon.png'
 ];
 
-// Dominios y rutas que NUNCA deben cachearse (datos en vivo de Firebase y APIs cambiarias)
+// Dominios y rutas que NUNCA deben cachearse (datos en vivo de Firebase, Storage, Auth, Maps y APIs)
 const BYPASS_URL_PATTERNS = [
     'firestore.googleapis.com',
     'identitytoolkit.googleapis.com',
     'securetoken.googleapis.com',
     'fcm.googleapis.com',
     'firebaseinstallations.googleapis.com',
+    'firebasestorage.googleapis.com',
+    'firebasestorage.app',
+    'storage.googleapis.com',
     'firebaseio.com',
+    'firebaseapp.com',
+    'maps.googleapis.com',
+    'maps.google.com',
+    'www.google.com/maps',
+    'maps.gstatic.com',
     've.dolarapi.com',
     'criptoya.com',
     'js.puter.com',
@@ -96,11 +106,11 @@ const BYPASS_URL_PATTERNS = [
     'chrome-extension'
 ];
 
-// 5. INSTALACIÓN: Cachear App Shell estático
+// 5. INSTALACIÓN: Cachear App Shell estático y activar de inmediato
 self.addEventListener('install', (event) => {
     event.waitUntil(
         caches.open(CACHE_NAME).then((cache) => {
-            console.log('📦 [PWA Admin] Pre-cacheando App Shell estático...');
+            console.log('📦 [PWA Admin] Pre-cacheando App Shell estático (' + SW_VERSION + ')...');
             return cache.addAll(APP_SHELL).catch((err) => {
                 console.warn('⚠️ [PWA Admin] Aviso al pre-cachear algunos archivos:', err);
             });
@@ -124,30 +134,65 @@ self.addEventListener('activate', (event) => {
     );
 });
 
+// Mensajes de control desde la app (actualización manual y consulta de versión)
+self.addEventListener('message', (event) => {
+    if (!event.data) return;
+    if (event.data.type === 'SKIP_WAITING') {
+        self.skipWaiting();
+    } else if (event.data.type === 'CLEAR_ALL_CACHES') {
+        event.waitUntil(
+            caches.keys().then((keys) => Promise.all(keys.map((k) => caches.delete(k))))
+        );
+    } else if (event.data.type === 'GET_VERSION' && event.ports && event.ports[0]) {
+        event.ports[0].postMessage({ version: SW_VERSION, cacheName: CACHE_NAME });
+    }
+});
+
 // 7. ESTRATEGIA DE RED:
-// - Peticiones no-GET: Directas a red
-// - Firebase / APIs en vivo: Network-Only (0% cacheo agresivo)
-// - Navegación / App Shell: Network-First con fallback a caché offline
+// - Peticiones no-GET (POST/PUT/DELETE): Directas a red sin interceptar
+// - Firebase Auth / Firestore / Storage / Google Maps / APIs: Network-Only (bypass)
+// - HTML, JS, CSS y Navegación: Network-First estricto (código siempre fresco en iOS)
+// - Imágenes y otros estáticos: Stale-While-Revalidate
 self.addEventListener('fetch', (event) => {
     const { request } = event;
 
-    // Solo interceptar peticiones GET
+    // Excluir cualquier petición que no sea GET (ej. POST de Firebase / IA / uploads)
     if (request.method !== 'GET') {
         return;
     }
 
     const url = request.url;
 
-    // Bypassear APIs dinámicas en vivo
+    // Bypassear Firebase Auth, Firestore, Storage, Google Maps y APIs en vivo
+    if (!url.startsWith('http')) return;
     const shouldBypass = BYPASS_URL_PATTERNS.some((pattern) => url.includes(pattern));
     if (shouldBypass) {
-        return; // Deja que el navegador maneje la petición directo a red
+        return;
     }
 
-    // Navegación (HTML de admin.html): Network-First
-    if (request.mode === 'navigate' || request.destination === 'document') {
+    let urlObj;
+    try {
+        urlObj = new URL(url);
+    } catch (e) {
+        return;
+    }
+
+    // No cachear recursos de otros orígenes (CDNs externos siguen flujo normal del navegador)
+    if (urlObj.origin !== self.location.origin) {
+        return;
+    }
+
+    const isCodeOrHtml =
+        request.mode === 'navigate' ||
+        request.destination === 'document' ||
+        request.destination === 'script' ||
+        request.destination === 'style' ||
+        /\.(html|js|css|json)$/i.test(urlObj.pathname);
+
+    // Network-First para código (.html, .js, .css, .json) y navegación
+    if (isCodeOrHtml) {
         event.respondWith(
-            fetch(request)
+            fetch(request, { cache: 'no-cache' })
                 .then((networkResponse) => {
                     if (networkResponse && networkResponse.status === 200) {
                         const copy = networkResponse.clone();
@@ -157,14 +202,18 @@ self.addEventListener('fetch', (event) => {
                 })
                 .catch(() => {
                     return caches.match(request).then((cached) => {
-                        return cached || caches.match('./admin.html');
+                        if (cached) return cached;
+                        if (request.mode === 'navigate' || request.destination === 'document') {
+                            return caches.match('./admin.html');
+                        }
+                        return new Response('Sin conexión', { status: 503, statusText: 'Offline' });
                     });
                 })
         );
         return;
     }
 
-    // Recursos estáticos locales: Stale-While-Revalidate
+    // Imágenes / iconos locales: Stale-While-Revalidate
     event.respondWith(
         caches.match(request).then((cachedResponse) => {
             const fetchPromise = fetch(request)
