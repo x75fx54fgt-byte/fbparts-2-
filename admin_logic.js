@@ -1800,41 +1800,28 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
 
             const container = document.getElementById('facturacion-items-container');
             container.innerHTML = ''; 
-            const simbolo = document.getElementById('fac-moneda').value.split('|')[1];
             
             if(ped.productos && Array.isArray(ped.productos)) {
                 ped.productos.forEach(prod => {
-                    const row = document.createElement('div');
-                    row.className = 'facturacion-item-row';
                     const precioUnit = parseFloat(prod.precio) || 0;
                     const cant = parseInt(prod.cantidad) || 1;
-                    const totalLinea = cant * precioUnit;
-                    
-                    row.innerHTML = `
-                        <input type="number" class="fac-item-cant" value="${cant}" min="1" placeholder="Cant" oninput="calcularTotalFactura()">
-                        <input type="text" class="fac-item-desc" value="${prod.nombre}" placeholder="Descripción" oninput="actualizarPreviewFactura()">
-                        <input type="number" step="0.01" class="fac-item-precio" value="${precioUnit.toFixed(2)}" placeholder="Precio" oninput="calcularTotalFactura()">
-                        <input type="number" step="0.01" class="fac-item-descval" value="0.00" placeholder="Desc." oninput="calcularTotalFactura()">
-                        <input type="text" class="fac-item-total-line" value="${simbolo}${totalLinea.toFixed(2)}" readonly style="background: #f1f1f1; text-align: right; font-weight: bold;">
-                        <button type="button" onclick="this.parentElement.remove(); calcularTotalFactura();" style="background:#d9534f; color:white; border:none; border-radius:4px; cursor:pointer;"><i class="fas fa-times"></i></button>
-                    `;
-                    container.appendChild(row);
+                    window.crearFilaItemFactura({
+                        cant,
+                        desc: prod.nombre || '',
+                        precioBaseUSD: precioUnit,
+                        descBaseUSD: 0
+                    });
                 });
             } else {
-                const cant = ped.cantidad || 1;
-                const totalPed = ped.total || 0;
-                const precioUnit = totalPed / cant;
-                const row = document.createElement('div');
-                row.className = 'facturacion-item-row';
-                row.innerHTML = `
-                    <input type="number" class="fac-item-cant" value="${cant}" min="1" placeholder="Cant" oninput="calcularTotalFactura()">
-                    <input type="text" class="fac-item-desc" value="${ped.producto || 'Repuesto Varios'}" placeholder="Descripción" oninput="actualizarPreviewFactura()">
-                    <input type="number" step="0.01" class="fac-item-precio" value="${precioUnit.toFixed(2)}" placeholder="Precio" oninput="calcularTotalFactura()">
-                    <input type="number" step="0.01" class="fac-item-descval" value="0.00" placeholder="Desc." oninput="calcularTotalFactura()">
-                    <input type="text" class="fac-item-total-line" value="${simbolo}${totalPed.toFixed(2)}" readonly style="background: #f1f1f1; text-align: right; font-weight: bold;">
-                    <button type="button" onclick="this.parentElement.remove(); calcularTotalFactura();" style="background:#d9534f; color:white; border:none; border-radius:4px; cursor:pointer;"><i class="fas fa-times"></i></button>
-                `;
-                container.appendChild(row);
+                const cant = parseInt(ped.cantidad, 10) || 1;
+                const totalPed = parseFloat(ped.total) || 0;
+                const precioUnit = cant > 0 ? (totalPed / cant) : 0;
+                window.crearFilaItemFactura({
+                    cant,
+                    desc: ped.producto || 'Repuesto Varios',
+                    precioBaseUSD: precioUnit,
+                    descBaseUSD: 0
+                });
             }
 
             window.calcularTotalFactura();
@@ -5048,6 +5035,440 @@ REGLAS CRÍTICAS:
             }
         };
 
+        // ==========================================
+        // 💱 MOTOR MULTIMONEDA DE FACTURACIÓN Y ASISTENTE CAJA EN Bs
+        // ==========================================
+        window._tasaBCVCache = window._tasaBCVCache || 42.00;
+        window._tasaEuroCache = window._tasaEuroCache || 1.08;
+        window._monedaFacturaAnterior = 'USD';
+        window._tasaFacturaAnterior = 1;
+        window._totalesFacturaRaw = { subtotal: 0, descuento: 0, iva: 0, total: 0 };
+        window._separadorDecimalCaja = window._separadorDecimalCaja || '.';
+
+        function parseNumeroSeguroFactura(val) {
+            if (typeof val === 'number') return isFinite(val) ? val : 0;
+            if (!val) return 0;
+            const limpio = String(val).replace(/,/g, '').replace(/[^0-9.-]/g, '');
+            const num = parseFloat(limpio);
+            return isFinite(num) ? num : 0;
+        }
+
+        function formatearMontoLegible(valor) {
+            const num = Number(valor) || 0;
+            return num.toLocaleString('en-US', {
+                minimumFractionDigits: 2,
+                maximumFractionDigits: 2
+            });
+        }
+
+        function prefijoSimboloMoneda(simbolo) {
+            return simbolo === 'Bs' ? 'Bs ' : (simbolo || '$');
+        }
+
+        function obtenerMonedaFacturaActiva() {
+            const val = document.getElementById('fac-moneda')?.value || 'USD|$';
+            const [moneda, simbolo] = val.split('|');
+            const baseMoneda = document.getElementById('fac-base-moneda')?.value || 'USD';
+            const tasa = parseFloat(document.getElementById('fac-tasa')?.value) || 1;
+            return {
+                moneda: (moneda || 'USD').trim(),
+                simbolo: (simbolo || '$').trim(),
+                baseMoneda: (baseMoneda || 'USD').trim(),
+                tasa: tasa > 0 ? tasa : 1
+            };
+        }
+
+        function obtenerFactorEURaUSD(tasaActual) {
+            if (tasaActual > 10) {
+                if (window._tasaBCVCache > 10) {
+                    return window._tasaBCVCache / tasaActual;
+                }
+                return 0.92;
+            }
+            if (tasaActual > 0 && tasaActual !== 1) {
+                return tasaActual;
+            }
+            return 0.92;
+        }
+
+        function convertirDesdeUSD(montoUSD, moneda, tasa) {
+            const base = parseFloat(montoUSD) || 0;
+            if (moneda === 'VES') {
+                const t = tasa > 0 ? tasa : 1;
+                return base * t;
+            }
+            if (moneda === 'EUR') {
+                return base * obtenerFactorEURaUSD(tasa);
+            }
+            return base;
+        }
+
+        function convertirHaciaUSD(montoVisible, moneda, tasa) {
+            const val = parseFloat(montoVisible) || 0;
+            if (moneda === 'VES') {
+                const t = tasa > 0 ? tasa : 1;
+                return t > 0 ? (val / t) : 0;
+            }
+            if (moneda === 'EUR') {
+                const factor = obtenerFactorEURaUSD(tasa);
+                return factor > 0 ? (val / factor) : val;
+            }
+            return val;
+        }
+
+        /**
+         * Crea e inserta una fila de ítem en el facturador manteniendo siempre el precio base USD en data-precio-usd
+         */
+        window.crearFilaItemFactura = function({ cant = 1, desc = '', precioBaseUSD = 0, descBaseUSD = 0 } = {}) {
+            const container = document.getElementById('facturacion-items-container');
+            if (!container) return null;
+
+            const { moneda, simbolo, tasa } = obtenerMonedaFacturaActiva();
+            const prefijo = prefijoSimboloMoneda(simbolo);
+            const cantNum = parseFloat(cant) || 1;
+            const usdPrecio = parseFloat(precioBaseUSD) || 0;
+            const usdDesc = parseFloat(descBaseUSD) || 0;
+
+            const precioVisible = convertirDesdeUSD(usdPrecio, moneda, tasa);
+            const descVisible = convertirDesdeUSD(usdDesc, moneda, tasa);
+            const totalLinea = (cantNum * precioVisible) - descVisible;
+            const precioConIva = precioVisible * 1.16;
+
+            const row = document.createElement('div');
+            row.className = 'facturacion-item-row';
+            row.innerHTML = `
+                <input type="number" class="fac-item-cant" value="${cantNum}" min="1" placeholder="Cant" oninput="calcularTotalFactura()">
+                <input type="text" class="fac-item-desc" value="${SecuritySanitizer.escapeHtml(desc)}" placeholder="Descripción" oninput="actualizarPreviewFactura()">
+                <input type="number" step="0.01" class="fac-item-precio" data-precio-usd="${usdPrecio.toFixed(6)}" value="${precioVisible.toFixed(2)}" placeholder="Precio" oninput="window.alEditarPrecioItemFactura(this)">
+                <input type="number" step="0.01" class="fac-item-descval" data-desc-usd="${usdDesc.toFixed(6)}" value="${descVisible.toFixed(2)}" placeholder="Desc." oninput="window.alEditarDescItemFactura(this)">
+                <input type="text" class="fac-item-total-line" value="${prefijo}${formatearMontoLegible(totalLinea)}" readonly style="background: #f1f1f1; text-align: right; font-weight: bold;">
+                <button type="button" onclick="this.parentElement.remove(); calcularTotalFactura();" style="background:#d9534f; color:white; border:none; border-radius:4px; cursor:pointer;"><i class="fas fa-times"></i></button>
+                <div class="fac-item-ves-iva-bar" style="display: ${moneda === 'VES' ? 'flex' : 'none'}; grid-column: 1 / -1; justify-content: flex-end; align-items: center; gap: 8px; margin-top: -2px; padding-right: 4px;">
+                    <span style="font-size: 11px; color: #0e7490; font-weight: 600;">
+                        Unit. +16% IVA: <strong class="fac-item-precio-iva-txt">Bs ${formatearMontoLegible(precioConIva)}</strong>
+                    </span>
+                    <button type="button" onclick="window.copiarPrecioIvaFilaFactura(this)" data-precio-iva-raw="${precioConIva.toFixed(2)}"
+                        style="background: #ecfeff; color: #0e7490; border: 1px solid #a5f3fc; border-radius: 4px; padding: 2px 8px; font-size: 11px; font-weight: 700; cursor: pointer;">
+                        📋 Copiar +IVA
+                    </button>
+                </div>
+            `;
+            container.appendChild(row);
+            return row;
+        };
+
+        window.alEditarPrecioItemFactura = function(inputEl) {
+            if (!inputEl) return;
+            const { moneda, tasa } = obtenerMonedaFacturaActiva();
+            const valorIngresado = parseFloat(inputEl.value) || 0;
+            const nuevoUSD = convertirHaciaUSD(valorIngresado, moneda, tasa);
+            inputEl.setAttribute('data-precio-usd', nuevoUSD.toFixed(6));
+            window.calcularTotalFactura();
+        };
+
+        window.alEditarDescItemFactura = function(inputEl) {
+            if (!inputEl) return;
+            const { moneda, tasa } = obtenerMonedaFacturaActiva();
+            const valorIngresado = parseFloat(inputEl.value) || 0;
+            const nuevoDescUSD = convertirHaciaUSD(valorIngresado, moneda, tasa);
+            inputEl.setAttribute('data-desc-usd', nuevoDescUSD.toFixed(6));
+            window.calcularTotalFactura();
+        };
+
+        window.recalcularPreciosFilasDesdeUSD = function() {
+            const { moneda, tasa } = obtenerMonedaFacturaActiva();
+            const prevMoneda = window._monedaFacturaAnterior || 'USD';
+            const prevTasa = window._tasaFacturaAnterior || 1;
+
+            document.querySelectorAll('.facturacion-item-row').forEach(row => {
+                const precioInput = row.querySelector('.fac-item-precio');
+                const descInput = row.querySelector('.fac-item-descval');
+
+                if (precioInput) {
+                    if (!precioInput.hasAttribute('data-precio-usd')) {
+                        const valActual = parseFloat(precioInput.value) || 0;
+                        const usdInit = convertirHaciaUSD(valActual, prevMoneda, prevTasa);
+                        precioInput.setAttribute('data-precio-usd', usdInit.toFixed(6));
+                    }
+                    const baseUSD = parseFloat(precioInput.getAttribute('data-precio-usd')) || 0;
+                    const nuevoVisible = convertirDesdeUSD(baseUSD, moneda, tasa);
+                    precioInput.value = nuevoVisible.toFixed(2);
+                }
+
+                if (descInput) {
+                    if (!descInput.hasAttribute('data-desc-usd')) {
+                        const descActual = parseFloat(descInput.value) || 0;
+                        const descUsdInit = convertirHaciaUSD(descActual, prevMoneda, prevTasa);
+                        descInput.setAttribute('data-desc-usd', descUsdInit.toFixed(6));
+                    }
+                    const baseDescUSD = parseFloat(descInput.getAttribute('data-desc-usd')) || 0;
+                    const nuevoDescVisible = convertirDesdeUSD(baseDescUSD, moneda, tasa);
+                    descInput.value = nuevoDescVisible.toFixed(2);
+                }
+            });
+
+            window._monedaFacturaAnterior = moneda;
+            window._tasaFacturaAnterior = tasa;
+            window.calcularTotalFactura();
+        };
+
+        window.alCambiarTasaFactura = function() {
+            const { moneda, tasa } = obtenerMonedaFacturaActiva();
+            if (moneda === 'VES' || moneda === 'EUR') {
+                window.recalcularPreciosFilasDesdeUSD();
+            } else {
+                if (tasa > 1) window._tasaBCVCache = tasa;
+                window._tasaFacturaAnterior = tasa;
+                window.actualizarPreviewFactura();
+            }
+        };
+
+        window.copiarPrecioIvaFilaFactura = async function(btnEl) {
+            if (!btnEl) return;
+            const rawStr = btnEl.getAttribute('data-precio-iva-raw') || '0.00';
+            const sep = window._separadorDecimalCaja || '.';
+            const textoCopiar = sep === ',' ? rawStr.replace('.', ',') : rawStr;
+            try {
+                await navigator.clipboard.writeText(textoCopiar);
+            } catch (e) {
+                const ta = document.createElement('textarea');
+                ta.value = textoCopiar;
+                document.body.appendChild(ta);
+                ta.select();
+                document.execCommand('copy');
+                document.body.removeChild(ta);
+            }
+            const origHtml = btnEl.innerHTML;
+            const origBg = btnEl.style.background;
+            const origColor = btnEl.style.color;
+            btnEl.innerHTML = '✓ Copiado';
+            btnEl.style.background = '#dcfce7';
+            btnEl.style.color = '#166534';
+            setTimeout(() => {
+                btnEl.innerHTML = origHtml;
+                btnEl.style.background = origBg;
+                btnEl.style.color = origColor;
+            }, 1600);
+        };
+
+        window.copiarValorCajaBs = async function(rawDotStr, btnEl) {
+            const sep = window._separadorDecimalCaja || '.';
+            const textoFinal = sep === ',' ? String(rawDotStr).replace('.', ',') : String(rawDotStr);
+            try {
+                await navigator.clipboard.writeText(textoFinal);
+            } catch (e) {
+                const ta = document.createElement('textarea');
+                ta.value = textoFinal;
+                document.body.appendChild(ta);
+                ta.select();
+                document.execCommand('copy');
+                document.body.removeChild(ta);
+            }
+            if (btnEl) {
+                const orig = btnEl.innerHTML;
+                const origBg = btnEl.style.background;
+                btnEl.innerHTML = '✓';
+                btnEl.style.background = '#16a34a';
+                btnEl.style.color = '#ffffff';
+                setTimeout(() => {
+                    btnEl.innerHTML = orig;
+                    btnEl.style.background = origBg;
+                    btnEl.style.color = '';
+                }, 1400);
+            }
+        };
+
+        /**
+         * Asistente de Copiado Rápido en Bolívares para Caja Registradora
+         */
+        window.abrirAsistenteCopiadoBsCaja = function() {
+            if (typeof Swal === 'undefined') {
+                alert("SweetAlert2 no está disponible.");
+                return;
+            }
+            const rows = document.querySelectorAll('.facturacion-item-row');
+            if (rows.length === 0) {
+                Swal.fire({ icon: 'info', title: 'Sin ítems', text: 'Agrega al menos un repuesto en el facturador primero.', confirmButtonColor: '#385723' });
+                return;
+            }
+
+            const { moneda, tasa } = obtenerMonedaFacturaActiva();
+            const tasaParaBs = (moneda === 'VES' && tasa > 1)
+                ? tasa
+                : (tasa > 1 ? tasa : (window._tasaBCVCache > 1 ? window._tasaBCVCache : 42.00));
+
+            const itemsBs = [];
+            let subtotalBs = 0;
+            let descuentoBsTotal = 0;
+
+            rows.forEach(row => {
+                const cant = parseFloat(row.querySelector('.fac-item-cant')?.value) || 0;
+                const descTxt = (row.querySelector('.fac-item-desc')?.value || '').trim() || 'Repuesto';
+                const precioInput = row.querySelector('.fac-item-precio');
+                const descInput = row.querySelector('.fac-item-descval');
+
+                let puBs = 0;
+                let descBs = 0;
+
+                if (moneda === 'VES') {
+                    puBs = parseFloat(precioInput?.value) || 0;
+                    descBs = parseFloat(descInput?.value) || 0;
+                } else {
+                    const usdPrecio = precioInput?.hasAttribute('data-precio-usd')
+                        ? (parseFloat(precioInput.getAttribute('data-precio-usd')) || 0)
+                        : convertirHaciaUSD(precioInput?.value, moneda, tasa);
+                    const usdDesc = descInput?.hasAttribute('data-desc-usd')
+                        ? (parseFloat(descInput.getAttribute('data-desc-usd')) || 0)
+                        : convertirHaciaUSD(descInput?.value, moneda, tasa);
+                    puBs = usdPrecio * tasaParaBs;
+                    descBs = usdDesc * tasaParaBs;
+                }
+
+                const puConIvaBs = puBs * 1.16;
+                const baseLineaBs = (cant * puBs) - descBs;
+                const totalLineaConIvaBs = baseLineaBs * 1.16;
+
+                subtotalBs += (cant * puBs);
+                descuentoBsTotal += descBs;
+
+                itemsBs.push({
+                    cant,
+                    descripcion: descTxt,
+                    puBs,
+                    puConIvaBs,
+                    totalLineaConIvaBs
+                });
+            });
+
+            const baseImponibleBs = Math.max(0, subtotalBs - descuentoBsTotal);
+            const ivaBs = baseImponibleBs * 0.16;
+            const totalCobrarBs = baseImponibleBs + ivaBs;
+
+            const fmtDisplay = (val) => {
+                const s = Number(val || 0).toFixed(2);
+                return window._separadorDecimalCaja === ',' ? s.replace('.', ',') : s;
+            };
+
+            const renderContenidoModal = () => {
+                const sep = window._separadorDecimalCaja || '.';
+                const filasHtml = itemsBs.map(it => {
+                    const rawBase = it.puBs.toFixed(2);
+                    const rawIva = it.puConIvaBs.toFixed(2);
+                    const rawTot = it.totalLineaConIvaBs.toFixed(2);
+                    return `
+                        <tr style="border-bottom: 1px solid #e2e8f0;">
+                            <td style="padding: 8px 6px; text-align: left; font-size: 12px; color: #1e293b;">
+                                <b>${it.cant}x</b> ${SecuritySanitizer.escapeHtml(it.descripcion)}
+                            </td>
+                            <td style="padding: 8px 6px; text-align: right; white-space: nowrap;">
+                                <span class="caja-val-num" data-raw-dot="${rawBase}" style="font-family: monospace; font-size: 12.5px; font-weight: 700; color: #334155;">${fmtDisplay(it.puBs)}</span>
+                                <button type="button" onclick="window.copiarValorCajaBs('${rawBase}', this)" style="margin-left: 4px; background: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 4px; padding: 3px 6px; cursor: pointer; font-size: 11px;" title="Copiar unitario base sin IVA">📋</button>
+                            </td>
+                            <td style="padding: 8px 6px; text-align: right; white-space: nowrap;">
+                                <span class="caja-val-num" data-raw-dot="${rawIva}" style="font-family: monospace; font-size: 12.5px; font-weight: 800; color: #0e7490;">${fmtDisplay(it.puConIvaBs)}</span>
+                                <button type="button" onclick="window.copiarValorCajaBs('${rawIva}', this)" style="margin-left: 4px; background: #ecfeff; border: 1px solid #a5f3fc; border-radius: 4px; padding: 3px 6px; cursor: pointer; font-size: 11px;" title="Copiar unitario con 16% IVA">📋</button>
+                            </td>
+                            <td style="padding: 8px 6px; text-align: right; white-space: nowrap;">
+                                <span class="caja-val-num" data-raw-dot="${rawTot}" style="font-family: monospace; font-size: 12.5px; font-weight: 800; color: #166534;">${fmtDisplay(it.totalLineaConIvaBs)}</span>
+                                <button type="button" onclick="window.copiarValorCajaBs('${rawTot}', this)" style="margin-left: 4px; background: #dcfce7; border: 1px solid #86efac; border-radius: 4px; padding: 3px 6px; cursor: pointer; font-size: 11px;" title="Copiar total ítem con IVA">📋</button>
+                            </td>
+                        </tr>
+                    `;
+                }).join('');
+
+                const rawSub = baseImponibleBs.toFixed(2);
+                const rawIvaTot = ivaBs.toFixed(2);
+                const rawTotalFin = totalCobrarBs.toFixed(2);
+
+                return `
+                    <div style="text-align: left;">
+                        <div style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 8px 12px; margin-bottom: 12px;">
+                            <div style="font-size: 12px; color: #475569;">
+                                Tasa aplicada: <strong style="color: #0e7490;">Bs ${tasaParaBs.toFixed(4)}</strong> <span style="font-size: 11px; color: #64748b;">(Copia sin símbolo ni separador de miles)</span>
+                            </div>
+                            <div style="display: inline-flex; align-items: center; gap: 6px; font-size: 12px;">
+                                <span style="font-weight: 700; color: #334155;">Decimal:</span>
+                                <button type="button" id="btn-sep-punto" onclick="window.cambiarSeparadorCajaBs('.')" style="padding: 4px 10px; border-radius: 6px; font-size: 11px; font-weight: 700; cursor: pointer; border: 1px solid ${sep === '.' ? '#0e7490' : '#cbd5e1'}; background: ${sep === '.' ? '#0e7490' : '#fff'}; color: ${sep === '.' ? '#fff' : '#334155'};">Punto (191434.96)</button>
+                                <button type="button" id="btn-sep-coma" onclick="window.cambiarSeparadorCajaBs(',')" style="padding: 4px 10px; border-radius: 6px; font-size: 11px; font-weight: 700; cursor: pointer; border: 1px solid ${sep === ',' ? '#0e7490' : '#cbd5e1'}; background: ${sep === ',' ? '#0e7490' : '#fff'}; color: ${sep === ',' ? '#fff' : '#334155'};">Coma (191434,96)</button>
+                            </div>
+                        </div>
+
+                        <div style="max-height: 260px; overflow-y: auto; border: 1px solid #e2e8f0; border-radius: 8px; margin-bottom: 14px;">
+                            <table style="width: 100%; border-collapse: collapse;">
+                                <thead>
+                                    <tr style="background: #385723; color: #fff; font-size: 11px; text-transform: uppercase;">
+                                        <th style="padding: 8px 6px; text-align: left;">Cant. y Descripción</th>
+                                        <th style="padding: 8px 6px; text-align: right;">Unit. Base (s/IVA)</th>
+                                        <th style="padding: 8px 6px; text-align: right;">Unit. + 16% IVA</th>
+                                        <th style="padding: 8px 6px; text-align: right;">Total Ítem c/IVA</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    ${filasHtml}
+                                </tbody>
+                            </table>
+                        </div>
+
+                        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px;">
+                            <div style="background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 8px; padding: 10px; display: flex; justify-content: space-between; align-items: center;">
+                                <div>
+                                    <div style="font-size: 10.5px; font-weight: 700; color: #64748b; text-transform: uppercase;">Base Imponible (Bs)</div>
+                                    <div class="caja-val-num" data-raw-dot="${rawSub}" style="font-family: monospace; font-size: 16px; font-weight: 800; color: #1e293b;">${fmtDisplay(baseImponibleBs)}</div>
+                                </div>
+                                <button type="button" onclick="window.copiarValorCajaBs('${rawSub}', this)" style="background: #fff; border: 1px solid #94a3b8; border-radius: 6px; padding: 6px 10px; cursor: pointer; font-size: 13px;" title="Copiar Base Imponible">📋</button>
+                            </div>
+
+                            <div style="background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 8px; padding: 10px; display: flex; justify-content: space-between; align-items: center;">
+                                <div>
+                                    <div style="font-size: 10.5px; font-weight: 700; color: #64748b; text-transform: uppercase;">IVA 16% (Bs)</div>
+                                    <div class="caja-val-num" data-raw-dot="${rawIvaTot}" style="font-family: monospace; font-size: 16px; font-weight: 800; color: #1e293b;">${fmtDisplay(ivaBs)}</div>
+                                </div>
+                                <button type="button" onclick="window.copiarValorCajaBs('${rawIvaTot}', this)" style="background: #fff; border: 1px solid #94a3b8; border-radius: 6px; padding: 6px 10px; cursor: pointer; font-size: 13px;" title="Copiar IVA 16%">📋</button>
+                            </div>
+
+                            <div style="background: #dcfce7; border: 2px solid #166534; border-radius: 8px; padding: 10px; display: flex; justify-content: space-between; align-items: center;">
+                                <div>
+                                    <div style="font-size: 10.5px; font-weight: 800; color: #166534; text-transform: uppercase;">TOTAL A COBRAR (Bs)</div>
+                                    <div class="caja-val-num" data-raw-dot="${rawTotalFin}" style="font-family: monospace; font-size: 18px; font-weight: 900; color: #14532d;">${fmtDisplay(totalCobrarBs)}</div>
+                                </div>
+                                <button type="button" onclick="window.copiarValorCajaBs('${rawTotalFin}', this)" style="background: #166534; color: #fff; border: none; border-radius: 6px; padding: 7px 11px; cursor: pointer; font-size: 13px;" title="Copiar Total a Cobrar">📋</button>
+                            </div>
+                        </div>
+                    </div>
+                `;
+            };
+
+            window.cambiarSeparadorCajaBs = function(nuevoSep) {
+                window._separadorDecimalCaja = nuevoSep === ',' ? ',' : '.';
+                const btnP = document.getElementById('btn-sep-punto');
+                const btnC = document.getElementById('btn-sep-coma');
+                if (btnP) {
+                    const act = window._separadorDecimalCaja === '.';
+                    btnP.style.borderColor = act ? '#0e7490' : '#cbd5e1';
+                    btnP.style.background = act ? '#0e7490' : '#fff';
+                    btnP.style.color = act ? '#fff' : '#334155';
+                }
+                if (btnC) {
+                    const act = window._separadorDecimalCaja === ',';
+                    btnC.style.borderColor = act ? '#0e7490' : '#cbd5e1';
+                    btnC.style.background = act ? '#0e7490' : '#fff';
+                    btnC.style.color = act ? '#fff' : '#334155';
+                }
+                document.querySelectorAll('.caja-val-num').forEach(el => {
+                    const rawDot = el.getAttribute('data-raw-dot') || '0.00';
+                    el.textContent = window._separadorDecimalCaja === ',' ? rawDot.replace('.', ',') : rawDot;
+                });
+            };
+
+            Swal.fire({
+                title: '🧾 Montos en Bolívares para Caja',
+                width: '740px',
+                html: renderContenidoModal(),
+                confirmButtonText: 'Cerrar',
+                confirmButtonColor: '#385723'
+            });
+        };
+
         window.agregarItemDesdeInventarioFactura = function() {
             const select = document.getElementById('select-inventario-fac');
             const selectedIndex = select.selectedIndex;
@@ -5055,66 +5476,64 @@ REGLAS CRÍTICAS:
 
             const opt = select.options[selectedIndex];
             const nombre = opt.getAttribute('data-nombre');
-            
-            const monedaSeleccionada = document.getElementById('fac-moneda').value.split('|')[0];
-            const tasaMostrada = parseFloat(document.getElementById('fac-tasa').value) || 1;
             const precioBaseUSD = parseFloat(opt.getAttribute('data-precio')) || 0;
-            
-            let precioCalculado = precioBaseUSD;
-            const simbolo = document.getElementById('fac-moneda').value.split('|')[1];
 
-            if (monedaSeleccionada === "VES") {
-                precioCalculado = precioBaseUSD * tasaMostrada;
-            } else if (monedaSeleccionada === "EUR") {
-                if (tasaMostrada > 10) { precioCalculado = precioBaseUSD * 0.92; } 
-                else { precioCalculado = precioBaseUSD * tasaMostrada; }
-            }
-
-            const container = document.getElementById('facturacion-items-container');
-            const row = document.createElement('div');
-            row.className = 'facturacion-item-row';
-            row.innerHTML = `
-                <input type="number" class="fac-item-cant" value="1" min="1" placeholder="Cant" oninput="calcularTotalFactura()">
-                <input type="text" class="fac-item-desc" value="${nombre}" placeholder="Descripción" oninput="actualizarPreviewFactura()">
-                <input type="number" step="0.01" class="fac-item-precio" value="${precioCalculado.toFixed(2)}" placeholder="Precio" oninput="calcularTotalFactura()">
-                <input type="number" step="0.01" class="fac-item-descval" value="0.00" placeholder="Desc." oninput="calcularTotalFactura()">
-                <input type="text" class="fac-item-total-line" value="${simbolo}${precioCalculado.toFixed(2)}" readonly style="background: #f1f1f1; text-align: right; font-weight: bold;">
-                <button type="button" onclick="this.parentElement.remove(); calcularTotalFactura();" style="background:#d9534f; color:white; border:none; border-radius:4px; cursor:pointer;"><i class="fas fa-times"></i></button>
-            `;
-            container.appendChild(row);
+            window.crearFilaItemFactura({
+                cant: 1,
+                desc: nombre || '',
+                precioBaseUSD,
+                descBaseUSD: 0
+            });
             select.selectedIndex = 0;
             window.calcularTotalFactura();
         };
 
         window.agregarFilaFacturaVacia = function() {
-            const container = document.getElementById('facturacion-items-container');
-            const row = document.createElement('div');
-            row.className = 'facturacion-item-row';
-            const simbolo = document.getElementById('fac-moneda').value.split('|')[1];
-            row.innerHTML = `
-                <input type="number" class="fac-item-cant" value="1" min="1" placeholder="Cant" oninput="calcularTotalFactura()">
-                <input type="text" class="fac-item-desc" placeholder="Escribe el repuesto de reventa..." oninput="actualizarPreviewFactura()">
-                <input type="number" step="0.01" class="fac-item-precio" value="0.00" placeholder="Precio" oninput="calcularTotalFactura()">
-                <input type="number" step="0.01" class="fac-item-descval" value="0.00" placeholder="Desc." oninput="calcularTotalFactura()">
-                <input type="text" class="fac-item-total-line" value="${simbolo}0.00" readonly style="background: #f1f1f1; text-align: right; font-weight: bold;">
-                <button type="button" onclick="this.parentElement.remove(); calcularTotalFactura();" style="background:#d9534f; color:white; border:none; border-radius:4px; cursor:pointer;"><i class="fas fa-times"></i></button>
-            `;
-            container.appendChild(row);
+            window.crearFilaItemFactura({
+                cant: 1,
+                desc: '',
+                precioBaseUSD: 0,
+                descBaseUSD: 0
+            });
+            const rows = document.querySelectorAll('.facturacion-item-row');
+            const lastDesc = rows.length > 0 ? rows[rows.length - 1].querySelector('.fac-item-desc') : null;
+            if (lastDesc) lastDesc.placeholder = 'Escribe el repuesto de reventa...';
             window.calcularTotalFactura();
         };
 
         window.calcularTotalFactura = function() {
             const rows = document.querySelectorAll('.facturacion-item-row');
             let subtotal = 0; let totalDescuento = 0;
-            const simbolo = document.getElementById('fac-moneda').value.split('|')[1];
+            const { moneda, simbolo } = obtenerMonedaFacturaActiva();
+            const prefijo = prefijoSimboloMoneda(simbolo);
+
+            document.querySelectorAll('.fac-simbolo-display').forEach(el => {
+                el.textContent = prefijo;
+            });
 
             rows.forEach(row => {
-                const cant = parseFloat(row.querySelector('.fac-item-cant').value) || 0;
-                const precio = parseFloat(row.querySelector('.fac-item-precio').value) || 0;
-                const desc = parseFloat(row.querySelector('.fac-item-descval').value) || 0;
+                const cant = parseFloat(row.querySelector('.fac-item-cant')?.value) || 0;
+                const precio = parseFloat(row.querySelector('.fac-item-precio')?.value) || 0;
+                const desc = parseFloat(row.querySelector('.fac-item-descval')?.value) || 0;
                 const totalLinea = (cant * precio) - desc;
-                
-                row.querySelector('.fac-item-total-line').value = `${simbolo}${totalLinea.toFixed(2)}`;
+
+                const totalInput = row.querySelector('.fac-item-total-line');
+                if (totalInput) totalInput.value = `${prefijo}${formatearMontoLegible(totalLinea)}`;
+
+                const barIva = row.querySelector('.fac-item-ves-iva-bar');
+                if (barIva) {
+                    if (moneda === 'VES') {
+                        const precioIva = precio * 1.16;
+                        barIva.style.display = 'flex';
+                        const txtIva = barIva.querySelector('.fac-item-precio-iva-txt');
+                        const btnIva = barIva.querySelector('button');
+                        if (txtIva) txtIva.textContent = `Bs ${formatearMontoLegible(precioIva)}`;
+                        if (btnIva) btnIva.setAttribute('data-precio-iva-raw', precioIva.toFixed(2));
+                    } else {
+                        barIva.style.display = 'none';
+                    }
+                }
+
                 subtotal += (cant * precio);
                 totalDescuento += desc;
             });
@@ -5123,35 +5542,52 @@ REGLAS CRÍTICAS:
             const iva = baseImponible * 0.16;
             const totalGeneral = baseImponible + iva;
 
-            if(document.getElementById('fac-subtotal')) document.getElementById('fac-subtotal').innerText = subtotal.toFixed(2);
-            if(document.getElementById('fac-total-desc')) document.getElementById('fac-total-desc').innerText = totalDescuento.toFixed(2);
-            if(document.getElementById('fac-iva')) document.getElementById('fac-iva').innerText = iva.toFixed(2);
-            if(document.getElementById('fac-total-general')) document.getElementById('fac-total-general').innerText = totalGeneral.toFixed(2);
+            window._totalesFacturaRaw = {
+                subtotal: Math.round(subtotal * 100) / 100,
+                descuento: Math.round(totalDescuento * 100) / 100,
+                iva: Math.round(iva * 100) / 100,
+                total: Math.round(totalGeneral * 100) / 100
+            };
+
+            const elSub = document.getElementById('fac-subtotal');
+            const elDesc = document.getElementById('fac-total-desc');
+            const elIva = document.getElementById('fac-iva');
+            const elTot = document.getElementById('fac-total-general');
+            if (elSub) { elSub.innerText = formatearMontoLegible(subtotal); elSub.setAttribute('data-raw', subtotal.toFixed(2)); }
+            if (elDesc) { elDesc.innerText = formatearMontoLegible(totalDescuento); elDesc.setAttribute('data-raw', totalDescuento.toFixed(2)); }
+            if (elIva) { elIva.innerText = formatearMontoLegible(iva); elIva.setAttribute('data-raw', iva.toFixed(2)); }
+            if (elTot) { elTot.innerText = formatearMontoLegible(totalGeneral); elTot.setAttribute('data-raw', totalGeneral.toFixed(2)); }
 
             window.actualizarPreviewFactura();
         };
 
         function construirHTMLFactura(datos = null) {
-            let cliente, rif, direccion, telefono, itemsHTML = '', subtotal, descuento, iva, total, nro;
+            let cliente, rif, direccion, telefono, itemsHTML = '', subtotalNum, descuentoNum, ivaNum, totalNum, nro;
             let moneda, simbolo, disponibilidad, tasaGuardada;
             const fechaActual = new Date().toLocaleDateString("es-VE");
 
             if (datos) {
                 cliente = datos.cliente; rif = datos.rif; direccion = datos.direccion; telefono = datos.telefono;
-                subtotal = datos.subtotal; descuento = datos.descuento; iva = datos.iva; total = datos.total;
+                subtotalNum = parseNumeroSeguroFactura(datos.subtotal);
+                descuentoNum = parseNumeroSeguroFactura(datos.descuento);
+                ivaNum = parseNumeroSeguroFactura(datos.iva);
+                totalNum = parseNumeroSeguroFactura(datos.total);
                 nro = datos.nro; moneda = datos.moneda || 'USD'; simbolo = datos.simbolo || '$';
                 disponibilidad = datos.disponibilidad || 'ENTREGA INMEDIATA';
                 tasaGuardada = datos.tasa || '1';
+                const pref = prefijoSimboloMoneda(simbolo);
 
-                datos.items.forEach(item => {
-                    const totalLinea = (parseFloat(item.cantidad) * parseFloat(item.precioUnitario)) - parseFloat(item.descuento);
+                (datos.items || []).forEach(item => {
+                    const pu = parseNumeroSeguroFactura(item.precioUnitario);
+                    const ds = parseNumeroSeguroFactura(item.descuento);
+                    const totalLinea = (parseFloat(item.cantidad) * pu) - ds;
                     itemsHTML += `
                         <tr style="border-bottom: 1px solid #eee; -webkit-print-color-adjust: exact; print-color-adjust: exact;">
                             <td style="padding: 6px 10px; text-align: center;">${item.cantidad}</td>
                             <td style="padding: 6px 10px;">${item.descripcion}</td>
-                            <td style="padding: 6px 10px; text-align: right;">${simbolo}${Number(item.precioUnitario).toFixed(2)}</td>
-                            <td style="padding: 6px 10px; text-align: right; color: #d9534f;">-${simbolo}${Number(item.descuento).toFixed(2)}</td>
-                            <td style="padding: 6px 10px; text-align: right; font-weight: bold;">${simbolo}${totalLinea.toFixed(2)}</td>
+                            <td style="padding: 6px 10px; text-align: right;">${pref}${formatearMontoLegible(pu)}</td>
+                            <td style="padding: 6px 10px; text-align: right; color: #d9534f;">-${pref}${formatearMontoLegible(ds)}</td>
+                            <td style="padding: 6px 10px; text-align: right; font-weight: bold;">${pref}${formatearMontoLegible(totalLinea)}</td>
                         </tr>
                     `;
                 });
@@ -5160,16 +5596,18 @@ REGLAS CRÍTICAS:
                 rif = document.getElementById('fac-rif')?.value || '';
                 direccion = document.getElementById('fac-direccion')?.value || '';
                 telefono = document.getElementById('fac-telefono')?.value || '';
-                subtotal = document.getElementById('fac-subtotal')?.innerText || '0.00';
-                descuento = document.getElementById('fac-total-desc')?.innerText || '0.00';
-                iva = document.getElementById('fac-iva')?.innerText || '0.00';
-                total = document.getElementById('fac-total-general')?.innerText || '0.00';
+                const rawTot = window._totalesFacturaRaw || {};
+                subtotalNum = typeof rawTot.subtotal === 'number' ? rawTot.subtotal : parseNumeroSeguroFactura(document.getElementById('fac-subtotal')?.innerText);
+                descuentoNum = typeof rawTot.descuento === 'number' ? rawTot.descuento : parseNumeroSeguroFactura(document.getElementById('fac-total-desc')?.innerText);
+                ivaNum = typeof rawTot.iva === 'number' ? rawTot.iva : parseNumeroSeguroFactura(document.getElementById('fac-iva')?.innerText);
+                totalNum = typeof rawTot.total === 'number' ? rawTot.total : parseNumeroSeguroFactura(document.getElementById('fac-total-general')?.innerText);
                 nro = document.getElementById('fac-nro')?.value || '0000';
                 disponibilidad = document.getElementById('fac-disponibilidad')?.value || 'ENTREGA INMEDIATA';
                 tasaGuardada = document.getElementById('fac-tasa')?.value || '1';
                 
-                const monedaData = document.getElementById('fac-moneda').value.split('|');
+                const monedaData = (document.getElementById('fac-moneda')?.value || 'USD|$').split('|');
                 moneda = monedaData[0]; simbolo = monedaData[1];
+                const pref = prefijoSimboloMoneda(simbolo);
 
                 document.querySelectorAll('.facturacion-item-row').forEach(row => {
                     const cant = row.querySelector('.fac-item-cant')?.value || 1;
@@ -5182,12 +5620,21 @@ REGLAS CRÍTICAS:
                         <tr style="border-bottom: 1px solid #eee; -webkit-print-color-adjust: exact; print-color-adjust: exact;">
                             <td style="padding: 6px 10px; text-align: center;">${cant}</td>
                             <td style="padding: 6px 10px;">${desc}</td>
-                            <td style="padding: 6px 10px; text-align: right;">${simbolo}${precio.toFixed(2)}</td>
-                            <td style="padding: 6px 10px; text-align: right; color: #d9534f;">-${simbolo}${descval.toFixed(2)}</td>
-                            <td style="padding: 6px 10px; text-align: right; font-weight: bold;">${simbolo}${totalLinea.toFixed(2)}</td>
+                            <td style="padding: 6px 10px; text-align: right;">${pref}${formatearMontoLegible(precio)}</td>
+                            <td style="padding: 6px 10px; text-align: right; color: #d9534f;">-${pref}${formatearMontoLegible(descval)}</td>
+                            <td style="padding: 6px 10px; text-align: right; font-weight: bold;">${pref}${formatearMontoLegible(totalLinea)}</td>
                         </tr>
                     `;
                 });
+            }
+
+            const prefResumen = prefijoSimboloMoneda(simbolo);
+            const numTasaCarta = parseFloat(tasaGuardada) || 1;
+            let refCartaTxt = '';
+            if (moneda === 'VES' && numTasaCarta > 1) {
+                refCartaTxt = ` (Ref: $${formatearMontoLegible(totalNum / numTasaCarta)})`;
+            } else if (moneda === 'USD' && numTasaCarta > 1) {
+                refCartaTxt = ` (Ref: Bs ${formatearMontoLegible(totalNum * numTasaCarta)})`;
             }
 
             return `
@@ -5225,9 +5672,9 @@ REGLAS CRÍTICAS:
                             <tr style="background-color: #385723 !important; color: white !important; text-align: left; -webkit-print-color-adjust: exact; print-color-adjust: exact;">
                                 <th style="padding: 6px 10px; width: 45px; text-align: center;">CANT</th>
                                 <th style="padding: 6px 10px;">DESCRIPCIÓN</th>
-                                <th style="padding: 6px 10px; width: 80px; text-align: right;">PRECIO U.</th>
-                                <th style="padding: 6px 10px; width: 80px; text-align: right;">DESC.</th>
-                                <th style="padding: 6px 10px; width: 85px; text-align: right;">TOTAL</th>
+                                <th style="padding: 6px 10px; width: 90px; text-align: right;">PRECIO U.</th>
+                                <th style="padding: 6px 10px; width: 85px; text-align: right;">DESC.</th>
+                                <th style="padding: 6px 10px; width: 95px; text-align: right;">TOTAL</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -5236,28 +5683,28 @@ REGLAS CRÍTICAS:
                     </table>
 
                     <div style="display: flex; justify-content: flex-end; margin-bottom: 12px;">
-                        <div style="width: 220px; font-size: 11px;">
+                        <div style="width: 240px; font-size: 11px;">
                             <div style="display: flex; justify-content: space-between; padding: 3px 0; border-bottom: 1px solid #eee;">
                                 <span>SUB TOTAL:</span>
-                                <strong>${simbolo}${subtotal}</strong>
+                                <strong>${prefResumen}${formatearMontoLegible(subtotalNum)}</strong>
                             </div>
                             <div style="display: flex; justify-content: space-between; padding: 3px 0; border-bottom: 1px solid #eee; color: #d9534f; -webkit-print-color-adjust: exact;">
                                 <span>DESCUENTO:</span>
-                                <strong>-${simbolo}${descuento}</strong>
+                                <strong>-${prefResumen}${formatearMontoLegible(descuentoNum)}</strong>
                             </div>
                             <div style="display: flex; justify-content: space-between; padding: 3px 0; border-bottom: 1px solid #eee;">
                                 <span>16% IVA:</span>
-                                <strong>${simbolo}${iva}</strong>
+                                <strong>${prefResumen}${formatearMontoLegible(ivaNum)}</strong>
                             </div>
                             <div style="display: flex; justify-content: space-between; padding: 5px 0; font-size: 12px; font-weight: bold; color: #385723; border-bottom: 2px solid #385723; -webkit-print-color-adjust: exact;">
                                 <span>TOTAL A PAGAR:</span>
-                                <span>${simbolo}${total}</span>
+                                <span>${prefResumen}${formatearMontoLegible(totalNum)}</span>
                             </div>
                         </div>
                     </div>
 
                     <div style="border-top: 1px solid #ddd; padding-top: 6px; font-size: 8.5px; color: #555;">
-                        <p style="margin: 0 0 2px 0; font-weight: bold; color: #333;">Representado en ${moneda}. Tasa Referencial de la Operación: ${tasaGuardada}. El documento fiscal original se emite por caja registradora.</p>
+                        <p style="margin: 0 0 2px 0; font-weight: bold; color: #333;">Representado en ${moneda}. Tasa Referencial de la Operación: ${tasaGuardada}${refCartaTxt}. El documento fiscal original se emite por caja registradora.</p>
                         <p class="text-[7.5px] text-gray-500" style="margin: 2px 0 0 0; font-size: 7.5px; color: #6b7280; line-height: 1.2;">La recepción, retiro de mercancía o firma del presente documento convalida la aceptación íntegra de nuestras Políticas de Garantía, Devolución y Envíos consultables en: <a href="https://www.fybparts.com/politicas-devoluciones.html" target="_blank" style="color: inherit; text-decoration: none;">www.fybparts.com/politicas-devoluciones.html</a></p>
                     </div>
                 </div>
@@ -5265,7 +5712,7 @@ REGLAS CRÍTICAS:
         }
 
         function construirHTMLFacturaTicket58(datos = null) {
-            let cliente, rif, direccion, telefono, subtotal, descuento, iva, total, nro;
+            let cliente, rif, direccion, telefono, numSub, numDesc, numIva, numTotal, nro;
             let moneda, simbolo, disponibilidad, tasaGuardada, items = [];
             const fechaActual = new Date().toLocaleDateString("es-VE");
             const horaActual = new Date().toLocaleTimeString("es-VE", { hour: '2-digit', minute: '2-digit' });
@@ -5275,10 +5722,10 @@ REGLAS CRÍTICAS:
                 rif = datos.rif || '';
                 direccion = datos.direccion || '';
                 telefono = datos.telefono || '';
-                subtotal = datos.subtotal || '0.00';
-                descuento = datos.descuento || '0.00';
-                iva = datos.iva || '0.00';
-                total = datos.total || '0.00';
+                numSub = parseNumeroSeguroFactura(datos.subtotal);
+                numDesc = parseNumeroSeguroFactura(datos.descuento);
+                numIva = parseNumeroSeguroFactura(datos.iva);
+                numTotal = parseNumeroSeguroFactura(datos.total);
                 nro = datos.nro || '0000';
                 moneda = datos.moneda || 'USD';
                 simbolo = datos.simbolo || '$';
@@ -5290,10 +5737,6 @@ REGLAS CRÍTICAS:
                 rif = document.getElementById('fac-rif')?.value || '';
                 direccion = document.getElementById('fac-direccion')?.value || '';
                 telefono = document.getElementById('fac-telefono')?.value || '';
-                subtotal = document.getElementById('fac-subtotal')?.innerText || '0.00';
-                descuento = document.getElementById('fac-total-desc')?.innerText || '0.00';
-                iva = document.getElementById('fac-iva')?.innerText || '0.00';
-                total = document.getElementById('fac-total-general')?.innerText || '0.00';
                 nro = document.getElementById('fac-nro')?.value || '0000';
                 disponibilidad = document.getElementById('fac-disponibilidad')?.value || 'ENTREGA INMEDIATA';
                 tasaGuardada = document.getElementById('fac-tasa')?.value || '1';
@@ -5302,11 +5745,14 @@ REGLAS CRÍTICAS:
                 moneda = monedaData[0] || 'USD';
                 simbolo = monedaData[1] || '$';
 
+                let calcSub = 0, calcDesc = 0;
                 document.querySelectorAll('.facturacion-item-row').forEach(row => {
-                    const cant = row.querySelector('.fac-item-cant')?.value || 1;
+                    const cant = parseFloat(row.querySelector('.fac-item-cant')?.value) || 0;
                     const desc = row.querySelector('.fac-item-desc')?.value || '';
                     const precio = parseFloat(row.querySelector('.fac-item-precio')?.value) || 0;
                     const descval = parseFloat(row.querySelector('.fac-item-descval')?.value) || 0;
+                    calcSub += cant * precio;
+                    calcDesc += descval;
                     items.push({
                         cantidad: cant,
                         descripcion: desc,
@@ -5314,13 +5760,27 @@ REGLAS CRÍTICAS:
                         descuento: descval
                     });
                 });
+
+                const rawTot = window._totalesFacturaRaw;
+                if (rawTot && typeof rawTot.total === 'number' && items.length > 0) {
+                    numSub = rawTot.subtotal;
+                    numDesc = rawTot.descuento;
+                    numIva = rawTot.iva;
+                    numTotal = rawTot.total;
+                } else {
+                    const baseImp = calcSub - calcDesc;
+                    numSub = calcSub;
+                    numDesc = calcDesc;
+                    numIva = baseImp * 0.16;
+                    numTotal = baseImp + numIva;
+                }
             }
 
             let itemsFilasHTML = '';
-            items.forEach((item, index) => {
+            items.forEach((item) => {
                 const cant = parseFloat(item.cantidad) || 1;
-                const pu = parseFloat(item.precioUnitario) || 0;
-                const desc = parseFloat(item.descuento) || 0;
+                const pu = parseNumeroSeguroFactura(item.precioUnitario);
+                const desc = parseNumeroSeguroFactura(item.descuento);
                 const totalLinea = (cant * pu) - desc;
 
                 itemsFilasHTML += `
@@ -5330,30 +5790,29 @@ REGLAS CRÍTICAS:
                         </div>
                         <div style="display: flex; justify-content: space-between; align-items: baseline; margin-top: 2px; font-size: 11.5px;">
                             <span style="color: #111; font-weight: 700; white-space: nowrap;">
-                                ${cant} x ${simbolo} ${pu.toFixed(2)}${desc > 0 ? ' <small style="color:#d9534f;">(-' + simbolo + desc.toFixed(2) + ')</small>' : ''}
+                                ${cant} x ${simbolo} ${formatearMontoLegible(pu)}${desc > 0 ? ' <small style="color:#d9534f;">(-' + simbolo + ' ' + formatearMontoLegible(desc) + ')</small>' : ''}
                             </span>
                             <span style="font-weight: 900; font-size: 12.5px; color: #000; white-space: nowrap;">
-                                ${simbolo} ${totalLinea.toFixed(2)}
+                                ${simbolo} ${formatearMontoLegible(totalLinea)}
                             </span>
                         </div>
                     </div>
                 `;
             });
 
-            const numSub = parseFloat(subtotal) || 0;
-            const numDesc = parseFloat(descuento) || 0;
-            const numIva = parseFloat(iva) || 0;
-            const numTotal = parseFloat(total) || 0;
             const numTasa = parseFloat(tasaGuardada) || 1;
             
-            // Calculo de referencia cruzada VES <-> USD
+            // Calculo de referencia cruzada VES <-> USD <-> EUR usando los montos numéricos puros
             let refCruzadaHTML = '';
             if (moneda === 'VES' && numTasa > 1) {
-                const totalUSD = (numTotal / numTasa).toFixed(2);
+                const totalUSD = formatearMontoLegible(numTotal / numTasa);
                 refCruzadaHTML = ` | Ref: <strong>$${totalUSD}</strong>`;
             } else if (moneda === 'USD' && numTasa > 1) {
-                const totalVES = (numTotal * numTasa).toFixed(2);
+                const totalVES = formatearMontoLegible(numTotal * numTasa);
                 refCruzadaHTML = ` | Ref: <strong>Bs ${totalVES}</strong>`;
+            } else if (moneda === 'EUR' && numTasa > 0) {
+                const totalUSDEq = formatearMontoLegible(convertirHaciaUSD(numTotal, 'EUR', numTasa));
+                refCruzadaHTML = ` | Ref: <strong>$${totalUSDEq}</strong>`;
             }
 
             return `
@@ -5406,21 +5865,21 @@ REGLAS CRÍTICAS:
                     <div style="font-size: 12px; line-height: 1.35; font-weight: 700;">
                         <div style="display: flex; justify-content: space-between;">
                             <span style="white-space: nowrap;">SUBTOTAL:</span>
-                            <span style="font-weight: 800; white-space: nowrap;">${simbolo} ${numSub.toFixed(2)}</span>
+                            <span style="font-weight: 800; white-space: nowrap;">${simbolo} ${formatearMontoLegible(numSub)}</span>
                         </div>
                         ${numDesc > 0 ? `
                         <div style="display: flex; justify-content: space-between;">
                             <span style="white-space: nowrap;">DESCUENTO:</span>
-                            <span style="font-weight: 800; white-space: nowrap;">-${simbolo} ${numDesc.toFixed(2)}</span>
+                            <span style="font-weight: 800; white-space: nowrap;">-${simbolo} ${formatearMontoLegible(numDesc)}</span>
                         </div>` : ''}
                         <div style="display: flex; justify-content: space-between;">
                             <span style="white-space: nowrap;">16% IVA:</span>
-                            <span style="font-weight: 800; white-space: nowrap;">${simbolo} ${numIva.toFixed(2)}</span>
+                            <span style="font-weight: 800; white-space: nowrap;">${simbolo} ${formatearMontoLegible(numIva)}</span>
                         </div>
                         <div style="border-top: 2px solid #000; margin: 3px 0 3px 0;"></div>
                         <div style="display: flex; justify-content: space-between; font-size: 15px; font-weight: 900;">
                             <span style="white-space: nowrap;">TOTAL:</span>
-                            <span style="white-space: nowrap;">${simbolo} ${numTotal.toFixed(2)}</span>
+                            <span style="white-space: nowrap;">${simbolo} ${formatearMontoLegible(numTotal)}</span>
                         </div>
                     </div>
 
@@ -5674,10 +6133,17 @@ REGLAS CRÍTICAS:
 
             if(items.length === 0) { alert("Agrega al menos un ítem."); return; }
 
-            const subtotal = SecuritySanitizer.sanitizeAmount(document.getElementById('fac-subtotal').innerText);
-            const descuento = SecuritySanitizer.sanitizeAmount(document.getElementById('fac-total-desc').innerText);
-            const iva = SecuritySanitizer.sanitizeAmount(document.getElementById('fac-iva').innerText);
-            const total = SecuritySanitizer.sanitizeAmount(document.getElementById('fac-total-general').innerText);
+            let subtotalCalc = 0;
+            let descuentoCalc = 0;
+            items.forEach(it => {
+                subtotalCalc += (Number(it.cantidad) || 0) * (Number(it.precioUnitario) || 0);
+                descuentoCalc += (Number(it.descuento) || 0);
+            });
+            const baseImpCalc = subtotalCalc - descuentoCalc;
+            const subtotal = Math.round(subtotalCalc * 100) / 100;
+            const descuento = Math.round(descuentoCalc * 100) / 100;
+            const iva = Math.round(baseImpCalc * 0.16 * 100) / 100;
+            const total = Math.round((baseImpCalc + iva) * 100) / 100;
             
             const rawNroFac = document.getElementById('fac-nro').value.trim();
             const nroFactura = SecuritySanitizer.cleanText(rawNroFac || Math.floor(1000 + Math.random() * 9000).toString(), 30);
@@ -8242,21 +8708,24 @@ REGLAS CRÍTICAS:
             document.getElementById('cajero-cliente-detalles').innerHTML = `<div style="display: flex; align-items: center; flex-wrap: wrap;">${rifHtml}${dirStr}${telStr}</div>`;
 
             const simbolo = factura.simbolo || '$';
-            const totalF = Number(factura.total || 0).toFixed(2);
+            const pref = prefijoSimboloMoneda(simbolo);
+            const totalNum = parseNumeroSeguroFactura(factura.total);
+            const totalF = totalNum.toFixed(2);
             const totalEl = document.getElementById('cajero-total-monto');
-            totalEl.textContent = `${simbolo}${totalF}`; totalEl.setAttribute('data-raw', totalF);
+            totalEl.textContent = `${pref}${formatearMontoLegible(totalNum)}`; totalEl.setAttribute('data-raw', totalF);
 
             const lista = document.getElementById('cajero-items-lista');
             lista.innerHTML = '';
             if (factura.items) {
                 factura.items.forEach(prod => {
                     const safeName = (prod.descripcion || '').replace(/'/g, "\\'");
-                    const precioConIva = (Number(prod.precioUnitario || 0) * 1.16).toFixed(2); 
+                    const precioConIvaNum = parseNumeroSeguroFactura(prod.precioUnitario) * 1.16;
+                    const precioConIva = precioConIvaNum.toFixed(2); 
                     lista.innerHTML += `
                         <div class="cajero-item-row">
                             <div class="cajero-item-details">
                                 <strong style="font-size: 13px; color: #333;">${prod.cantidad}x ${prod.descripcion}</strong><br>
-                                <span style="font-size: 12px; color: #666;">${simbolo}${precioConIva} c/u (IVA incl.)</span>
+                                <span style="font-size: 12px; color: #666;">${pref}${formatearMontoLegible(precioConIvaNum)} c/u (IVA incl.)</span>
                             </div>
                             <div class="cajero-item-actions">
                                 <button type="button" class="btn-copy" onclick="copiarAlPortapapeles('${safeName}', this)"><i class="fas fa-copy"></i> Nombre</button>
@@ -8415,7 +8884,7 @@ REGLAS CRÍTICAS:
         // ==========================================
         window.cargarTasaBCV = async function() {
             const inputTasa = document.getElementById('fac-tasa');
-            const monedaSeleccionada = document.getElementById('fac-moneda').value.split('|')[0];
+            const monedaSeleccionada = (document.getElementById('fac-moneda')?.value || 'USD|$').split('|')[0];
             const baseMoneda = document.getElementById('fac-base-moneda') ? document.getElementById('fac-base-moneda').value : 'USD';
             
             try {
@@ -8440,23 +8909,30 @@ REGLAS CRÍTICAS:
                 
                 let tasaValor = 1;
                 if (docSnap.exists()) {
-                    tasaValor = docSnap.data().Valor || docSnap.data().valor || 1;
-                    if (inputTasa) inputTasa.value = parseFloat(tasaValor).toFixed(4);
+                    tasaValor = parseFloat(docSnap.data().Valor || docSnap.data().valor || 1) || 1;
+                    if (nombreDocumento === "tasa_bcv") window._tasaBCVCache = tasaValor;
+                    if (nombreDocumento === "tasa_euro") window._tasaEuroCache = tasaValor;
+                    if (inputTasa) inputTasa.value = tasaValor.toFixed(4);
                 } else {
                     if (inputTasa) inputTasa.value = 1;
                 }
-                
-                if (window.actualizarPreviewFactura) window.actualizarPreviewFactura();
+
+                if (typeof window.recalcularPreciosFilasDesdeUSD === 'function') {
+                    window.recalcularPreciosFilasDesdeUSD();
+                } else if (window.actualizarPreviewFactura) {
+                    window.actualizarPreviewFactura();
+                }
             } catch (error) { console.error("Error cargando tasa:", error); }
         };
 
-        window.actualizarSimboloMoneda = function() {
-            const monedaStr = document.getElementById('fac-moneda').value;
+        window.actualizarSimboloMoneda = async function() {
+            const monedaStr = document.getElementById('fac-moneda')?.value || 'USD|$';
             const monedaCode = monedaStr.split('|')[0];
-            const simbolo = monedaStr.split('|')[1];
+            const simbolo = monedaStr.split('|')[1] || '$';
+            const prefijo = prefijoSimboloMoneda(simbolo);
             
-            // Actualiza los símbolos visuales ($, Bs, €)
-            document.querySelectorAll('.fac-simbolo-display').forEach(el => el.textContent = simbolo);
+            // Actualiza los símbolos visuales ($, Bs , €)
+            document.querySelectorAll('.fac-simbolo-display').forEach(el => el.textContent = prefijo);
             
             // Mostrar/Ocultar el selector de base si es VES
             const divBase = document.getElementById('div-base-moneda');
@@ -8467,10 +8943,23 @@ REGLAS CRÍTICAS:
                     divBase.style.display = 'none';
                 }
             }
+
+            // Resaltar el botón de Copiar Montos en Bs cuando VES está activo
+            const btnBs = document.getElementById('btn-copiar-montos-bs');
+            if (btnBs) {
+                btnBs.style.boxShadow = monedaCode === 'VES' ? '0 4px 12px rgba(14, 116, 144, 0.28)' : 'none';
+                btnBs.style.borderWidth = monedaCode === 'VES' ? '2px' : '1.5px';
+            }
+
+            // Conversión inmediata con la tasa actualmente en input antes de refrescar de Firestore
+            if (typeof window.recalcularPreciosFilasDesdeUSD === 'function') {
+                window.recalcularPreciosFilasDesdeUSD();
+            }
             
-            // Recargar la tasa automáticamente según la nueva selección
-            window.cargarTasaBCV();
+            // Recargar la tasa fresca automáticamente según la nueva selección y recalcular de nuevo
+            await window.cargarTasaBCV();
         };
+        window.cambiarMonedaFactura = window.actualizarSimboloMoneda;
 
         // ==========================================
         // 🔔 CENTRO DE ALERTAS MULTI-MÓDULO & WEB PUSH
