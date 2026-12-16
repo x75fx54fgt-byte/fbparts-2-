@@ -1407,42 +1407,89 @@
             </div>
 
             <!-- Navegación -->
-            <nav class="flex-1 overflow-y-auto py-6 px-4 space-y-2 admin-tabs-sidebar flex flex-col">
+            <nav class="admin-tabs-sidebar py-4 px-3">
                 <style>
-                    /* Estilos para los nuevos botones del sidebar */
-                    .tab-btn { color: #64748b; background: transparent; transition: all 0.2s ease; border: 1px solid transparent; white-space: nowrap; flex-shrink: 0; }
+                    /* Contenedor de enlaces del sidebar: nunca aplasta los ítems aunque haya muchos módulos */
+                    .admin-tabs-sidebar {
+                        display: flex;
+                        flex-direction: column;
+                        gap: 6px;
+                        flex: 1;
+                        min-height: 0;
+                        overflow-y: auto;
+                        overflow-x: hidden;
+                    }
+
+                    /* Botones expandidos del sidebar */
+                    .tab-btn {
+                        color: #64748b;
+                        background: transparent;
+                        transition: background 0.2s ease, color 0.2s ease, border-color 0.2s ease;
+                        border: 1px solid transparent;
+                        white-space: nowrap;
+                        flex-shrink: 0;
+                        min-height: 44px;
+                    }
+                    .tab-btn i {
+                        font-size: 16px;
+                        width: 20px;
+                        height: 20px;
+                        line-height: 1;
+                        flex-shrink: 0;
+                        display: inline-flex;
+                        align-items: center;
+                        justify-content: center;
+                    }
                     .tab-btn:hover { background: #f1f5f9; color: #0f172a; border-color: #e2e8f0; }
                     .tab-btn.active { background: #e2f0d9; color: #385723; font-weight: 700; border-color: #c3e6cb; box-shadow: 0 2px 4px rgba(0,0,0,0.02); }
                     .tab-btn.active i { color: #385723; }
-                    
-                    /* Modo Mini-Sidebar en Desktop (cuando está oculto, muestra solo iconos) */
-                    @media (min-width: 1024px) {
+
+                    /* Modo Mini-Sidebar en Desktop (solo >= 769px cuando está colapsado .w-0) */
+                    @media (min-width: 769px) {
                         #main-sidebar.w-0 {
                             width: 80px !important;
                             border-right-width: 1px !important;
                         }
-                        #main-sidebar.w-0 .tab-btn {
-                            width: 48px !important;
-                            height: 48px !important;
-                            min-height: 48px !important;
-                            flex-shrink: 0 !important;
-                            margin: 0 auto !important;
-                            padding: 0 !important;
-                            position: relative !important;
-                            color: transparent !important;
-                            overflow: hidden !important;
+                        #main-sidebar.w-0 .admin-tabs-sidebar {
+                            padding: 16px 8px !important;
+                            gap: 6px !important;
+                            align-items: center !important;
                         }
-                        #main-sidebar.w-0 .tab-btn i {
-                            position: absolute !important;
-                            left: 50% !important;
-                            top: 50% !important;
-                            transform: translate(-50%, -50%) !important;
+                        #main-sidebar.w-0 .tab-btn {
+                            width: 44px !important;
+                            height: 44px !important;
+                            min-height: 44px !important;
+                            padding: 0 !important;
+                            margin: 0 auto !important;
+                            flex-shrink: 0 !important;
+                            display: flex !important;
+                            align-items: center !important;
+                            justify-content: center !important;
+                            border-radius: 10px !important;
+                            gap: 0 !important;
+                        }
+                        #main-sidebar.w-0 .tab-btn i,
+                        #main-sidebar.w-0 .tab-btn svg {
+                            font-size: 18px !important;
+                            width: 20px !important;
+                            height: 20px !important;
+                            line-height: 1 !important;
+                            flex-shrink: 0 !important;
+                            display: inline-flex !important;
+                            align-items: center !important;
+                            justify-content: center !important;
                             margin: 0 !important;
-                            font-size: 1.25rem !important;
+                            padding: 0 !important;
+                            transform: none !important;
+                            max-height: none !important;
                             color: #64748b;
                         }
-                        #main-sidebar.w-0 .tab-btn.active i {
+                        #main-sidebar.w-0 .tab-btn.active i,
+                        #main-sidebar.w-0 .tab-btn.active svg {
                             color: #385723 !important;
+                        }
+                        #main-sidebar.w-0 .tab-btn span {
+                            display: none !important;
                         }
                         /* Ajustar Logo: no ocultarlo, hacerlo encajar */
                         #main-sidebar.w-0 a[href="index.html"] img {
@@ -1452,12 +1499,12 @@
                         }
                         /* Ajustar Perfil Abajo: centrar avatar y ocultar texto/engranaje */
                         #main-sidebar.w-0 > div:last-child {
-                            padding: 16px 0 !important;
+                            padding: 12px 8px !important;
                         }
                         #main-sidebar.w-0 #admin-perfil-header {
                             flex-direction: column !important;
                             justify-content: center !important;
-                            padding: 10px 4px !important;
+                            padding: 8px 4px !important;
                             gap: 6px !important;
                         }
                         #main-sidebar.w-0 #admin-perfil-header .flex-1 {
@@ -1480,33 +1527,51 @@
                         #main-sidebar.w-0 #sidebar-pwa-controls {
                             flex-direction: column !important;
                             align-items: center !important;
-                            gap: 6px !important;
-                            padding: 6px 8px 0 8px !important;
+                            gap: 8px !important;
+                            padding: 8px 0 0 0 !important;
                         }
                         #main-sidebar.w-0 #sidebar-pwa-controls button {
-                            width: 42px !important;
-                            height: 36px !important;
-                            font-size: 14px !important;
+                            width: 40px !important;
+                            height: 40px !important;
+                            min-height: 40px !important;
                             padding: 0 !important;
-                            overflow: hidden !important;
+                            margin: 0 auto !important;
+                            display: flex !important;
+                            align-items: center !important;
+                            justify-content: center !important;
+                            border-radius: 10px !important;
                             flex: none !important;
+                            flex-shrink: 0 !important;
+                            gap: 0 !important;
+                        }
+                        #main-sidebar.w-0 #sidebar-pwa-controls button i {
+                            font-size: 16px !important;
+                            width: 18px !important;
+                            height: 18px !important;
+                            line-height: 1 !important;
+                            display: inline-flex !important;
+                            align-items: center !important;
+                            justify-content: center !important;
+                            margin: 0 !important;
+                            padding: 0 !important;
+                            transform: none !important;
                         }
                     }
                 </style>
-                <button class="tab-btn active w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium" onclick="mostrarPestana('dashboard', this)"><i class="fas fa-chart-pie w-5 text-gray-400"></i> Dashboard</button>
-                <button class="tab-btn w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium" onclick="mostrarPestana('finanzas', this)"><i class="fas fa-wallet w-5 text-gray-400"></i> CxC y CxP</button>
-                <button class="tab-btn w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium" onclick="mostrarPestana('pedidos', this)"><i class="fas fa-box w-5 text-gray-400"></i> Gestión de Pedidos</button>
-                <button class="tab-btn w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium" onclick="mostrarPestana('rutas', this)"><i class="fas fa-map-marked-alt w-5 text-gray-400"></i> Control de Rutas GPS</button>
-                <button class="tab-btn w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium" onclick="mostrarPestana('catalogo', this)"><i class="fas fa-tags w-5 text-gray-400"></i> Catálogo y Stock</button>
-                <button class="tab-btn w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium" onclick="mostrarPestana('web-destacados', this)"><i class="fas fa-globe w-5 text-gray-400"></i> Web Pública & Ofertas</button>
-                <button class="tab-btn w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium" onclick="mostrarPestana('clientes', this)"><i class="fas fa-address-book w-5 text-gray-400"></i> Base de Clientes</button>
-                <button class="tab-btn w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium" onclick="mostrarPestana('facturacion', this)"><i class="fas fa-cash-register w-5 text-gray-400"></i> Facturación / POS</button>
-                <button class="tab-btn w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium" onclick="mostrarPestana('historial-facturas', this)"><i class="fas fa-receipt w-5 text-gray-400"></i> Base de Facturas</button>
-                <button class="tab-btn w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium" onclick="mostrarPestana('cotizaciones', this)"><i class="fas fa-file-invoice-dollar w-5 text-gray-400"></i> Crear Cotización</button>
-                <button class="tab-btn w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium" onclick="mostrarPestana('historial-cotizaciones', this)"><i class="fas fa-folder-open w-5 text-gray-400"></i> Base de Cotizaciones</button>
-                <button class="tab-btn w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium" onclick="mostrarPestana('importacion', this)"><i class="fas fa-calculator w-5 text-gray-400"></i> Landed Cost</button>
-                <button class="tab-btn w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium" onclick="mostrarPestana('reventas', this)"><i class="fas fa-calculator w-5 text-gray-400"></i> Control de Reventas</button>
-                <button class="tab-btn w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium" onclick="mostrarPestana('cierre-mensual', this)"><i class="fas fa-file-invoice-dollar w-5 text-gray-400"></i> Cierre Mensual</button>
+                <button type="button" title="Dashboard" class="tab-btn active w-full flex items-center gap-3 px-4 py-2.5 rounded-xl text-sm font-medium" onclick="mostrarPestana('dashboard', this)"><i class="fas fa-chart-pie text-gray-400"></i><span>Dashboard</span></button>
+                <button type="button" title="CxC y CxP" class="tab-btn w-full flex items-center gap-3 px-4 py-2.5 rounded-xl text-sm font-medium" onclick="mostrarPestana('finanzas', this)"><i class="fas fa-wallet text-gray-400"></i><span>CxC y CxP</span></button>
+                <button type="button" title="Gestión de Pedidos" class="tab-btn w-full flex items-center gap-3 px-4 py-2.5 rounded-xl text-sm font-medium" onclick="mostrarPestana('pedidos', this)"><i class="fas fa-box text-gray-400"></i><span>Gestión de Pedidos</span></button>
+                <button type="button" title="Control de Rutas GPS" class="tab-btn w-full flex items-center gap-3 px-4 py-2.5 rounded-xl text-sm font-medium" onclick="mostrarPestana('rutas', this)"><i class="fas fa-map-marked-alt text-gray-400"></i><span>Control de Rutas GPS</span></button>
+                <button type="button" title="Catálogo y Stock" class="tab-btn w-full flex items-center gap-3 px-4 py-2.5 rounded-xl text-sm font-medium" onclick="mostrarPestana('catalogo', this)"><i class="fas fa-tags text-gray-400"></i><span>Catálogo y Stock</span></button>
+                <button type="button" title="Web Pública & Ofertas" class="tab-btn w-full flex items-center gap-3 px-4 py-2.5 rounded-xl text-sm font-medium" onclick="mostrarPestana('web-destacados', this)"><i class="fas fa-globe text-gray-400"></i><span>Web Pública &amp; Ofertas</span></button>
+                <button type="button" title="Base de Clientes" class="tab-btn w-full flex items-center gap-3 px-4 py-2.5 rounded-xl text-sm font-medium" onclick="mostrarPestana('clientes', this)"><i class="fas fa-address-book text-gray-400"></i><span>Base de Clientes</span></button>
+                <button type="button" title="Facturación / POS" class="tab-btn w-full flex items-center gap-3 px-4 py-2.5 rounded-xl text-sm font-medium" onclick="mostrarPestana('facturacion', this)"><i class="fas fa-cash-register text-gray-400"></i><span>Facturación / POS</span></button>
+                <button type="button" title="Base de Facturas" class="tab-btn w-full flex items-center gap-3 px-4 py-2.5 rounded-xl text-sm font-medium" onclick="mostrarPestana('historial-facturas', this)"><i class="fas fa-receipt text-gray-400"></i><span>Base de Facturas</span></button>
+                <button type="button" title="Crear Cotización" class="tab-btn w-full flex items-center gap-3 px-4 py-2.5 rounded-xl text-sm font-medium" onclick="mostrarPestana('cotizaciones', this)"><i class="fas fa-file-invoice-dollar text-gray-400"></i><span>Crear Cotización</span></button>
+                <button type="button" title="Base de Cotizaciones" class="tab-btn w-full flex items-center gap-3 px-4 py-2.5 rounded-xl text-sm font-medium" onclick="mostrarPestana('historial-cotizaciones', this)"><i class="fas fa-folder-open text-gray-400"></i><span>Base de Cotizaciones</span></button>
+                <button type="button" title="Landed Cost" class="tab-btn w-full flex items-center gap-3 px-4 py-2.5 rounded-xl text-sm font-medium" onclick="mostrarPestana('importacion', this)"><i class="fas fa-calculator text-gray-400"></i><span>Landed Cost</span></button>
+                <button type="button" title="Control de Reventas" class="tab-btn w-full flex items-center gap-3 px-4 py-2.5 rounded-xl text-sm font-medium" onclick="mostrarPestana('reventas', this)"><i class="fas fa-calculator text-gray-400"></i><span>Control de Reventas</span></button>
+                <button type="button" title="Cierre Mensual" class="tab-btn w-full flex items-center gap-3 px-4 py-2.5 rounded-xl text-sm font-medium" onclick="mostrarPestana('cierre-mensual', this)"><i class="fas fa-file-invoice-dollar text-gray-400"></i><span>Cierre Mensual</span></button>
             </nav>
 
             <!-- Perfil y Controles PWA (Fijo abajo) -->
@@ -1519,12 +1584,12 @@
                     </div>
                     <i class="fas fa-cog text-gray-400 shrink-0"></i>
                 </div>
-                <div id="sidebar-pwa-controls" class="flex items-center justify-between gap-1.5 pt-1 border-t border-gray-200/70">
-                    <button type="button" onclick="window.actualizarAppPWA()" class="flex-1 flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-lg text-[11px] font-bold bg-emerald-50 text-[#385723] border border-emerald-200 hover:bg-emerald-100 transition cursor-pointer" title="Limpiar caché y actualizar a la última versión">
-                        🔄 <span class="sidebar-pwa-label">Actualizar App</span>
+                <div id="sidebar-pwa-controls" class="flex items-center justify-between gap-2 pt-2 border-t border-gray-200/70">
+                    <button type="button" onclick="window.actualizarAppPWA()" class="flex-1 h-10 flex items-center justify-center gap-2 px-3 rounded-[10px] text-[12px] font-bold bg-emerald-50 text-[#385723] border border-emerald-200 hover:bg-emerald-100 transition cursor-pointer whitespace-nowrap" title="Actualizar App">
+                        <i class="fas fa-sync-alt"></i><span class="sidebar-pwa-label">Actualizar App</span>
                     </button>
-                    <button type="button" onclick="window.abrirDiagnosticoPWA()" class="flex items-center justify-center gap-1 px-2.5 py-2 rounded-lg text-[11px] font-bold bg-slate-100 text-slate-600 border border-slate-200 hover:bg-slate-200 transition cursor-pointer" title="Diagnóstico PWA e historial de errores">
-                        🩺
+                    <button type="button" onclick="window.abrirDiagnosticoPWA()" class="w-10 h-10 shrink-0 flex items-center justify-center rounded-[10px] text-[14px] font-bold bg-slate-100 text-slate-600 border border-slate-200 hover:bg-slate-200 transition cursor-pointer" title="Diagnóstico PWA">
+                        <i class="fas fa-stethoscope"></i>
                     </button>
                 </div>
                 <div id="sidebar-pwa-version-box" class="text-center text-[10px] text-gray-400 font-mono">

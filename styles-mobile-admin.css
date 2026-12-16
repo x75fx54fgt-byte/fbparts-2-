@@ -85,15 +85,6 @@
         background-color: #385723 !important;
     }
 
-    /* Desactivar dependencias de hover en pantallas táctiles */
-    @media (hover: none) {
-        .data-table tr:hover,
-        .cand-card-pedido:hover,
-        .btn-toggle-agencia:hover {
-            background-color: inherit;
-        }
-    }
-
     #app-wrapper,
     main {
         background-color: var(--bg-light) !important;
@@ -873,5 +864,14 @@
     .alerta-tab-btn {
         font-size: 11px !important;
         padding: 6px 4px !important;
+    }
+}
+
+/* Desactivar dependencias de hover únicamente en dispositivos táctiles pequeños */
+@media (max-width: 768px) and (hover: none) {
+    .data-table tr:hover,
+    .cand-card-pedido:hover,
+    .btn-toggle-agencia:hover {
+        background-color: inherit;
     }
 }
