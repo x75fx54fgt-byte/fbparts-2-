@@ -20087,5 +20087,1189 @@ REGLAS CRÍTICAS:
         }, 300);
 
 
+        // =========================================================================
+        // ✨ ASISTENTE INTERACTIVO DE FACTURACIÓN IA (MULTIMODAL + PEDIDOS VIEJOS)
+        // =========================================================================
+        window._iaFacState = {
+            pedidosSinFacturar: [],
+            pedidoSeleccionado: null,
+            adjuntosIniciales: [],
+            adjuntosAclaracion: [],
+            historialAclaraciones: [],
+            resultado: null,
+            tasaHoyBCV: 42.00
+        };
+
+        function parseNumeroAsistenteFac(val) {
+            if (typeof val === 'number') return isFinite(val) ? val : 0;
+            if (!val) return 0;
+            let str = String(val).trim().replace(/[^0-9.,-]/g, '');
+            if (!str) return 0;
+            // Manejar formato venezolano "1.234.567,89" vs formato punto "1234.56"
+            const lastComma = str.lastIndexOf(',');
+            const lastDot = str.lastIndexOf('.');
+            if (lastComma > -1 && lastDot > -1) {
+                if (lastComma > lastDot) {
+                    str = str.replace(/\./g, '').replace(',', '.');
+                } else {
+                    str = str.replace(/,/g, '');
+                }
+            } else if (lastComma > -1) {
+                const decimals = str.length - lastComma - 1;
+                str = decimals <= 2 ? str.replace(',', '.') : str.replace(/,/g, '');
+            } else if ((str.match(/\./g) || []).length > 1) {
+                str = str.replace(/\./g, '');
+            }
+            const num = parseFloat(str);
+            return isFinite(num) ? num : 0;
+        }
+
+        function obtenerTimestampPedidoParaOrden(ped) {
+            if (ped?.createdAt && typeof ped.createdAt.toDate === 'function') {
+                return ped.createdAt.toDate().getTime();
+            }
+            if (ped?.timestamp && typeof ped.timestamp === 'number') return ped.timestamp;
+            if (ped?.fecha && typeof window.parseFechaSegura === 'function') {
+                const d = window.parseFechaSegura(ped.fecha);
+                if (d) return d.getTime();
+            }
+            return 0;
+        }
+
+        function construirResumenItemsPedido(ped) {
+            if (Array.isArray(ped?.productos) && ped.productos.length > 0) {
+                return ped.productos.map(p => `${p.cantidad || 1}x ${p.nombre || 'Repuesto'}`).join(', ');
+            }
+            return `${ped?.cantidad || 1}x ${ped?.producto || 'Repuesto Varios'}`;
+        }
+
+        function buscarClienteEnCachePorNombreOTelefono(nombre, telefono) {
+            const norm = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '');
+            const nomTarget = norm(nombre);
+            const telTarget = String(telefono || '').replace(/\D/g, '').slice(-10);
+            for (const cli of Object.values(window.clientesDBLocal || {})) {
+                if (!cli) continue;
+                if (nomTarget && norm(cli.nombre) === nomTarget) return cli;
+                const cliTel = String(cli.telefono || '').replace(/\D/g, '').slice(-10);
+                if (telTarget && telTarget.length >= 7 && cliTel && cliTel === telTarget) return cli;
+            }
+            return null;
+        }
+
+        async function obtenerTasaBCVActualAsistenteIA() {
+            const inputTasaFac = parseNumeroAsistenteFac(document.getElementById('fac-tasa')?.value);
+            if (inputTasaFac > 1) {
+                window._tasaBCVCache = inputTasaFac;
+                return inputTasaFac;
+            }
+            if (window._tasaBCVCache && window._tasaBCVCache > 1) {
+                return window._tasaBCVCache;
+            }
+            try {
+                const snap = await getDoc(doc(db, "configuracion", "tasa_bcv"));
+                if (snap.exists()) {
+                    const val = parseFloat(snap.data().Valor || snap.data().valor || 0);
+                    if (val > 1) {
+                        window._tasaBCVCache = val;
+                        return val;
+                    }
+                }
+            } catch (e) {
+                console.warn("No se pudo leer tasa_bcv para Asistente IA:", e);
+            }
+            return 42.00;
+        }
+
+        window.restaurarTasaBCVAsistenteIA = async function() {
+            const tasa = await obtenerTasaBCVActualAsistenteIA();
+            window._iaFacState.tasaHoyBCV = tasa;
+            const input = document.getElementById('ia-fac-tasa');
+            if (input) input.value = Number(tasa).toFixed(4);
+        };
+
+        async function cargarPedidosSinFacturarAsistenteIA() {
+            const countBadge = document.getElementById('ia-fac-pedidos-count');
+            const selectEl = document.getElementById('ia-fac-pedido-select');
+            if (countBadge) countBadge.textContent = 'Cargando pedidos...';
+
+            try {
+                if (!Array.isArray(window._pedidosTodosCache) || window._pedidosTodosCache.length === 0) {
+                    const snap = await getDocs(collection(db, "pedidos"));
+                    window._pedidosTodosCache = [];
+                    window.pedidosDBLocal = {};
+                    snap.forEach(docSnap => {
+                        const ped = docSnap.data();
+                        window.pedidosDBLocal[docSnap.id] = ped;
+                        window._pedidosTodosCache.push({ id: docSnap.id, ...ped });
+                    });
+                }
+                if (typeof asegurarFacturasCargadas === 'function') {
+                    await asegurarFacturasCargadas();
+                }
+
+                const sinFacturar = [];
+                window._pedidosTodosCache.forEach(ped => {
+                    if (!ped || !ped.id) return;
+                    const estadoPed = String(ped.estado || '').toLowerCase();
+                    const estadoFac = String(ped.estadoFacturacion || '').toLowerCase();
+                    const yaVinculado = ped.facturado === true
+                        || Boolean(ped.facturaId)
+                        || Boolean(ped.facturaDocId)
+                        || Boolean(ped.notaEntregaNro)
+                        || estadoFac === 'facturado'
+                        || (typeof window.resolverNotaEntregaPedido === 'function' && window.resolverNotaEntregaPedido(ped, ped.id)?.facturado);
+
+                    if (yaVinculado || estadoPed === 'anulado' || estadoPed === 'cancelado') return;
+
+                    const resumenItems = construirResumenItemsPedido(ped);
+                    const ts = obtenerTimestampPedidoParaOrden(ped);
+                    const montoUSD = Number(ped.total || 0);
+                    sinFacturar.push({
+                        ...ped,
+                        _ts: ts,
+                        _resumenItems: resumenItems,
+                        _montoUSD: montoUSD,
+                        _searchBlob: `${ped.fecha || ''} ${ped.cliente || ''} ${resumenItems} ${montoUSD.toFixed(2)} ${ped.id}`.toLowerCase()
+                    });
+                });
+
+                window._iaFacState.pedidosSinFacturar = sinFacturar;
+                window.filtrarPedidosViejosIA();
+            } catch (err) {
+                console.error("Error cargando pedidos sin facturar:", err);
+                if (countBadge) countBadge.textContent = 'Error cargando pedidos';
+                if (selectEl) selectEl.innerHTML = '<option value="">-- Error cargando pedidos (usa texto o imagen) --</option>';
+            }
+        }
+
+        window.filtrarPedidosViejosIA = function() {
+            const lista = window._iaFacState.pedidosSinFacturar || [];
+            const query = String(document.getElementById('ia-fac-pedido-buscar')?.value || '').trim().toLowerCase();
+            const orden = document.getElementById('ia-fac-pedido-orden')?.value || 'reciente';
+            const selectEl = document.getElementById('ia-fac-pedido-select');
+            const countBadge = document.getElementById('ia-fac-pedidos-count');
+            if (!selectEl) return;
+
+            const prevId = selectEl.value || window._iaFacState.pedidoSeleccionado?.id || '';
+            const tokens = query ? query.split(/\s+/).filter(Boolean) : [];
+            const filtrados = lista.filter(p => tokens.every(t => p._searchBlob.includes(t)));
+            filtrados.sort((a, b) => orden === 'antiguo' ? (a._ts - b._ts) : (b._ts - a._ts));
+
+            if (countBadge) {
+                countBadge.textContent = `${filtrados.length} de ${lista.length} sin facturar`;
+            }
+
+            const opts = ['<option value="">-- Sin pedido vinculado (solo texto / imagen) --</option>'];
+            filtrados.forEach(p => {
+                const fecha = p.fecha || 'S/F';
+                const cliente = p.cliente || 'Cliente s/n';
+                const resumenCorto = p._resumenItems.length > 55 ? p._resumenItems.slice(0, 52) + '...' : p._resumenItems;
+                const label = `${fecha} | ${cliente} | ${resumenCorto} | $${p._montoUSD.toFixed(2)}`;
+                opts.push(`<option value="${SecuritySanitizer.escapeHtml(p.id)}">${SecuritySanitizer.escapeHtml(label)}</option>`);
+            });
+            selectEl.innerHTML = opts.join('');
+
+            if (prevId && filtrados.some(p => p.id === prevId)) {
+                selectEl.value = prevId;
+            }
+        };
+
+        window.alSeleccionarPedidoViejoIA = function() {
+            const selectEl = document.getElementById('ia-fac-pedido-select');
+            const resumenDiv = document.getElementById('ia-fac-pedido-resumen');
+            const id = selectEl?.value || '';
+
+            if (!id) {
+                window._iaFacState.pedidoSeleccionado = null;
+                if (resumenDiv) { resumenDiv.style.display = 'none'; resumenDiv.innerHTML = ''; }
+                return;
+            }
+
+            const ped = (window._iaFacState.pedidosSinFacturar || []).find(p => p.id === id)
+                || (window.pedidosDBLocal?.[id] ? { id, ...window.pedidosDBLocal[id] } : null);
+            window._iaFacState.pedidoSeleccionado = ped || null;
+
+            if (!ped || !resumenDiv) return;
+
+            const cliMatch = buscarClienteEnCachePorNombreOTelefono(ped.cliente, ped.email || ped.telefono);
+            const itemsList = (Array.isArray(ped.productos) && ped.productos.length > 0)
+                ? ped.productos.map(pr => `<li><b>${Number(pr.cantidad || 1)}x</b> ${SecuritySanitizer.escapeHtml(pr.nombre || '')} <span style="color:#0e7490;">($${Number(pr.precio || 0).toFixed(2)} ref.)</span></li>`).join('')
+                : `<li><b>${Number(ped.cantidad || 1)}x</b> ${SecuritySanitizer.escapeHtml(ped.producto || 'Repuesto Varios')} <span style="color:#0e7490;">($${Number(ped.total || 0).toFixed(2)} ref.)</span></li>`;
+
+            resumenDiv.style.display = 'block';
+            resumenDiv.innerHTML = `
+                <div style="display: flex; justify-content: space-between; align-items: start; gap: 8px; flex-wrap: wrap; margin-bottom: 6px;">
+                    <div>
+                        <strong style="color: #166534;">Pedido vinculado:</strong> ${SecuritySanitizer.escapeHtml(ped.cliente || 'Cliente')}
+                        ${cliMatch?.rif ? ` · <span style="color:#475569;">RIF: ${SecuritySanitizer.escapeHtml(cliMatch.rif)}</span>` : ''}
+                        · <span style="color:#64748b;">Fecha: ${SecuritySanitizer.escapeHtml(ped.fecha || 'N/D')}</span>
+                    </div>
+                    <button type="button" onclick="document.getElementById('ia-fac-pedido-select').value=''; window.alSeleccionarPedidoViejoIA();" style="background: #fee2e2; color: #991b1b; border: none; border-radius: 4px; padding: 3px 8px; font-size: 11px; font-weight: 700; cursor: pointer;">
+                        Quitar
+                    </button>
+                </div>
+                <ul style="margin: 4px 0 4px 18px; padding: 0; font-size: 12px; line-height: 1.45;">${itemsList}</ul>
+                <div style="font-size: 11.5px; color: #475569; font-weight: 700;">
+                    Total original del pedido: $${Number(ped.total || 0).toFixed(2)} USD <span style="font-weight: 400; color: #64748b;">(Al cargar en factura quedará vinculado para marcarlo Facturado al emitir)</span>
+                </div>
+            `;
+        };
+
+        window.manejarAdjuntoAsistenteFacIA = async function(inputEl, origen = 'inicial') {
+            const file = inputEl?.files?.[0];
+            if (!file) return;
+
+            const targetKey = origen === 'aclaracion' ? 'adjuntosAclaracion' : 'adjuntosIniciales';
+            const previewId = origen === 'aclaracion' ? 'ia-fac-adjuntos-aclaracion-preview' : 'ia-fac-adjuntos-inicial-preview';
+            const previewEl = document.getElementById(previewId);
+
+            try {
+                if (file.size > 15 * 1024 * 1024) {
+                    throw new Error('El archivo excede 15 MB. Intenta con una captura o PDF más liviano.');
+                }
+
+                let dataUrl = '';
+                let mimeType = file.type || 'image/jpeg';
+                let isPdf = mimeType === 'application/pdf' || /\.pdf$/i.test(file.name || '');
+
+                if (isPdf) {
+                    mimeType = 'application/pdf';
+                    dataUrl = await new Promise((resolve, reject) => {
+                        const reader = new FileReader();
+                        reader.onload = () => resolve(String(reader.result || ''));
+                        reader.onerror = () => reject(new Error('No se pudo leer el archivo PDF seleccionado.'));
+                        reader.readAsDataURL(file);
+                    });
+                } else if (mimeType.startsWith('image/') || /\.(jpg|jpeg|png|webp|heic|heif)$/i.test(file.name || '')) {
+                    if (typeof window.comprimirImagenCanvas === 'function') {
+                        dataUrl = await window.comprimirImagenCanvas(file, 1600, 0.82);
+                        mimeType = 'image/jpeg';
+                    } else {
+                        dataUrl = await new Promise((resolve, reject) => {
+                            const reader = new FileReader();
+                            reader.onload = () => resolve(String(reader.result || ''));
+                            reader.onerror = () => reject(new Error('No se pudo leer la imagen.'));
+                            reader.readAsDataURL(file);
+                        });
+                    }
+                } else {
+                    throw new Error('Formato no compatible. Sube una foto (JPG/PNG/WEBP) o un PDF.');
+                }
+
+                const base64 = dataUrl.includes(',') ? dataUrl.split(',')[1] : '';
+                if (!base64) throw new Error('Archivo vacío o dañado.');
+
+                window._iaFacState[targetKey] = [{
+                    name: file.name || (isPdf ? 'orden.pdf' : 'orden.jpg'),
+                    mimeType,
+                    dataUrl,
+                    base64,
+                    isPdf
+                }];
+                renderizarPreviewAdjuntoAsistenteFac(origen);
+            } catch (err) {
+                console.error('Error procesando adjunto para Asistente IA:', err);
+                if (previewEl) {
+                    previewEl.style.display = 'block';
+                    previewEl.innerHTML = `<span style="color:#b91c1c; font-weight:700;">⚠️ ${SecuritySanitizer.escapeHtml(err.message || 'No se pudo procesar el archivo')}</span>`;
+                }
+                inputEl.value = '';
+            }
+        };
+
+        function renderizarPreviewAdjuntoAsistenteFac(origen) {
+            const targetKey = origen === 'aclaracion' ? 'adjuntosAclaracion' : 'adjuntosIniciales';
+            const previewId = origen === 'aclaracion' ? 'ia-fac-adjuntos-aclaracion-preview' : 'ia-fac-adjuntos-inicial-preview';
+            const inputId = origen === 'aclaracion' ? 'ia-fac-archivo-aclaracion' : 'ia-fac-archivo';
+            const previewEl = document.getElementById(previewId);
+            const items = window._iaFacState[targetKey] || [];
+            if (!previewEl) return;
+            if (items.length === 0) {
+                previewEl.style.display = 'none';
+                previewEl.innerHTML = '';
+                return;
+            }
+            const item = items[0];
+            previewEl.style.display = 'flex';
+            previewEl.style.alignItems = 'center';
+            previewEl.style.gap = '8px';
+            previewEl.innerHTML = `
+                <span style="display:inline-flex; align-items:center; gap:6px; background:#dcfce7; color:#166534; border:1px solid #86efac; border-radius:6px; padding:4px 8px; font-size:11.5px; font-weight:700;">
+                    <i class="fas ${item.isPdf ? 'fa-file-pdf' : 'fa-image'}"></i> ${SecuritySanitizer.escapeHtml(item.name)} (Listo)
+                </span>
+                <button type="button" onclick="window.quitarAdjuntoAsistenteFacIA('${origen}', '${inputId}')" style="background:#fee2e2; color:#991b1b; border:none; border-radius:4px; padding:3px 7px; font-size:11px; font-weight:700; cursor:pointer;">✕</button>
+            `;
+        }
+
+        window.quitarAdjuntoAsistenteFacIA = function(origen, inputId) {
+            const targetKey = origen === 'aclaracion' ? 'adjuntosAclaracion' : 'adjuntosIniciales';
+            window._iaFacState[targetKey] = [];
+            const inp = document.getElementById(inputId);
+            if (inp) inp.value = '';
+            renderizarPreviewAdjuntoAsistenteFac(origen);
+        };
+
+        window.abrirAsistenteFacturacionIA = async function() {
+            const modal = document.getElementById('modal-asistente-facturacion-ia');
+            if (!modal) return;
+
+            window._iaFacState.pedidoSeleccionado = null;
+            window._iaFacState.adjuntosIniciales = [];
+            window._iaFacState.adjuntosAclaracion = [];
+            window._iaFacState.historialAclaraciones = [];
+            window._iaFacState.resultado = null;
+
+            ['ia-fac-pedido-buscar', 'ia-fac-texto', 'ia-fac-archivo', 'ia-fac-archivo-aclaracion', 'ia-fac-respuesta-usuario'].forEach(id => {
+                const el = document.getElementById(id);
+                if (el) el.value = '';
+            });
+            const selPed = document.getElementById('ia-fac-pedido-select');
+            if (selPed) selPed.value = '';
+            const resPed = document.getElementById('ia-fac-pedido-resumen');
+            if (resPed) { resPed.style.display = 'none'; resPed.innerHTML = ''; }
+            renderizarPreviewAdjuntoAsistenteFac('inicial');
+            renderizarPreviewAdjuntoAsistenteFac('aclaracion');
+
+            const checkIva = document.getElementById('ia-fac-incluye-iva');
+            if (checkIva) checkIva.checked = true;
+            const selMon = document.getElementById('ia-fac-moneda-destino');
+            if (selMon) selMon.value = 'VES';
+
+            const statusEl = document.getElementById('ia-fac-status');
+            if (statusEl) { statusEl.style.display = 'none'; statusEl.innerHTML = ''; }
+            const paso2 = document.getElementById('ia-fac-paso2');
+            if (paso2) paso2.style.display = 'none';
+            const btnCargar = document.getElementById('btn-ia-fac-cargar');
+            if (btnCargar) {
+                btnCargar.disabled = true;
+                btnCargar.style.opacity = '0.55';
+                btnCargar.style.cursor = 'not-allowed';
+            }
+
+            modal.style.display = 'flex';
+
+            const tasaActual = await obtenerTasaBCVActualAsistenteIA();
+            window._iaFacState.tasaHoyBCV = tasaActual;
+            const inputTasa = document.getElementById('ia-fac-tasa');
+            if (inputTasa) inputTasa.value = Number(tasaActual).toFixed(4);
+
+            cargarPedidosSinFacturarAsistenteIA();
+        };
+
+        window.cerrarAsistenteFacturacionIA = function() {
+            const modal = document.getElementById('modal-asistente-facturacion-ia');
+            if (modal) modal.style.display = 'none';
+        };
+
+        function buscarReferenciasCatalogoParaFacturacionIA(texto, ped) {
+            const corpus = `${texto || ''} ${construirResumenItemsPedido(ped || {})}`.toUpperCase()
+                .normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+            const stop = new Set(['PARA', 'CON', 'DEL', 'LAS', 'LOS', 'UNA', 'UNO', 'POR', 'QUE', 'BSE', 'USD', 'IVA', 'TOTAL', 'ORDEN', 'COMPRA', 'REPUESTO', 'REPUESTOS']);
+            const tokens = Array.from(new Set(corpus.split(/[^A-Z0-9]+/).filter(w => w.length >= 3 && !stop.has(w)))).slice(0, 20);
+            const prods = Object.values(window.productosDBLocal || {});
+            if (!prods.length || !tokens.length) return [];
+
+            const puntuados = [];
+            for (const p of prods) {
+                if (!p || !p.nombre) continue;
+                const nombreNorm = `${p.nombre} ${p.marca || ''} ${p.numero_parte || ''}`.toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+                let score = 0;
+                for (const tk of tokens) {
+                    if (nombreNorm.includes(tk)) score++;
+                }
+                if (score > 0 && Number(p.precio || 0) > 0) {
+                    puntuados.push({
+                        score,
+                        nombre: p.nombre,
+                        precio_usd: Number(p.precio),
+                        marca: p.marca || ''
+                    });
+                }
+            }
+            puntuados.sort((a, b) => b.score - a.score);
+            return puntuados.slice(0, 30).map(({ nombre, precio_usd, marca }) => ({ nombre, precio_usd, marca }));
+        }
+
+        function limpiarJSONRespuestaAsistenteIA(rawInput) {
+            let raw = '';
+            if (typeof rawInput === 'string') raw = rawInput;
+            else if (rawInput?.message?.content) {
+                const c = rawInput.message.content;
+                raw = Array.isArray(c) ? c.map(b => b.text || b).join('') : String(c);
+            } else if (rawInput?.text) raw = String(rawInput.text);
+            if (!raw) return null;
+            const clean = raw.replace(/```(?:json)?/gi, '').replace(/```/g, '').trim();
+            const first = clean.indexOf('{');
+            const last = clean.lastIndexOf('}');
+            if (first === -1 || last <= first) return null;
+            try {
+                return JSON.parse(clean.slice(first, last + 1));
+            } catch (e) {
+                return null;
+            }
+        }
+
+        function reconciliarResultadoFacturacionIA(rawJson, ctx) {
+            const obj = (rawJson && typeof rawJson === 'object') ? { ...rawJson } : {};
+            const ped = ctx.pedidoSeleccionado;
+            const cliCache = ped ? buscarClienteEnCachePorNombreOTelefono(ped.cliente, ped.email || ped.telefono) : null;
+
+            const rawCli = obj.cliente && typeof obj.cliente === 'object' ? obj.cliente : {};
+            const cliente = {
+                nombre: String(rawCli.nombre || ped?.cliente || '').trim(),
+                rif: String(rawCli.rif || cliCache?.rif || '').trim(),
+                telefono: String(rawCli.telefono || ped?.email || ped?.telefono || cliCache?.telefono || '').trim(),
+                direccion: String(rawCli.direccion || ped?.direccion || cliCache?.direccion || '').trim(),
+                condicion: String(rawCli.condicion || 'ENTREGA INMEDIATA').trim() || 'ENTREGA INMEDIATA'
+            };
+
+            const rawFin = obj.finanzas && typeof obj.finanzas === 'object' ? obj.finanzas : {};
+            const tasaAI = parseNumeroAsistenteFac(rawFin.tasa_aplicada);
+            const tasaAplicada = tasaAI > 1 ? tasaAI : (ctx.tasaUsuario > 0 ? ctx.tasaUsuario : 1);
+
+            let montoTotalConIvaBs = parseNumeroAsistenteFac(rawFin.monto_total_con_iva_bs);
+            let baseImponibleBs = parseNumeroAsistenteFac(rawFin.base_imponible_bs);
+            let iva16Bs = parseNumeroAsistenteFac(rawFin.iva_16_bs);
+
+            if (montoTotalConIvaBs > 0) {
+                baseImponibleBs = Math.round((montoTotalConIvaBs / 1.16) * 100) / 100;
+                iva16Bs = Math.round((montoTotalConIvaBs - baseImponibleBs) * 100) / 100;
+            } else if (baseImponibleBs > 0) {
+                baseImponibleBs = Math.round(baseImponibleBs * 100) / 100;
+                montoTotalConIvaBs = Math.round((baseImponibleBs * 1.16) * 100) / 100;
+                iva16Bs = Math.round((montoTotalConIvaBs - baseImponibleBs) * 100) / 100;
+            }
+
+            const rawItems = Array.isArray(obj.items) ? obj.items : [];
+            const itemsLimpios = [];
+            rawItems.forEach(it => {
+                if (!it) return;
+                const desc = String(it.descripcion || it.nombre || '').trim();
+                if (!desc || (typeof window._esLineaAdministrativaOrden === 'function' && window._esLineaAdministrativaOrden(desc))) {
+                    return;
+                }
+                const cant = Math.max(1, parseNumeroAsistenteFac(it.cantidad) || 1);
+                let puBsSinIva = parseNumeroAsistenteFac(it.precio_unitario_bs_sin_iva);
+                let puBsConIva = parseNumeroAsistenteFac(it.precio_unitario_bs_con_iva);
+                let puUsdSinIva = parseNumeroAsistenteFac(it.precio_unitario_usd_sin_iva);
+
+                if (puBsSinIva <= 0 && puBsConIva > 0) {
+                    puBsSinIva = puBsConIva / 1.16;
+                } else if (puBsSinIva <= 0 && puUsdSinIva > 0) {
+                    puBsSinIva = puUsdSinIva * tasaAplicada;
+                }
+                puBsSinIva = Math.round(puBsSinIva * 100) / 100;
+                puBsConIva = Math.round((puBsSinIva * 1.16) * 100) / 100;
+                puUsdSinIva = tasaAplicada > 0 ? Math.round((puBsSinIva / tasaAplicada) * 1000000) / 1000000 : 0;
+
+                const origenValido = ['directo', 'prorrateado_pedido', 'prorrateado_catalogo', 'estimado'].includes(it.origen_calculo)
+                    ? it.origen_calculo
+                    : 'directo';
+
+                itemsLimpios.push({
+                    cantidad: cant,
+                    descripcion: desc,
+                    precio_unitario_bs_sin_iva: puBsSinIva,
+                    precio_unitario_bs_con_iva: puBsConIva,
+                    precio_unitario_usd_sin_iva: puUsdSinIva,
+                    origen_calculo: origenValido
+                });
+            });
+
+            // Ajuste exacto de céntimos para un único ítem global o prorrateo
+            if (montoTotalConIvaBs > 0 && itemsLimpios.length === 1) {
+                const it0 = itemsLimpios[0];
+                const idealSinIva = Math.round(((montoTotalConIvaBs / 1.16) / it0.cantidad) * 100) / 100;
+                if (it0.precio_unitario_bs_sin_iva <= 0 || Math.abs((it0.cantidad * it0.precio_unitario_bs_sin_iva * 1.16) - montoTotalConIvaBs) > 0.05) {
+                    it0.precio_unitario_bs_sin_iva = idealSinIva;
+                    it0.precio_unitario_bs_con_iva = Math.round((idealSinIva * 1.16) * 100) / 100;
+                    it0.precio_unitario_usd_sin_iva = tasaAplicada > 0 ? Math.round((idealSinIva / tasaAplicada) * 1000000) / 1000000 : 0;
+                }
+            }
+
+            const sumaBaseItems = itemsLimpios.reduce((acc, it) => acc + (it.cantidad * it.precio_unitario_bs_sin_iva), 0);
+            const totalItemsConIva = Math.round((sumaBaseItems * 1.16) * 100) / 100;
+            const ajusteCentimos = montoTotalConIvaBs > 0
+                ? Math.round((montoTotalConIvaBs - totalItemsConIva) * 100) / 100
+                : 0;
+
+            const baseFinal = baseImponibleBs > 0 ? baseImponibleBs : Math.round(sumaBaseItems * 100) / 100;
+            const totalFinalBs = montoTotalConIvaBs > 0 ? montoTotalConIvaBs : totalItemsConIva;
+            const totalBaseUSD = tasaAplicada > 0 ? Math.round((baseFinal / tasaAplicada) * 100) / 100 : 0;
+
+            const preguntas = Array.isArray(obj.preguntas_al_usuario)
+                ? obj.preguntas_al_usuario
+                    .filter(p => p && p.pregunta)
+                    .map((p, i) => ({
+                        id: String(p.id || `p${i + 1}`),
+                        pregunta: String(p.pregunta).trim(),
+                        motivo: String(p.motivo || '').trim(),
+                        sugerencia: p.sugerencia !== undefined && p.sugerencia !== null && String(p.sugerencia).trim() !== '' && String(p.sugerencia).toLowerCase() !== 'null'
+                            ? String(p.sugerencia).trim()
+                            : null
+                    }))
+                : [];
+
+            return {
+                estado: obj.estado === 'requiere_aclaracion' || preguntas.length > 0 ? 'requiere_aclaracion' : 'listo',
+                cliente,
+                finanzas: {
+                    moneda_monto_original: rawFin.moneda_monto_original === 'USD' ? 'USD' : 'VES',
+                    monto_total_con_iva_bs: totalFinalBs,
+                    base_imponible_bs: baseFinal,
+                    iva_16_bs: Math.round((totalFinalBs - baseFinal) * 100) / 100,
+                    tasa_aplicada: tasaAplicada,
+                    total_base_usd: totalBaseUSD,
+                    ajuste_centimos_bs: ajusteCentimos
+                },
+                items: itemsLimpios,
+                preguntas_al_usuario: preguntas,
+                notas_descartadas: String(obj.notas_descartadas || '').trim()
+            };
+        }
+
+        async function consultarGeminiFacturacionIA(promptSistema, promptUsuario, adjuntos) {
+            const listaAdjuntos = Array.isArray(adjuntos) ? adjuntos : [];
+            const tienePdf = listaAdjuntos.some(a => a.isPdf);
+            const soloImagenes = listaAdjuntos.filter(a => !a.isPdf && a.dataUrl).map(a => a.dataUrl);
+            let parsedJson = null;
+            let errorUltimo = '';
+
+            // 1. Puter AI (soporta texto e imágenes; no PDFs binarios)
+            if (!tienePdf && typeof puter !== 'undefined' && puter.ai && typeof puter.ai.chat === 'function') {
+                try {
+                    const fullPrompt = `${promptSistema}\n\n${promptUsuario}`;
+                    let resp = null;
+                    if (soloImagenes.length === 1) {
+                        try {
+                            resp = await puter.ai.chat(fullPrompt, soloImagenes[0], { model: 'gemini-2.0-flash' });
+                        } catch (e1) {
+                            resp = await puter.ai.chat(fullPrompt, soloImagenes[0]);
+                        }
+                    } else if (soloImagenes.length > 1) {
+                        try {
+                            resp = await puter.ai.chat(fullPrompt, soloImagenes, { model: 'gemini-2.0-flash' });
+                        } catch (eMulti) {
+                            resp = await puter.ai.chat(fullPrompt, soloImagenes[soloImagenes.length - 1]);
+                        }
+                    } else {
+                        try {
+                            resp = await puter.ai.chat(fullPrompt, { model: 'gemini-2.0-flash' });
+                        } catch (e2) {
+                            resp = await puter.ai.chat(fullPrompt);
+                        }
+                    }
+                    parsedJson = limpiarJSONRespuestaAsistenteIA(resp);
+                    if (!parsedJson) errorUltimo = 'La respuesta de Puter IA no tuvo formato JSON válido.';
+                } catch (errPuter) {
+                    errorUltimo = errPuter?.message || 'Error consultando Puter IA.';
+                    console.warn('[Asistente Facturación IA] Puter falló:', errPuter);
+                }
+            }
+
+            // 2. Gemini API REST directo (obligatorio para PDF o respaldo de Puter)
+            if (!parsedJson) {
+                let geminiKey = window.obtenerApiKeyGemini ? window.obtenerApiKeyGemini(false) : '';
+                if (!geminiKey && (tienePdf || errorUltimo)) {
+                    geminiKey = window.obtenerApiKeyGemini ? window.obtenerApiKeyGemini(tienePdf) : '';
+                }
+                if (geminiKey) {
+                    try {
+                        const parts = [{ text: promptUsuario }];
+                        listaAdjuntos.forEach(adj => {
+                            if (adj?.base64 && adj?.mimeType) {
+                                parts.push({ inline_data: { mime_type: adj.mimeType, data: adj.base64 } });
+                            }
+                        });
+                        const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${geminiKey}`;
+                        const gResp = await fetch(url, {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                                systemInstruction: { parts: [{ text: promptSistema }] },
+                                contents: [{ parts }],
+                                generationConfig: {
+                                    temperature: 0.1,
+                                    responseMimeType: 'application/json'
+                                }
+                            })
+                        });
+                        if (gResp.ok) {
+                            const gJson = await gResp.json();
+                            const rawText = gJson?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+                            parsedJson = limpiarJSONRespuestaAsistenteIA(rawText);
+                            if (!parsedJson) errorUltimo = 'Gemini API no devolvió un JSON válido.';
+                        } else {
+                            errorUltimo = `Gemini API HTTP ${gResp.status}`;
+                        }
+                    } catch (errGem) {
+                        errorUltimo = errGem?.message || 'Error de red consultando Gemini API.';
+                    }
+                } else if (tienePdf) {
+                    throw new Error('Para analizar archivos PDF adjuntos se requiere una Gemini API Key activa.');
+                }
+            }
+
+            if (!parsedJson) {
+                throw new Error(errorUltimo || 'No se pudo obtener respuesta de Gemini/Puter. Configura tu Gemini API Key o verifica tu conexión.');
+            }
+            return parsedJson;
+        }
+
+        window.analizarCasoFacturacionIA = async function(esReanalisis = false) {
+            const ped = window._iaFacState.pedidoSeleccionado;
+            const textoOrden = String(document.getElementById('ia-fac-texto')?.value || '').trim();
+            const respuestaUsuario = String(document.getElementById('ia-fac-respuesta-usuario')?.value || '').trim();
+            const incluyeIva = Boolean(document.getElementById('ia-fac-incluye-iva')?.checked);
+            const monedaDestino = document.getElementById('ia-fac-moneda-destino')?.value || 'VES';
+            const tasaInputVal = parseNumeroAsistenteFac(document.getElementById('ia-fac-tasa')?.value);
+            const tasaAplicar = tasaInputVal > 1 ? tasaInputVal : (window._iaFacState.tasaHoyBCV || 42.00);
+            const adjuntosTodos = [
+                ...(window._iaFacState.adjuntosIniciales || []),
+                ...(window._iaFacState.adjuntosAclaracion || [])
+            ];
+
+            if (!ped && !textoOrden && adjuntosTodos.length === 0) {
+                Swal.fire({
+                    icon: 'warning',
+                    title: 'Falta contexto',
+                    text: 'Selecciona un pedido sin facturar, pega el mensaje de WhatsApp o adjunta una imagen/PDF de la orden.',
+                    confirmButtonColor: '#385723'
+                });
+                return;
+            }
+
+            if (esReanalisis && respuestaUsuario) {
+                window._iaFacState.historialAclaraciones.push({
+                    rol: 'usuario',
+                    texto: respuestaUsuario,
+                    fecha: new Date().toLocaleTimeString('es-VE', { hour: '2-digit', minute: '2-digit' })
+                });
+            } else if (!esReanalisis) {
+                window._iaFacState.historialAclaraciones = [];
+            }
+
+            const btnMain = document.getElementById('btn-ia-fac-analizar');
+            const btnRe = document.getElementById('btn-ia-fac-reanalizar');
+            const statusEl = document.getElementById('ia-fac-status');
+
+            if (btnMain) { btnMain.disabled = true; btnMain.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Analizando...'; }
+            if (btnRe) { btnRe.disabled = true; btnRe.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Re-analizando...'; }
+            if (statusEl) {
+                statusEl.style.display = 'block';
+                statusEl.style.background = '#eef3f0';
+                statusEl.style.border = '1px solid #c3e6cb';
+                statusEl.style.color = '#155724';
+                statusEl.innerHTML = '<i class="fas fa-robot fa-spin"></i> Analizando contexto combinado, desglosando IVA y cuadrando montos al céntimo...';
+            }
+
+            const catalogoRef = buscarReferenciasCatalogoParaFacturacionIA(textoOrden, ped);
+            const cliPedidoCache = ped ? buscarClienteEnCachePorNombreOTelefono(ped.cliente, ped.email || ped.telefono) : null;
+
+            const promptSistema = `Eres el Asistente Interactivo Senior de Facturación de "Inversiones FB Parts, C.A." (Venezuela).
+Devuelve ÚNICAMENTE un objeto JSON válido (sin markdown ni texto extra) con ESTA estructura exacta:
+{
+  "estado": "listo" | "requiere_aclaracion",
+  "cliente": {
+    "nombre": "",
+    "rif": "",
+    "telefono": "",
+    "direccion": "",
+    "condicion": "ENTREGA INMEDIATA"
+  },
+  "finanzas": {
+    "moneda_monto_original": "VES" | "USD",
+    "monto_total_con_iva_bs": 0,
+    "base_imponible_bs": 0,
+    "iva_16_bs": 0,
+    "tasa_aplicada": 0,
+    "total_base_usd": 0,
+    "ajuste_centimos_bs": 0
+  },
+  "items": [
+    {
+      "cantidad": 1,
+      "descripcion": "",
+      "precio_unitario_bs_sin_iva": 0,
+      "precio_unitario_bs_con_iva": 0,
+      "precio_unitario_usd_sin_iva": 0,
+      "origen_calculo": "directo" | "prorrateado_pedido" | "prorrateado_catalogo" | "estimado"
+    }
+  ],
+  "preguntas_al_usuario": [
+    {
+      "id": "p1",
+      "pregunta": "Pregunta clara y puntual",
+      "motivo": "Por qué se necesita este dato",
+      "sugerencia": "Opción rápida sugerida o null"
+    }
+  ],
+  "notas_descartadas": "Metadatos ignorados como departamento, solicitante, datos bancarios, etc."
+}
+
+REGLAS ESTRICTAS:
+1. NUNCA conviertas en ítems: encabezados ("Orden de Compra:", "Se va a comprar:", "Descripción:"), nombres de personas/solicitantes ("SR JAIME GONZALO"), departamentos ("PRESIDENCIA"), "URGENTE", datos bancarios/pagos ni razón social de F&B Parts ("INVERSIONES FB PARTS C.A"). Extráelos como metadatos en "notas_descartadas" o "cliente" según corresponda.
+2. DESGLOSE EXACTO Bs CON IVA: Si el monto viene en Bs con IVA (16%), calcula base_imponible_bs = monto_total_con_iva_bs / 1.16 y iva_16_bs = monto_total_con_iva_bs - base_imponible_bs. Si el monto viene sin IVA, multiplícalo por 1.16 para obtener monto_total_con_iva_bs. Si viene en USD, convierte a Bs multiplicando por tasa_aplicada.
+3. CÁLCULO DE PRECIOS POR ÍTEM:
+   - Si trae precio unitario individual por ítem, respétalo (dividiendo entre 1.16 si ya traía IVA).
+   - Si trae monto total global en Bs con IVA y 1 solo ítem de cantidad N: precio_unitario_bs_sin_iva = base_imponible_bs / N.
+   - Si trae monto total global y varios ítems distintos, usa los precios del Pedido Viejo vinculado o del Catálogo referencial para hacer un prorrateo proporcional exacto de modo que sum(cantidad * precio_unitario_bs_sin_iva) * 1.16 cuadre al céntimo con monto_total_con_iva_bs.
+   - Redondea precio_unitario_bs_sin_iva y precio_unitario_bs_con_iva a 2 decimales, y precio_unitario_usd_sin_iva = precio_unitario_bs_sin_iva / tasa_aplicada.
+4. CUÁNDO DEVOLVER "estado": "requiere_aclaracion" y llenar "preguntas_al_usuario":
+   - Hay varios ítems distintos con un solo monto total global y NO hay precios del pedido viejo ni del catálogo para prorratear.
+   - Es ambiguo si el monto reportado está en Bs o USD, o si incluye IVA o no.
+   - Es un pedido viejo de fecha pasada y no queda claro si facturar con la tasa de hoy o una tasa histórica distinta.
+   - Hay montos adicionales dudosos (flete, envío, descuento, retención) y no está claro si entran en la factura.
+   - Falta el nombre fiscal o RIF del cliente (inclúyelo como pregunta breve para completarlo ahí mismo).`;
+
+            const contextoPedidoStr = ped ? JSON.stringify({
+                pedidoId: ped.id,
+                fecha: ped.fecha || '',
+                cliente: ped.cliente || '',
+                rif_cache: cliPedidoCache?.rif || '',
+                telefono: ped.email || ped.telefono || cliPedidoCache?.telefono || '',
+                direccion: ped.direccion || cliPedidoCache?.direccion || '',
+                total_original_usd: Number(ped.total || 0),
+                productos: Array.isArray(ped.productos) ? ped.productos : [{ nombre: ped.producto || 'Repuesto Varios', cantidad: ped.cantidad || 1, precio: ped.total || 0 }]
+            }, null, 2) : 'Ninguno';
+
+            const historialStr = window._iaFacState.historialAclaraciones.length > 0
+                ? window._iaFacState.historialAclaraciones.map((h, i) => `${i + 1}. [${h.rol.toUpperCase()}]: ${h.texto}`).join('\n')
+                : 'Sin aclaraciones previas';
+
+            const resultadoPrevioStr = (esReanalisis && window._iaFacState.resultado)
+                ? JSON.stringify(window._iaFacState.resultado)
+                : 'Ninguno (análisis inicial)';
+
+            const promptUsuario = `CONTROLES DEL OPERADOR:
+- Fecha actual: ${new Date().toLocaleDateString('es-VE')}
+- Tasa configurada en modal: ${tasaAplicar.toFixed(4)} Bs/USD (Tasa BCV de hoy: ${(window._iaFacState.tasaHoyBCV || tasaAplicar).toFixed(4)})
+- Switch "El monto ya incluye IVA (16%)": ${incluyeIva ? 'ACTIVO (Sí incluye IVA)' : 'DESACTIVADO (Sin IVA)'}
+- Moneda destino deseada en factura: ${monedaDestino}
+
+PEDIDO VIEJO VINCULADO:
+${contextoPedidoStr}
+
+TEXTO DE WHATSAPP / ORDEN DE COMPRA:
+"""
+${textoOrden || '(Sin texto pegado; revisar pedido vinculado y/o archivo adjunto)'}
+"""
+
+PRECIOS REFERENCIALES DE NUESTRO CATÁLOGO (USD):
+${catalogoRef.length ? JSON.stringify(catalogoRef) : 'No se encontraron coincidencias directas en catálogo.'}
+
+ARCHIVOS ADJUNTOS ENVIADOS JUNTO A ESTE MENSAJE: ${adjuntosTodos.length} (${adjuntosTodos.map(a => a.name).join(', ') || 'ninguno'})
+
+JSON PREVIO EN SESIÓN (para refinar sin perder lo resuelto):
+${resultadoPrevioStr}
+
+HISTORIAL ACUMULADO DE RESPUESTAS Y ACLARACIONES DEL USUARIO:
+${historialStr}`;
+
+            try {
+                const rawJson = await consultarGeminiFacturacionIA(promptSistema, promptUsuario, adjuntosTodos);
+                const normalizado = reconciliarResultadoFacturacionIA(rawJson, {
+                    pedidoSeleccionado: ped,
+                    tasaUsuario: tasaAplicar,
+                    incluyeIva,
+                    monedaDestino
+                });
+
+                window._iaFacState.resultado = normalizado;
+                if (normalizado.preguntas_al_usuario.length > 0) {
+                    window._iaFacState.historialAclaraciones.push({
+                        rol: 'ia',
+                        texto: normalizado.preguntas_al_usuario.map(p => p.pregunta).join(' | '),
+                        fecha: new Date().toLocaleTimeString('es-VE', { hour: '2-digit', minute: '2-digit' })
+                    });
+                }
+
+                const respEl = document.getElementById('ia-fac-respuesta-usuario');
+                if (respEl) respEl.value = '';
+                const tasaModalEl = document.getElementById('ia-fac-tasa');
+                if (tasaModalEl && normalizado.finanzas.tasa_aplicada > 1) {
+                    tasaModalEl.value = Number(normalizado.finanzas.tasa_aplicada).toFixed(4);
+                }
+
+                if (statusEl) {
+                    statusEl.style.display = 'none';
+                }
+
+                renderizarPaso2AsistenteFacIA();
+            } catch (err) {
+                console.error('Error en analizarCasoFacturacionIA:', err);
+                if (statusEl) {
+                    statusEl.style.display = 'block';
+                    statusEl.style.background = '#fef2f2';
+                    statusEl.style.border = '1px solid #fecaca';
+                    statusEl.style.color = '#991b1b';
+                    statusEl.innerHTML = `<strong>❌ No se pudo completar el análisis con IA:</strong> ${SecuritySanitizer.escapeHtml(err.message || 'Error desconocido')}`;
+                }
+            } finally {
+                if (btnMain) { btnMain.disabled = false; btnMain.innerHTML = '<i class="fas fa-brain"></i> Analizar caso con IA'; }
+                if (btnRe) { btnRe.disabled = false; btnRe.innerHTML = '🔄 Re-analizar con esta información'; }
+            }
+        };
+
+        window.usarSugerenciaPreguntaPorIndice = function(idx) {
+            const preg = window._iaFacState?.resultado?.preguntas_al_usuario?.[idx];
+            if (!preg || !preg.sugerencia) return;
+            const textoSugerencia = `${preg.pregunta}: ${preg.sugerencia}`;
+            const area = document.getElementById('ia-fac-respuesta-usuario');
+            if (!area) return;
+            const prev = area.value.trim();
+            area.value = prev ? `${prev}\n${textoSugerencia}` : textoSugerencia;
+            area.focus();
+        };
+
+        function renderizarPaso2AsistenteFacIA() {
+            const res = window._iaFacState.resultado;
+            const paso2 = document.getElementById('ia-fac-paso2');
+            if (!res || !paso2) return;
+            paso2.style.display = 'block';
+
+            const aclaracionesBox = document.getElementById('ia-fac-aclaraciones-box');
+            const badgeEstado = document.getElementById('ia-fac-estado-badge');
+            const tituloAcl = document.getElementById('ia-fac-aclaraciones-titulo');
+            const listaPreg = document.getElementById('ia-fac-preguntas-lista');
+            const notasDesc = document.getElementById('ia-fac-notas-descartadas');
+            const histBox = document.getElementById('ia-fac-historial-box');
+
+            const requiere = res.estado === 'requiere_aclaracion' || (res.preguntas_al_usuario && res.preguntas_al_usuario.length > 0);
+            if (aclaracionesBox) {
+                aclaracionesBox.style.borderColor = requiere ? '#f59e0b' : '#cbd5e1';
+            }
+            if (badgeEstado) {
+                badgeEstado.textContent = requiere ? 'Requiere aclaración' : 'Listo para cargar';
+                badgeEstado.style.background = requiere ? '#fef3c7' : '#dcfce7';
+                badgeEstado.style.color = requiere ? '#92400e' : '#166534';
+            }
+            if (tituloAcl) {
+                tituloAcl.textContent = requiere
+                    ? '💬 La IA necesita aclarar estos puntos antes de cargar:'
+                    : '💬 Análisis listo (puedes agregar más contexto aquí si deseas refinar):';
+                tituloAcl.style.color = requiere ? '#92400e' : '#1e3a1e';
+            }
+
+            if (listaPreg) {
+                if (res.preguntas_al_usuario && res.preguntas_al_usuario.length > 0) {
+                    listaPreg.innerHTML = res.preguntas_al_usuario.map((p, idx) => {
+                        const sugBtn = p.sugerencia
+                            ? `<button type="button" onclick="window.usarSugerenciaPreguntaPorIndice(${idx})" style="margin-top:6px; background:#eff6ff; color:#1d4ed8; border:1px solid #bfdbfe; border-radius:6px; padding:4px 10px; font-size:11.5px; font-weight:700; cursor:pointer; display:inline-flex; align-items:center; gap:5px;">
+                                   ✨ Usar sugerencia: ${SecuritySanitizer.escapeHtml(p.sugerencia)}
+                               </button>`
+                            : '';
+                        return `
+                            <div style="background:#fffbeb; border:1px solid #fde68a; border-radius:8px; padding:10px 12px;">
+                                <div style="font-size:13px; font-weight:700; color:#78350f;">
+                                    ${idx + 1}. ${SecuritySanitizer.escapeHtml(p.pregunta)}
+                                </div>
+                                ${p.motivo ? `<div style="font-size:11.5px; color:#92400e; margin-top:2px;">Motivo: ${SecuritySanitizer.escapeHtml(p.motivo)}</div>` : ''}
+                                ${sugBtn}
+                            </div>
+                        `;
+                    }).join('');
+                } else {
+                    listaPreg.innerHTML = `<div style="font-size:12px; color:#166534; background:#f0fdf4; border:1px solid #bbf7d0; border-radius:6px; padding:8px 10px;">✅ No hay dudas pendientes. Revisa la tabla editable y pulsa <strong>"Cargar en Factura"</strong>.</div>`;
+                }
+            }
+
+            if (notasDesc) {
+                if (res.notas_descartadas) {
+                    notasDesc.style.display = 'block';
+                    notasDesc.innerHTML = `<strong>🧹 Metadatos ignorados como ítems:</strong> ${SecuritySanitizer.escapeHtml(res.notas_descartadas)}`;
+                } else {
+                    notasDesc.style.display = 'none';
+                }
+            }
+
+            if (histBox) {
+                const turnosUsuario = (window._iaFacState.historialAclaraciones || []).filter(h => h.rol === 'usuario');
+                if (turnosUsuario.length > 0) {
+                    histBox.style.display = 'block';
+                    histBox.innerHTML = `<strong>📝 Aclaraciones acumuladas:</strong><br>` + turnosUsuario.map((t, i) => `• <em>[${t.fecha}]</em> ${SecuritySanitizer.escapeHtml(t.texto)}`).join('<br>');
+                } else {
+                    histBox.style.display = 'none';
+                }
+            }
+
+            // Rellenar cliente editable
+            const c = res.cliente || {};
+            const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v || ''; };
+            setVal('ia-fac-prev-cliente', c.nombre);
+            setVal('ia-fac-prev-rif', c.rif);
+            setVal('ia-fac-prev-telefono', c.telefono);
+            setVal('ia-fac-prev-direccion', c.direccion);
+            setVal('ia-fac-prev-condicion', c.condicion || 'ENTREGA INMEDIATA');
+
+            renderizarTablaPreviewAsistenteIA();
+        }
+
+        function renderizarTablaPreviewAsistenteIA() {
+            const res = window._iaFacState.resultado;
+            const tbody = document.getElementById('ia-fac-preview-tbody');
+            if (!res || !tbody) return;
+
+            const origenBadge = {
+                directo: { txt: 'Directo', bg: '#dcfce7', color: '#166534' },
+                prorrateado_pedido: { txt: 'Prorr. Pedido', bg: '#dbeafe', color: '#1e40af' },
+                prorrateado_catalogo: { txt: 'Prorr. Catálogo', bg: '#ede9fe', color: '#5b21b6' },
+                estimado: { txt: 'Estimado', bg: '#fef3c7', color: '#92400e' }
+            };
+
+            if (!res.items || res.items.length === 0) {
+                tbody.innerHTML = `<tr><td colspan="7" style="padding:14px; text-align:center; color:#64748b;">Sin ítems detectados aún. Responde las aclaraciones o agrega una fila manualmente.</td></tr>`;
+            } else {
+                tbody.innerHTML = res.items.map((it, idx) => {
+                    const ob = origenBadge[it.origen_calculo] || origenBadge.directo;
+                    return `
+                        <tr style="border-bottom: 1px solid #e2e8f0;" data-idx="${idx}">
+                            <td style="padding:6px 4px;">
+                                <input type="number" min="1" step="1" class="ia-fac-input" value="${it.cantidad}" oninput="window.editarItemPreviewAsistenteIA(${idx}, 'cantidad', this.value)" style="width:100%; padding:6px; border:1px solid #cbd5e1; border-radius:6px; text-align:center;">
+                            </td>
+                            <td style="padding:6px 4px;">
+                                <input type="text" class="ia-fac-input" value="${SecuritySanitizer.escapeHtml(it.descripcion)}" oninput="window.editarItemPreviewAsistenteIA(${idx}, 'descripcion', this.value)" style="width:100%; padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px;">
+                            </td>
+                            <td style="padding:6px 4px;">
+                                <input type="number" step="0.01" class="ia-fac-input ia-prev-bs-sin" value="${Number(it.precio_unitario_bs_sin_iva || 0).toFixed(2)}" oninput="window.editarItemPreviewAsistenteIA(${idx}, 'bs_sin_iva', this.value)" style="width:100%; padding:6px; border:1px solid #cbd5e1; border-radius:6px; text-align:right; font-family:monospace;">
+                            </td>
+                            <td style="padding:6px 4px;">
+                                <input type="number" step="0.01" class="ia-fac-input ia-prev-bs-con" value="${Number(it.precio_unitario_bs_con_iva || 0).toFixed(2)}" oninput="window.editarItemPreviewAsistenteIA(${idx}, 'bs_con_iva', this.value)" style="width:100%; padding:6px; border:1px solid #a5f3fc; background:#f0fdfa; border-radius:6px; text-align:right; font-family:monospace; font-weight:700; color:#0e7490;">
+                            </td>
+                            <td style="padding:6px 4px;">
+                                <input type="number" step="0.01" class="ia-fac-input ia-prev-usd" value="${Number(it.precio_unitario_usd_sin_iva || 0).toFixed(2)}" oninput="window.editarItemPreviewAsistenteIA(${idx}, 'usd_sin_iva', this.value)" style="width:100%; padding:6px; border:1px solid #cbd5e1; border-radius:6px; text-align:right; font-family:monospace;">
+                            </td>
+                            <td style="padding:6px 4px; text-align:center;">
+                                <span style="display:inline-block; padding:3px 7px; border-radius:999px; font-size:10.5px; font-weight:700; background:${ob.bg}; color:${ob.color}; white-space:nowrap;">${ob.txt}</span>
+                            </td>
+                            <td style="padding:6px 4px; text-align:center;">
+                                <button type="button" onclick="window.eliminarFilaPreviewAsistenteIA(${idx})" style="background:#fee2e2; color:#991b1b; border:none; border-radius:6px; width:34px; height:34px; min-height:34px !important; cursor:pointer; font-weight:700;" title="Eliminar fila">✕</button>
+                            </td>
+                        </tr>
+                    `;
+                }).join('');
+            }
+
+            actualizarCuadrePreviewAsistenteIA();
+        }
+
+        window.editarItemPreviewAsistenteIA = function(idx, campo, valor) {
+            const res = window._iaFacState.resultado;
+            if (!res || !res.items[idx]) return;
+            const it = res.items[idx];
+            const tasa = res.finanzas?.tasa_aplicada > 0 ? res.finanzas.tasa_aplicada : (parseNumeroAsistenteFac(document.getElementById('ia-fac-tasa')?.value) || 1);
+            const row = document.querySelector(`#ia-fac-preview-tbody tr[data-idx="${idx}"]`);
+
+            if (campo === 'cantidad') {
+                it.cantidad = Math.max(1, parseFloat(valor) || 1);
+            } else if (campo === 'descripcion') {
+                it.descripcion = String(valor || '');
+            } else if (campo === 'bs_sin_iva') {
+                const bsSin = parseFloat(valor) || 0;
+                it.precio_unitario_bs_sin_iva = bsSin;
+                it.precio_unitario_bs_con_iva = Math.round((bsSin * 1.16) * 100) / 100;
+                it.precio_unitario_usd_sin_iva = tasa > 0 ? Math.round((bsSin / tasa) * 1000000) / 1000000 : 0;
+                if (row) {
+                    const elCon = row.querySelector('.ia-prev-bs-con');
+                    const elUsd = row.querySelector('.ia-prev-usd');
+                    if (elCon) elCon.value = it.precio_unitario_bs_con_iva.toFixed(2);
+                    if (elUsd) elUsd.value = it.precio_unitario_usd_sin_iva.toFixed(2);
+                }
+            } else if (campo === 'bs_con_iva') {
+                const bsCon = parseFloat(valor) || 0;
+                it.precio_unitario_bs_con_iva = bsCon;
+                it.precio_unitario_bs_sin_iva = Math.round((bsCon / 1.16) * 100) / 100;
+                it.precio_unitario_usd_sin_iva = tasa > 0 ? Math.round((it.precio_unitario_bs_sin_iva / tasa) * 1000000) / 1000000 : 0;
+                if (row) {
+                    const elSin = row.querySelector('.ia-prev-bs-sin');
+                    const elUsd = row.querySelector('.ia-prev-usd');
+                    if (elSin) elSin.value = it.precio_unitario_bs_sin_iva.toFixed(2);
+                    if (elUsd) elUsd.value = it.precio_unitario_usd_sin_iva.toFixed(2);
+                }
+            } else if (campo === 'usd_sin_iva') {
+                const usd = parseFloat(valor) || 0;
+                it.precio_unitario_usd_sin_iva = usd;
+                it.precio_unitario_bs_sin_iva = Math.round((usd * tasa) * 100) / 100;
+                it.precio_unitario_bs_con_iva = Math.round((it.precio_unitario_bs_sin_iva * 1.16) * 100) / 100;
+                if (row) {
+                    const elSin = row.querySelector('.ia-prev-bs-sin');
+                    const elCon = row.querySelector('.ia-prev-bs-con');
+                    if (elSin) elSin.value = it.precio_unitario_bs_sin_iva.toFixed(2);
+                    if (elCon) elCon.value = it.precio_unitario_bs_con_iva.toFixed(2);
+                }
+            }
+
+            actualizarCuadrePreviewAsistenteIA();
+        };
+
+        window.agregarFilaPreviewAsistenteIA = function() {
+            const res = window._iaFacState.resultado;
+            if (!res) return;
+            res.items.push({
+                cantidad: 1,
+                descripcion: '',
+                precio_unitario_bs_sin_iva: 0,
+                precio_unitario_bs_con_iva: 0,
+                precio_unitario_usd_sin_iva: 0,
+                origen_calculo: 'directo'
+            });
+            renderizarTablaPreviewAsistenteIA();
+        };
+
+        window.eliminarFilaPreviewAsistenteIA = function(idx) {
+            const res = window._iaFacState.resultado;
+            if (!res || !res.items) return;
+            res.items.splice(idx, 1);
+            renderizarTablaPreviewAsistenteIA();
+        };
+
+        function actualizarCuadrePreviewAsistenteIA() {
+            const res = window._iaFacState.resultado;
+            const cuadreBox = document.getElementById('ia-fac-cuadre-box');
+            const btnCargar = document.getElementById('btn-ia-fac-cargar');
+            if (!res || !cuadreBox) return;
+
+            const tasa = res.finanzas?.tasa_aplicada > 0 ? res.finanzas.tasa_aplicada : (parseNumeroAsistenteFac(document.getElementById('ia-fac-tasa')?.value) || 1);
+            const baseBs = res.items.reduce((acc, it) => acc + ((Number(it.cantidad) || 0) * (Number(it.precio_unitario_bs_sin_iva) || 0)), 0);
+            const baseBsRound = Math.round(baseBs * 100) / 100;
+            const ivaBs = Math.round((baseBsRound * 0.16) * 100) / 100;
+            const totalBs = Math.round((baseBsRound + ivaBs) * 100) / 100;
+            const totalUsdBase = tasa > 0 ? (baseBsRound / tasa) : 0;
+
+            const montoRefBs = Number(res.finanzas?.monto_total_con_iva_bs || 0);
+            const diffBs = montoRefBs > 0 ? Math.round((totalBs - montoRefBs) * 100) / 100 : 0;
+            const absDiff = Math.abs(diffBs);
+
+            let indicadorHtml = '';
+            if (montoRefBs <= 0) {
+                indicadorHtml = `<span style="display:inline-flex; align-items:center; gap:6px; background:#e0f2fe; color:#0369a1; border:1px solid #bae6fd; padding:5px 10px; border-radius:8px; font-size:12px; font-weight:700;">ℹ️ Sin monto de referencia previo — Verifica el total calculado</span>`;
+            } else if (absDiff <= 0.05) {
+                const notaRedondeo = absDiff > 0 ? ` (diferencia mínima de redondeo: ${diffBs > 0 ? '+' : ''}${diffBs.toFixed(2)} Bs)` : '';
+                indicadorHtml = `<span style="display:inline-flex; align-items:center; gap:6px; background:#dcfce7; color:#166534; border:1px solid #86efac; padding:5px 10px; border-radius:8px; font-size:12px; font-weight:800;">✓ Cuadra exacto con el monto de WhatsApp (Bs ${formatearMontoLegible(montoRefBs)})${notaRedondeo}</span>`;
+            } else {
+                indicadorHtml = `<span style="display:inline-flex; align-items:center; gap:6px; background:#fef2f2; color:#b91c1c; border:1px solid #fecaca; padding:5px 10px; border-radius:8px; font-size:12px; font-weight:800;">⚠️ Diferencia de Bs ${formatearMontoLegible(diffBs)} respecto al monto de WhatsApp (Bs ${formatearMontoLegible(montoRefBs)})</span>`;
+            }
+
+            cuadreBox.innerHTML = `
+                <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+                    <div style="display: flex; flex-wrap: wrap; gap: 14px; font-size: 13px; color: #1e293b;">
+                        <div>Base Bs: <strong style="font-family:monospace;">Bs ${formatearMontoLegible(baseBsRound)}</strong></div>
+                        <div>+ 16% IVA: <strong style="font-family:monospace;">Bs ${formatearMontoLegible(ivaBs)}</strong></div>
+                        <div style="color:#385723; font-size:14.5px;">= Total Bs: <strong style="font-family:monospace;">Bs ${formatearMontoLegible(totalBs)}</strong></div>
+                        <div style="color:#0e7490;">Base USD: <strong style="font-family:monospace;">$${totalUsdBase.toFixed(2)}</strong> <span style="font-size:11px; color:#64748b;">(Tasa ${tasa.toFixed(4)})</span></div>
+                    </div>
+                    <div>${indicadorHtml}</div>
+                </div>
+            `;
+
+            const hayItems = res.items.some(it => String(it.descripcion || '').trim().length > 0);
+            if (btnCargar) {
+                btnCargar.disabled = !hayItems;
+                btnCargar.style.opacity = hayItems ? '1' : '0.55';
+                btnCargar.style.cursor = hayItems ? 'pointer' : 'not-allowed';
+            }
+        }
+
+        window.cargarAsistenteFacturacionIAEnFactura = function() {
+            const res = window._iaFacState.resultado;
+            if (!res || !Array.isArray(res.items) || res.items.length === 0) return;
+
+            const prevCli = (document.getElementById('ia-fac-prev-cliente')?.value || '').trim();
+            const prevRif = (document.getElementById('ia-fac-prev-rif')?.value || '').trim();
+            const prevTel = (document.getElementById('ia-fac-prev-telefono')?.value || '').trim();
+            const prevDir = (document.getElementById('ia-fac-prev-direccion')?.value || '').trim();
+            const prevCond = (document.getElementById('ia-fac-prev-condicion')?.value || '').trim();
+
+            const asignarSiNoVacio = (id, nuevoVal) => {
+                const el = document.getElementById(id);
+                if (!el) return;
+                if (nuevoVal) el.value = nuevoVal;
+            };
+            asignarSiNoVacio('fac-cliente', prevCli);
+            asignarSiNoVacio('fac-rif', prevRif);
+            asignarSiNoVacio('fac-telefono', prevTel);
+            asignarSiNoVacio('fac-direccion', prevDir);
+            asignarSiNoVacio('fac-disponibilidad', prevCond);
+
+            // Vincular pedido viejo sin pisarlo con selector de cliente frecuente
+            const ped = window._iaFacState.pedidoSeleccionado;
+            window._pedidoOrigenFacturacionId = ped ? ped.id : null;
+
+            const monedaDestino = document.getElementById('ia-fac-moneda-destino')?.value === 'USD' ? 'USD' : 'VES';
+            const tasaModal = parseNumeroAsistenteFac(document.getElementById('ia-fac-tasa')?.value);
+            const tasaAplicada = res.finanzas?.tasa_aplicada > 1
+                ? res.finanzas.tasa_aplicada
+                : (tasaModal > 1 ? tasaModal : (window._iaFacState.tasaHoyBCV || 42.00));
+
+            const selMoneda = document.getElementById('fac-moneda');
+            if (selMoneda) selMoneda.value = monedaDestino === 'VES' ? 'VES|Bs' : 'USD|$';
+            const selBase = document.getElementById('fac-base-moneda');
+            if (selBase) selBase.value = 'USD';
+            const divBase = document.getElementById('div-base-moneda');
+            if (divBase) divBase.style.display = monedaDestino === 'VES' ? 'block' : 'none';
+
+            const simbolo = monedaDestino === 'VES' ? 'Bs' : '$';
+            const prefijo = prefijoSimboloMoneda(simbolo);
+            document.querySelectorAll('.fac-simbolo-display').forEach(el => el.textContent = prefijo);
+
+            const btnBs = document.getElementById('btn-copiar-montos-bs');
+            if (btnBs) {
+                btnBs.style.boxShadow = monedaDestino === 'VES' ? '0 4px 12px rgba(14, 116, 144, 0.28)' : 'none';
+                btnBs.style.borderWidth = monedaDestino === 'VES' ? '2px' : '1.5px';
+            }
+
+            const inputTasaFac = document.getElementById('fac-tasa');
+            if (inputTasaFac) inputTasaFac.value = Number(tasaAplicada).toFixed(4);
+            window._monedaFacturaAnterior = monedaDestino;
+            window._tasaFacturaAnterior = tasaAplicada;
+
+            const container = document.getElementById('facturacion-items-container');
+            if (container) container.innerHTML = '';
+
+            let cargados = 0;
+            res.items.forEach(it => {
+                const desc = String(it.descripcion || '').trim();
+                if (!desc) return;
+                const cant = Math.max(1, Number(it.cantidad) || 1);
+                const puBsSin = Number(it.precio_unitario_bs_sin_iva) || 0;
+                const precioBaseUSD = tasaAplicada > 0 ? (puBsSin / tasaAplicada) : (Number(it.precio_unitario_usd_sin_iva) || 0);
+
+                const row = window.crearFilaItemFactura({
+                    cant,
+                    desc,
+                    precioBaseUSD,
+                    descBaseUSD: 0
+                });
+                // Evitar cualquier desvío de 0.01 Bs por conversión ida/vuelta cuando se carga directo en VES
+                if (row && monedaDestino === 'VES') {
+                    const pInput = row.querySelector('.fac-item-precio');
+                    if (pInput) {
+                        pInput.setAttribute('data-precio-usd', precioBaseUSD.toFixed(6));
+                        pInput.value = puBsSin.toFixed(2);
+                    }
+                }
+                cargados++;
+            });
+
+            if (typeof window.calcularTotalFactura === 'function') {
+                window.calcularTotalFactura();
+            }
+
+            window.cerrarAsistenteFacturacionIA();
+
+            if (typeof Swal !== 'undefined') {
+                Swal.fire({
+                    toast: true,
+                    position: 'top-end',
+                    icon: 'success',
+                    title: `${cargados} ítem(s) cargados en ${monedaDestino}${ped ? ' · Pedido vinculado' : ''}`,
+                    text: monedaDestino === 'VES' ? 'Listo para imprimir o Copiar Montos en Bs (Caja)' : '',
+                    showConfirmButton: false,
+                    timer: 3200
+                });
+            }
+        };
+
+
 window.moduleLoaded = true;
 console.log('Modulo admin_logic cargado exitosamente.');
