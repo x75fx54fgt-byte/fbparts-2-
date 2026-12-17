@@ -49,18 +49,33 @@
 @media (max-width: 768px) {
 
     /* --- A) Ergonomía iOS y Prevención de Auto-Zoom en Safari --- */
-    input, 
+    input:not([type="checkbox"]):not([type="radio"]), 
     select, 
     textarea,
-    .form-group input, 
+    .form-group input:not([type="checkbox"]):not([type="radio"]), 
     .form-group select, 
     .form-group textarea,
-    .filter-controls input,
+    .filter-controls input:not([type="checkbox"]):not([type="radio"]),
     .filter-controls select {
         font-size: 16px !important; /* REQUISITO OBLIGATORIO iOS: previene zoom de Safari */
         -webkit-appearance: none;
         border-radius: 8px;
         box-sizing: border-box !important;
+    }
+
+    input[type="checkbox"],
+    input[type="radio"] {
+        -webkit-appearance: auto !important;
+        appearance: auto !important;
+        width: 22px !important;
+        min-width: 22px !important;
+        max-width: 22px !important;
+        height: 22px !important;
+        min-height: 22px !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        flex-shrink: 0 !important;
+        accent-color: #385723 !important;
     }
 
     /* Altura táctil mínima Apple HIG (44x44 pt) */

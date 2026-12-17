@@ -1805,7 +1805,8 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
                 motorizado: motorizadoVal,
                 tarifaMotorizado: tarifaVal,
                 pagoMotorizadoEstatus: motorizadoVal ? 'Pendiente' : '',
-                rutasMotorizado: SecuritySanitizer.cleanAddress(document.getElementById('ped-ruta-mot').value, 300)
+                rutasMotorizado: SecuritySanitizer.cleanAddress(document.getElementById('ped-ruta-mot').value, 300),
+                observaciones: SecuritySanitizer.cleanText(document.getElementById('ped-observaciones')?.value || '', 400)
             };
 
             try {
@@ -10554,6 +10555,9 @@ DATOS DEL REPUESTO:
                 statusDiv.innerHTML = '';
             }
 
+            const checkIva = document.getElementById('leer-orden-incluye-iva');
+            if (checkIva) checkIva.checked = true;
+
             // Actualizar tasa según el selector de moneda y ticker actual
             window.actualizarTasaModalLeerOrden();
 
@@ -10569,6 +10573,61 @@ DATOS DEL REPUESTO:
             if (modal) modal.style.display = 'none';
         };
 
+        /**
+         * Parsea montos y tasas en formato venezolano/internacional (ej: "939,92", "1.250.500,00", "45000.50")
+         */
+        window.parseNumeroOrdenLatino = function(val) {
+            if (typeof val === 'number') return isFinite(val) ? val : 0;
+            if (!val) return 0;
+            let s = String(val).replace(/[^\d.,-]/g, '').trim();
+            if (!s) return 0;
+
+            const lastComma = s.lastIndexOf(',');
+            const lastDot = s.lastIndexOf('.');
+
+            if (lastComma !== -1 && lastDot !== -1) {
+                if (lastComma > lastDot) {
+                    // Formato venezolano/europeo: 1.250.500,00
+                    s = s.replace(/\./g, '').replace(',', '.');
+                } else {
+                    // Formato estadounidense: 1,250,500.00
+                    s = s.replace(/,/g, '');
+                }
+            } else if (lastComma !== -1) {
+                const after = s.slice(lastComma + 1);
+                if (after.length <= 2 && s.indexOf(',') === lastComma) {
+                    s = s.replace(',', '.');
+                } else {
+                    s = s.replace(/,/g, '');
+                }
+            } else if (lastDot !== -1) {
+                // Si tiene múltiples puntos o exacto formato miles (ej: 45.000 o 1.250.000)
+                if (/^\d{1,3}(?:\.\d{3})+$/.test(s)) {
+                    s = s.replace(/\./g, '');
+                }
+            }
+
+            const n = parseFloat(s);
+            return isFinite(n) ? n : 0;
+        };
+
+        /**
+         * Determina si una línea/descripción es un encabezado administrativo o dato fiscal (nunca un producto)
+         */
+        window._esLineaAdministrativaOrden = function(textoLinea) {
+            const s = String(textoLinea || '').trim();
+            if (!s || s.length < 2) return true;
+            if (/^[JVEGP]\s*-?\s*\d{6,}/i.test(s)) return true; // RIF
+            if (/^\+?\d[\d\s\-()]{6,}$/.test(s)) return true; // Teléfono o número aislado sin producto
+            if (/^(?:orden\s*(?:de\s*compra)?|o\/?c|nro\.?\s*orden|departamento|depto\.?|urgente|prioridad|^(?:sr\.?|sra\.?|srta\.?|ing\.?|lic\.?|dr\.?)\b|atenci[oó]n|solicitante|raz[oó]n\s*social|\brif\b|invers(?:iones)?\s*f\s*&?\s*b\s*parts|f\s*&\s*b\s*parts|se\s+va\s+a\s+comprar|descripci[oó]n|tel[eé]fono|tlf|celular|correo|e-?mail|direcci[oó]n|banco|pago\s*m[oó]vil|cuenta\s*bancaria|transferir|sub[\s-]?total|base\s+imponible|\biva\b|total\b|monto\b|observaci[oó]n|notas?\s*:|fecha\s*:|buenas|hola|saludos|gracias|atentamente|cordialmente)/i.test(s)) {
+                return true;
+            }
+            if (/(?:raz[oó]n\s+social|inversiones\s+fb\s+parts|departamento\s*:|orden\s+de\s+compra\s*:|se\s+va\s+a\s+comprar\s*:|\brif\s*[:\-]|\b(?:pago\s*m[oó]vil|banesco|mercantil|provincial|bnc|bancamiga)\b)/i.test(s)) {
+                return true;
+            }
+            return false;
+        };
+
         window.actualizarTasaModalLeerOrden = function() {
             const selMoneda = document.getElementById('leer-orden-moneda')?.value || 'USD';
             const inputTasa = document.getElementById('leer-orden-tasa');
@@ -10580,7 +10639,7 @@ DATOS DEL REPUESTO:
                     const elEur = document.getElementById('ticker-eur');
                     if (elEur) {
                         const m = elEur.innerText.match(/([0-9.,]+)/);
-                        if (m) tasaEur = parseFloat(m[1].replace(/\./g, '').replace(',', '.'));
+                        if (m) tasaEur = window.parseNumeroOrdenLatino(m[1]);
                     }
                 }
                 inputTasa.value = Number(tasaEur > 0 ? tasaEur : 45.00).toFixed(2);
@@ -10590,7 +10649,7 @@ DATOS DEL REPUESTO:
                     const elUsd = document.getElementById('ticker-usd');
                     if (elUsd) {
                         const m = elUsd.innerText.match(/([0-9.,]+)/);
-                        if (m) tasaUsd = parseFloat(m[1].replace(/\./g, '').replace(',', '.'));
+                        if (m) tasaUsd = window.parseNumeroOrdenLatino(m[1]);
                     }
                 }
                 inputTasa.value = Number(tasaUsd > 0 ? tasaUsd : 42.00).toFixed(2);
@@ -10598,79 +10657,174 @@ DATOS DEL REPUESTO:
         };
 
         /**
-         * Extractor inteligente de respaldo con Expresiones Regulares
-         * Se activa si Puter no responde o no se puede conectar a internet.
+         * Extractor inteligente de respaldo (solo si la IA no está disponible)
+         * Nunca convierte líneas administrativas o metadatos en ítems de compra.
          */
         window.extraerOrdenConRegexFallback = function(texto) {
             const res = {
-                productos: [],
-                monto_bruto_bs: 0,
-                incluye_iva: true,
+                cliente_o_solicitante: null,
+                departamento: null,
+                urgente: false,
+                observaciones: "",
                 orden_compra: "",
-                cliente_detectado: null
+                moneda_detectada: "VES",
+                monto_total_detectado: 0,
+                monto_ya_incluye_iva: true,
+                items: []
             };
 
             if (!texto) return res;
 
-            // 1. Detectar intención de IVA
-            if (/mas\s*iva|\+\s*iva|sin\s*iva|no\s*incluye\s*iva/i.test(texto)) {
-                res.incluye_iva = false;
-            } else if (/iva\s*incluido|con\s*iva|ya\s*incluye/i.test(texto)) {
-                res.incluye_iva = true;
+            // 1. Detectar prioridad urgente e IVA
+            res.urgente = /\burgente\b|prioridad\s*alta/i.test(texto);
+            if (/m[aá]s\s*iva|\+\s*iva|sin\s*iva|no\s*incluye\s*iva/i.test(texto)) {
+                res.monto_ya_incluye_iva = false;
+            } else if (/iva\s*incluido|con\s*iva|ya\s*incluye\s*iva|total\s*a\s*pagar/i.test(texto)) {
+                res.monto_ya_incluye_iva = true;
             }
 
-            // 2. Detectar Orden de Compra (ej: "orden de compra 5420", "OC-1029", "pedido #331")
-            const ocMatch = texto.match(/(?:orden\s*(?:de\s*compra)?|o\/?c|pedido)\s*(?:nro|n°|#)?\s*([a-zA-Z0-9_-]+)/i);
-            if (ocMatch) {
-                res.orden_compra = ocMatch[1];
+            // 2. Metadatos administrativos
+            const ocMatch = texto.match(/(?:orden\s*(?:de\s*compra)?|o\/?c|pedido)\s*(?:nro|n[°º]|#|:)?\s*[:#-]?\s*([a-zA-Z0-9_-]{2,})/i);
+            if (ocMatch && !/^(de|compra|para|el|la)$/i.test(ocMatch[1])) {
+                res.orden_compra = ocMatch[1].trim();
             }
 
-            // 3. Detectar Nombre de Cliente o Empresa
-            const cliMatch = texto.match(/(?:para|cliente|taller|empresa)\s*:\s*([^\n,]+)/i);
-            if (cliMatch) {
-                res.cliente_detectado = cliMatch[1].trim();
-            } else {
-                const cliMatch2 = texto.match(/para\s+([A-Za-z0-9\s.,-]+?)(?:\s*:\s*|\n|$)/i);
-                if (cliMatch2 && cliMatch2[1].length < 60) {
-                    res.cliente_detectado = cliMatch2[1].trim();
+            const depMatch = texto.match(/departamento\s*[:\-]\s*([^\n]+)/i);
+            if (depMatch) {
+                res.departamento = depMatch[1].trim();
+            }
+
+            const solMatch = texto.match(/(?:solicitante|atenci[oó]n|cliente|para|raz[oó]n\s*social)\s*[:\-]\s*([^\n]+)/i)
+                || texto.match(/^\s*(?:sr\.?|sra\.?)\s+([a-záéíóúñ\s]{3,60})$/im);
+            if (solMatch) {
+                const cand = solMatch[1].trim();
+                if (!/inversiones\s+fb\s+parts/i.test(cand)) {
+                    res.cliente_o_solicitante = cand;
                 }
             }
 
-            // 4. Detectar Monto en Bolívares
-            const montoMatch = texto.match(/(?:bs\.?|ves|total|transferir|monto)[\s:]*([0-9]{1,3}(?:\.[0-9]{3})*(?:,[0-9]{1,2})|[0-9]+(?:[.,][0-9]{1,2})?)/i);
-            if (montoMatch) {
-                let rawNum = montoMatch[1].trim();
-                if (rawNum.includes('.') && rawNum.includes(',')) {
-                    rawNum = rawNum.replace(/\./g, '').replace(',', '.');
-                } else if (rawNum.includes(',')) {
-                    rawNum = rawNum.replace(',', '.');
-                }
-                res.monto_bruto_bs = parseFloat(rawNum) || 0;
+            // Capturar líneas SR / Departamento adicionales para observaciones
+            const obsPartes = [];
+            if (res.departamento) obsPartes.push(`Depto: ${res.departamento}`);
+            if (res.urgente) obsPartes.push('URGENTE');
+            const srMatches = [...texto.matchAll(/^\s*(?:sr\.?|sra\.?)\s+([^\n]+)/gim)].map(m => m[0].trim());
+            if (srMatches.length > 0) {
+                obsPartes.push(`Solicita: ${srMatches.join(' / ')}`);
+                if (!res.cliente_o_solicitante) res.cliente_o_solicitante = srMatches[0];
             }
+            if (res.orden_compra) obsPartes.push(`OC: ${res.orden_compra}`);
+            res.observaciones = obsPartes.join(' | ');
 
-            // 5. Detectar Productos línea por línea
+            // 3. Detectar moneda y monto total (VES vs USD vs EUR) evitando teléfonos y RIF
             const lineas = texto.split(/\r?\n/);
-            lineas.forEach(linea => {
-                const limpia = linea.trim().replace(/^[-*•]\s*/, '');
-                if (!limpia) return;
-                if (/^(total|orden|cliente|buenas|hola|transferir|saludos|atentamente|gracias)/i.test(limpia)) return;
+            let montoVES = 0;
+            let montoUSD = 0;
+            let montoEUR = 0;
 
-                // Patrón estándar con número: "1 caucho 750R16", "2x tripa 650R10", "4 amortiguadores"
-                const prodMatch = limpia.match(/^(\d+)\s*(?:x|unid(?:ades?)?|pza(?:s)?)?\s+(.+)$/i);
+            for (const lRaw of lineas) {
+                const l = lRaw.trim();
+                if (!l) continue;
+                // Ignorar líneas puramente fiscales/telefónicas para monto
+                if (/\brif\b|tel[eé]fono|tlf|c[eé]dula/i.test(l) && !/total|monto|pagar|bs|usd|\$/i.test(l)) continue;
+
+                // VES explícito: "Bs. 45.000,50", "Bs 45000", "45.000,50 Bs", "VES 45.000"
+                const mVesPref = l.match(/(?:bs\.?|ves|bol[ií]vares)\s*[:\-]?\s*([0-9]{1,3}(?:\.[0-9]{3})*(?:,[0-9]{1,2})|[0-9]+(?:[.,][0-9]{1,2})?)/i);
+                const mVesSuf = l.match(/([0-9]{1,3}(?:\.[0-9]{3})*(?:,[0-9]{1,2})|[0-9]+(?:[.,][0-9]{1,2})?)\s*(?:bs\.?|ves|bol[ií]vares)\b/i);
+                if (mVesPref) {
+                    const val = window.parseNumeroOrdenLatino(mVesPref[1]);
+                    if (val > montoVES) montoVES = val;
+                } else if (mVesSuf) {
+                    const val = window.parseNumeroOrdenLatino(mVesSuf[1]);
+                    if (val > montoVES) montoVES = val;
+                }
+
+                // USD explícito: "$120,00", "USD 120.50", "120$", "120 USD"
+                const mUsdPref = l.match(/(?:\$|usd)\s*[:\-]?\s*([0-9]{1,3}(?:[.,][0-9]{3})*(?:[.,][0-9]{1,2})?|[0-9]+(?:[.,][0-9]{1,2})?)/i);
+                const mUsdSuf = l.match(/([0-9]+(?:[.,][0-9]{1,2})?)\s*(?:\$|usd|d[oó]lares)\b/i);
+                if (mUsdPref) {
+                    const val = window.parseNumeroOrdenLatino(mUsdPref[1]);
+                    if (val > montoUSD) montoUSD = val;
+                } else if (mUsdSuf) {
+                    const val = window.parseNumeroOrdenLatino(mUsdSuf[1]);
+                    if (val > montoUSD) montoUSD = val;
+                }
+
+                // EUR explícito
+                const mEur = l.match(/(?:€|eur)\s*[:\-]?\s*([0-9]+(?:[.,][0-9]{1,2})?)/i) || l.match(/([0-9]+(?:[.,][0-9]{1,2})?)\s*(?:€|eur|euros)\b/i);
+                if (mEur) {
+                    const val = window.parseNumeroOrdenLatino(mEur[1]);
+                    if (val > montoEUR) montoEUR = val;
+                }
+
+                // Línea de Total/Monto sin símbolo explícito (asume Bs si monto > 1000 o USD si <= 1000? mejor solo si contiene palabra total/monto/pagar/transferir)
+                if (!mVesPref && !mVesSuf && !mUsdPref && !mUsdSuf && !mEur) {
+                    const mTotGen = l.match(/(?:total(?:\s+a\s+pagar|\s+con\s+iva|\s+general)?|monto(?:\s+total)?|a\s+transferir)\s*[:\-]?\s*([0-9]{1,3}(?:\.[0-9]{3})*(?:,[0-9]{1,2})|[0-9]+(?:[.,][0-9]{1,2})?)/i);
+                    if (mTotGen) {
+                        const val = window.parseNumeroOrdenLatino(mTotGen[1]);
+                        if (val > montoVES) montoVES = val;
+                    }
+                }
+            }
+
+            if (montoVES > 0) {
+                res.moneda_detectada = 'VES';
+                res.monto_total_detectado = montoVES;
+            } else if (montoUSD > 0) {
+                res.moneda_detectada = 'USD';
+                res.monto_total_detectado = montoUSD;
+            } else if (montoEUR > 0) {
+                res.moneda_detectada = 'EUR';
+                res.monto_total_detectado = montoEUR;
+            }
+
+            // 4. Detectar productos reales ignorando encabezados y metadatos
+            let enBloqueProductos = false;
+            lineas.forEach(linea => {
+                const limpia = linea.trim().replace(/^[-*•✅✔▪▫]+\s*/, '').trim();
+                if (!limpia) return;
+
+                if (/se\s+va\s+a\s+comprar|productos?\s*:|repuestos?\s*:|art[ií]culos?\s*:|detalle\s*:/i.test(limpia)) {
+                    enBloqueProductos = true;
+                    // Si hay contenido después de ":", extraerlo también si parece producto
+                    const partes = limpia.split(':');
+                    const cola = (partes.slice(1).join(':') || '').trim();
+                    if (cola && !window._esLineaAdministrativaOrden(cola)) {
+                        const mCola = cola.match(/^(\d+)\s*(?:x|unid(?:ades?)?|pza(?:s)?|und\.?)?\s+(.+)$/i);
+                        if (mCola) {
+                            res.items.push({ cantidad: parseInt(mCola[1], 10) || 1, descripcion: mCola[2].trim().toUpperCase(), precio_unitario_original: null });
+                        }
+                    }
+                    return;
+                }
+
+                // Filtrar cualquier etiqueta administrativa / persona / fiscal / total
+                if (window._esLineaAdministrativaOrden(limpia)) return;
+                // Ignorar líneas con formato "ETIQUETA: VALOR" que no inicien con cantidad (ej. "CARGO: DIRECTOR", "BANCO: BANESCO")
+                if (/^[A-ZÁÉÍÓÚÑ\s./]{2,30}:\s*\S+/i.test(limpia) && !/^\d+\s*x?\s+/i.test(limpia)) return;
+
+                // Patrón con cantidad explícita: "2x AMAZON TV 4D STICK" o "2 AMAZON TV 4D STICK"
+                const prodMatch = limpia.match(/^(\d+)\s*(?:x|unid(?:ades?)?|pza(?:s)?|und\.?)?\s+(.+)$/i);
                 if (prodMatch) {
-                    const cant = parseInt(prodMatch[1]) || 1;
-                    let desc = prodMatch[2].replace(/(?:a\s*transferir|total|bs\.?).*$/i, '').trim();
-                    if (desc.length > 2) {
-                        res.productos.push({
+                    const cant = parseInt(prodMatch[1], 10) || 1;
+                    let desc = prodMatch[2]
+                        .replace(/\s*(?:a\s*transferir|total|bs\.?|usd|\$)\s*[:\-]?\s*[0-9.,]*$/i, '')
+                        .trim();
+                    if (desc.length > 2 && !window._esLineaAdministrativaOrden(desc)) {
+                        res.items.push({
                             cantidad: cant,
-                            descripcion: desc.toUpperCase()
+                            descripcion: desc.toUpperCase(),
+                            precio_unitario_original: null
                         });
                     }
-                } else if (limpia.length > 3 && !limpia.includes('Bs') && !limpia.includes('$') && !limpia.includes('transferir')) {
-                    // Línea descriptiva sin cantidad explícita (asume 1)
-                    res.productos.push({
+                    return;
+                }
+
+                // Solo aceptar líneas sin número si estamos dentro del bloque "Se va a comprar:" y no parecen montos ni metadatos
+                if (enBloqueProductos && limpia.length > 3 && !/^[0-9.,\s$€Bs]+$/i.test(limpia)) {
+                    res.items.push({
                         cantidad: 1,
-                        descripcion: limpia.toUpperCase()
+                        descripcion: limpia.toUpperCase(),
+                        precio_unitario_original: null
                     });
                 }
             });
@@ -10679,7 +10833,68 @@ DATOS DEL REPUESTO:
         };
 
         /**
-         * Procesa el texto de la orden con IA (Gemini vía Puter) y calcula divisas
+         * Aplica al formulario de Pedido Manual los ítems y metadatos confirmados por el usuario
+         */
+        window._aplicarOrdenIAAlFormulario = function(resultado) {
+            if (!resultado || !Array.isArray(resultado.prods) || resultado.prods.length === 0) return;
+
+            const container = document.getElementById('pedidos-items-container');
+            if (container) {
+                container.innerHTML = '';
+                resultado.prods.forEach(p => {
+                    const row = document.createElement('div');
+                    row.className = 'pedido-item-row';
+                    row.innerHTML = `
+                        <input type="number" class="ped-item-cant" value="${p.cantidad}" min="1" placeholder="Cant" oninput="calcularTotalPedido()">
+                        <input type="text" class="ped-item-desc" value="${SecuritySanitizer.escapeHtml(p.descripcion)}" placeholder="Descripción del repuesto" style="grid-column: span 3;">
+                        <input type="number" step="0.01" class="ped-item-precio" value="${Number(p.precio || 0).toFixed(2)}" placeholder="Precio" oninput="calcularTotalPedido()">
+                        <button type="button" onclick="this.parentElement.remove(); calcularTotalPedido();" style="background:#d9534f; color:white; border:none; border-radius:4px; cursor:pointer;"><i class="fas fa-times"></i></button>
+                    `;
+                    container.appendChild(row);
+                });
+                window.calcularTotalPedido();
+            }
+
+            if (resultado.clienteNombre) {
+                const inpCli = document.getElementById('client-name');
+                if (inpCli && !inpCli.value) {
+                    inpCli.value = resultado.clienteNombre;
+                }
+                const selCli = document.getElementById('ped-selector-clientes');
+                if (selCli) {
+                    for (let i = 0; i < selCli.options.length; i++) {
+                        if (selCli.options[i].text.toLowerCase().includes(resultado.clienteNombre.toLowerCase())) {
+                            selCli.selectedIndex = i;
+                            if (window.seleccionarClientePedido) window.seleccionarClientePedido();
+                            break;
+                        }
+                    }
+                }
+            }
+
+            if (resultado.ordenCompra) {
+                const inpTrack = document.getElementById('tracking-info');
+                if (inpTrack && !inpTrack.value) {
+                    inpTrack.value = `OC-${resultado.ordenCompra}`;
+                }
+            }
+
+            if (resultado.observacionesCompletas) {
+                const inpObs = document.getElementById('ped-observaciones');
+                if (inpObs) {
+                    inpObs.value = SecuritySanitizer.cleanText(resultado.observacionesCompletas, 400);
+                }
+                const inpRutaMot = document.getElementById('ped-ruta-mot');
+                if (inpRutaMot && !inpRutaMot.value) {
+                    inpRutaMot.value = SecuritySanitizer.cleanText(resultado.observacionesCompletas, 300);
+                }
+            }
+
+            window.cerrarModalLeerOrdenIA();
+        };
+
+        /**
+         * Procesa el texto de la orden con IA estricta (JSON) y confirma antes de cargar
          */
         window.procesarOrdenTextoConIA = async function() {
             const txtArea = document.getElementById('leer-orden-texto');
@@ -10714,195 +10929,325 @@ DATOS DEL REPUESTO:
                 statusDiv.style.background = '#eef3f0';
                 statusDiv.style.border = '1px solid #c3e6cb';
                 statusDiv.style.color = '#155724';
-                statusDiv.innerHTML = '<i class="fas fa-robot fa-spin"></i> Consultando a la IA y extrayendo repuestos...';
+                statusDiv.innerHTML = '<i class="fas fa-robot fa-spin"></i> Consultando a la IA y extrayendo únicamente productos reales...';
             }
 
-            let parsedData = null;
-
-            // 1. Invocación a Gemini a través de Puter.js
-            if (typeof puter !== 'undefined' && puter.ai) {
-                try {
-                    const promptTexto = `Eres un asistente de ERP contable y financiero de "Inversiones FB Parts, C.A.".
-Extrae la información de este pedido o mensaje desordenado de WhatsApp/correo.
-
-TEXTO DEL CLIENTE:
-"""
-${texto}
-"""
-
-INSTRUCCIONES OBLIGATORIAS:
-Devuelve ÚNICAMENTE un objeto JSON estricto sin bloques de texto explicativos ni comentarios fuera del JSON, con esta estructura exacta:
+            const promptSistema = `Eres el motor de extracción de órdenes de compra de "Inversiones FB Parts, C.A.".
+Devuelve ÚNICAMENTE un objeto JSON válido (sin markdown ni texto adicional) con esta estructura exacta:
 {
-  "productos": [
-    { "cantidad": 1, "descripcion": "NOMBRE DEL REPUESTO EN MAYÚSCULAS" }
-  ],
-  "monto_bruto_bs": 486420.80,
-  "incluye_iva": true,
-  "orden_compra": "NRO_ORDEN_O_VACIO",
-  "cliente_detectado": "NOMBRE_CLIENTE_O_NULL"
+  "cliente_o_solicitante": "string o null",
+  "departamento": "string o null",
+  "urgente": true,
+  "observaciones": "string con metadatos útiles",
+  "moneda_detectada": "VES",
+  "monto_total_detectado": 0,
+  "monto_ya_incluye_iva": true,
+  "items": [
+    {
+      "cantidad": 2,
+      "descripcion": "AMAZON TV 4D STICK",
+      "precio_unitario_original": null
+    }
+  ]
 }
 
-REGLAS DE EXTRACCIÓN:
-- "productos": array con cada pieza o repuesto y su cantidad entera (>= 1).
-- "monto_bruto_bs": número en Bolívares (float), eliminando puntos de miles y comas decimales. Si no hay monto en Bs, coloca 0.
-- "incluye_iva": boolean (true si dice 'con iva', 'iva incluido', 'ya incluye iva'; false si dice 'mas iva', 'sin iva', o si no se especifica).
-- "orden_compra": string con el código u orden de compra si se encuentra.
-- "cliente_detectado": string con el nombre del cliente/taller/empresa si se encuentra.`;
+REGLAS OBLIGATORIAS:
+1. SOLO incluir en "items" productos, repuestos o servicios reales que se van a comprar/facturar.
+2. IGNORAR siempre como items (mover a "observaciones", "departamento", "cliente_o_solicitante" o "urgente"):
+   - Encabezados ("Orden de Compra:", "Se va a comprar:", "Descripción:")
+   - Departamentos ("Departamento: PRESIDENCIA")
+   - Niveles de prioridad ("URGENTE")
+   - Nombres de personas o solicitantes ("SR JAIME GONZALO", "SR MARIAN HERNANDEZ", "Atención:")
+   - Datos fiscales propios o del cliente ("Razón Social: INVERSIONES FB PARTS C.A", "RIF", "Dirección", "Teléfono", "Correo")
+   - Datos de pago/bancos y textos de totales ("Sub-total", "IVA", "Total", "Monto").
+3. Detecta montos en formato venezolano ("1.250.500,00", "Bs 45.000,50", "45000 Bs", "$120,00", "USD 120.50") en cualquier línea. Devuelve "monto_total_detectado" como float limpio y "moneda_detectada" exactamente como "VES", "USD" o "EUR".
+4. Si el texto indica total a pagar, "con IVA", "IVA incluido", o contexto de orden con impuesto incluido, pon "monto_ya_incluye_iva": true. Si dice "más IVA" o "sin IVA", pon false.`;
 
+            const promptUsuario = `TEXTO DE LA ORDEN / WHATSAPP:\n"""\n${texto}\n"""`;
+
+            const parsearRespuestaIAOrden = (rawInput) => {
+                let raw = '';
+                if (typeof rawInput === 'string') raw = rawInput;
+                else if (rawInput?.message?.content) {
+                    const c = rawInput.message.content;
+                    raw = Array.isArray(c) ? c.map(b => b.text || b).join('') : String(c);
+                } else if (rawInput?.text) raw = String(rawInput.text);
+                if (!raw) return null;
+                const clean = raw.replace(/```(?:json)?/gi, '').replace(/```/g, '').trim();
+                const first = clean.indexOf('{');
+                const last = clean.lastIndexOf('}');
+                if (first === -1 || last <= first) return null;
+                const obj = JSON.parse(clean.slice(first, last + 1));
+                if (!obj || typeof obj !== 'object') return null;
+                // Soportar compatibilidad con "items" o "productos"
+                const rawItems = Array.isArray(obj.items) ? obj.items : (Array.isArray(obj.productos) ? obj.productos : []);
+                obj.items = rawItems.filter(it => {
+                    const d = String(it?.descripcion || '').trim();
+                    return d.length > 1 && !window._esLineaAdministrativaOrden(d);
+                });
+                return obj;
+            };
+
+            let parsedData = null;
+            let origenAnalisis = 'ia';
+            let errorAPI = '';
+
+            // 1A. Puter.js (Gemini 2.0 Flash -> modelo por defecto)
+            if (typeof puter !== 'undefined' && puter.ai && typeof puter.ai.chat === 'function') {
+                try {
+                    const fullPrompt = `${promptSistema}\n\n${promptUsuario}`;
                     let respuesta;
                     try {
-                        respuesta = await puter.ai.chat(promptTexto, { model: 'gemini-2.0-flash' });
+                        respuesta = await puter.ai.chat(fullPrompt, { model: 'gemini-2.0-flash' });
                     } catch (eModel) {
-                        respuesta = await puter.ai.chat(promptTexto);
+                        respuesta = await puter.ai.chat(fullPrompt);
                     }
-
-                    let rawContent = '';
-                    if (typeof respuesta === 'string') {
-                        rawContent = respuesta;
-                    } else if (respuesta?.message?.content) {
-                        const c = respuesta.message.content;
-                        rawContent = Array.isArray(c) ? c.map(b => b.text || b).join('') : String(c);
-                    } else if (respuesta?.text) {
-                        rawContent = String(respuesta.text);
+                    parsedData = parsearRespuestaIAOrden(respuesta);
+                    if (!parsedData || !parsedData.items || parsedData.items.length === 0) {
+                        errorAPI = 'Puter IA devolvió un JSON sin ítems válidos.';
+                        parsedData = null;
                     }
-
-                    // Extraer bloque JSON
-                    const jsonMatch = rawContent.match(/\{[\s\S]*\}/);
-                    if (jsonMatch) {
-                        parsedData = JSON.parse(jsonMatch[0]);
-                    }
-                } catch (errAI) {
-                    console.warn("Fallo en llamada IA Puter, activando extractor de respaldo regex:", errAI);
+                } catch (errPuter) {
+                    errorAPI = errPuter?.message || String(errPuter || 'Error de conexión con Puter IA');
+                    console.warn('Fallo Puter IA en importador de órdenes:', errPuter);
                 }
+            } else {
+                errorAPI = 'Servicio Puter IA no disponible en esta sesión.';
             }
 
-            // 2. Fallback inteligente con Regex si la IA no respondió o falló la respuesta
-            if (!parsedData || !Array.isArray(parsedData.productos) || parsedData.productos.length === 0) {
-                parsedData = window.extraerOrdenConRegexFallback(texto);
-            }
-
-            // Validar que se hayan obtenido productos
-            if (!parsedData || !Array.isArray(parsedData.productos) || parsedData.productos.length === 0) {
-                if (statusDiv) {
-                    statusDiv.style.background = '#fef2f2';
-                    statusDiv.style.border = '1px solid #fecaca';
-                    statusDiv.style.color = '#b91c1c';
-                    statusDiv.innerHTML = '<i class="fas fa-exclamation-triangle"></i> No se pudieron identificar productos en el texto. Separa cada producto en una línea (Ej: 1 repuesto X).';
-                }
-                if (btn) {
-                    btn.disabled = false;
-                    btn.innerHTML = '<i class="fas fa-brain"></i> Analizar y Calcular con IA';
-                }
-                return;
-            }
-
-            // 3. Cálculos Financieros: Descuento de IVA y Conversión Cambiaria a Tasa BCV
-            if (typeof parsedData.incluye_iva === 'boolean' && checkIva) {
-                checkIva.checked = parsedData.incluye_iva;
-            }
-
-            const aplicaIVA = checkIva ? checkIva.checked : true;
-            const montoBrutoBs = parseFloat(parsedData.monto_bruto_bs) || 0;
-            const montoNetoBs = (aplicaIVA && montoBrutoBs > 0) ? (montoBrutoBs / 1.16) : montoBrutoBs;
-            const tasaAplicada = Math.max(0.01, parseFloat(inputTasa?.value) || 1);
-            const totalDivisa = tasaAplicada > 0 ? (montoNetoBs / tasaAplicada) : 0;
-            const totalDivisaRedondeado = Math.round(totalDivisa * 100) / 100;
-
-            // Distribuir el total neto en divisas entre los productos extraídos
-            const prods = parsedData.productos;
-            const totalUnidades = prods.reduce((sum, p) => sum + (parseInt(p.cantidad) || 1), 0);
-            const precioBaseUnitario = totalUnidades > 0 ? (totalDivisaRedondeado / totalUnidades) : 0;
-
-            let sumaAcumulada = 0;
-            prods.forEach((p, idx) => {
-                p.cantidad = parseInt(p.cantidad) || 1;
-                p.descripcion = String(p.descripcion || 'REPUESTO').toUpperCase().trim();
-                if (idx === prods.length - 1) {
-                    const restante = totalDivisaRedondeado - sumaAcumulada;
-                    p.precio = Math.max(0, Math.round((restante / p.cantidad) * 100) / 100);
-                } else {
-                    p.precio = Math.round(precioBaseUnitario * 100) / 100;
-                    sumaAcumulada += (p.cantidad * p.precio);
-                }
-            });
-
-            // 4. Inyectar filas en el contenedor dinámico del formulario de pedidos (#pedidos-items-container)
-            const container = document.getElementById('pedidos-items-container');
-            if (container) {
-                container.innerHTML = ''; // Limpiar filas vacías previas
-                prods.forEach(p => {
-                    const row = document.createElement('div');
-                    row.className = 'pedido-item-row';
-                    row.innerHTML = `
-                        <input type="number" class="ped-item-cant" value="${p.cantidad}" min="1" placeholder="Cant" oninput="calcularTotalPedido()">
-                        <input type="text" class="ped-item-desc" value="${SecuritySanitizer.escapeHtml(p.descripcion)}" placeholder="Descripción del repuesto" style="grid-column: span 3;">
-                        <input type="number" step="0.01" class="ped-item-precio" value="${p.precio.toFixed(2)}" placeholder="Precio" oninput="calcularTotalPedido()">
-                        <button type="button" onclick="this.parentElement.remove(); calcularTotalPedido();" style="background:#d9534f; color:white; border:none; border-radius:4px; cursor:pointer;"><i class="fas fa-times"></i></button>
-                    `;
-                    container.appendChild(row);
-                });
-                window.calcularTotalPedido();
-            }
-
-            // 5. Inyectar Nombre de Cliente y Orden si fueron detectados
-            if (parsedData.cliente_detectado) {
-                const inpCli = document.getElementById('client-name');
-                if (inpCli && !inpCli.value) {
-                    inpCli.value = parsedData.cliente_detectado;
-                }
-                const selCli = document.getElementById('ped-selector-clientes');
-                if (selCli) {
-                    for (let i = 0; i < selCli.options.length; i++) {
-                        if (selCli.options[i].text.toLowerCase().includes(parsedData.cliente_detectado.toLowerCase())) {
-                            selCli.selectedIndex = i;
-                            if (window.seleccionarClientePedido) window.seleccionarClientePedido();
-                            break;
+            // 1B. Respaldo directo con Gemini API REST si hay API Key guardada
+            if (!parsedData) {
+                const geminiKey = window.obtenerApiKeyGemini ? window.obtenerApiKeyGemini(false) : '';
+                if (geminiKey) {
+                    try {
+                        const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${geminiKey}`;
+                        const gResp = await fetch(url, {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                                systemInstruction: { parts: [{ text: promptSistema }] },
+                                contents: [{ parts: [{ text: promptUsuario }] }],
+                                generationConfig: {
+                                    temperature: 0.1,
+                                    responseMimeType: 'application/json'
+                                }
+                            })
+                        });
+                        if (gResp.ok) {
+                            const gJson = await gResp.json();
+                            const rawText = gJson?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+                            const candidate = parsearRespuestaIAOrden(rawText);
+                            if (candidate && candidate.items && candidate.items.length > 0) {
+                                parsedData = candidate;
+                                origenAnalisis = 'ia';
+                                errorAPI = '';
+                            } else {
+                                errorAPI = 'Gemini API no identificó productos válidos.';
+                            }
+                        } else {
+                            errorAPI = `Gemini API HTTP ${gResp.status}`;
                         }
+                    } catch (errGem) {
+                        errorAPI = errGem?.message || 'Error de red consultando Gemini API';
                     }
                 }
             }
 
-            if (parsedData.orden_compra) {
-                const inpTrack = document.getElementById('tracking-info');
-                if (inpTrack && !inpTrack.value) {
-                    inpTrack.value = `OC-${parsedData.orden_compra}`;
+            // 2. Respaldo inteligente local si falló la IA (nunca convierte líneas basura en ítems)
+            if (!parsedData) {
+                origenAnalisis = 'fallback_local';
+                const fb = window.extraerOrdenConRegexFallback(texto);
+                if (fb && Array.isArray(fb.items) && fb.items.length > 0) {
+                    parsedData = fb;
                 }
             }
-
-            // Cerrar el modal
-            window.cerrarModalLeerOrdenIA();
 
             if (btn) {
                 btn.disabled = false;
                 btn.innerHTML = '<i class="fas fa-brain"></i> Analizar y Calcular con IA';
             }
 
-            // Feedback al usuario con resumen financiero
+            // Si ni IA ni respaldo inteligente detectaron productos reales, informar claramente
+            if (!parsedData || !Array.isArray(parsedData.items) || parsedData.items.length === 0) {
+                if (statusDiv) {
+                    statusDiv.style.display = 'block';
+                    statusDiv.style.background = '#fef2f2';
+                    statusDiv.style.border = '1px solid #fecaca';
+                    statusDiv.style.color = '#b91c1c';
+                    statusDiv.innerHTML = `<i class="fas fa-exclamation-triangle"></i> <strong>No se pudieron extraer productos reales.</strong>${errorAPI ? `<br><small>Detalle IA: ${SecuritySanitizer.escapeHtml(errorAPI)}</small>` : ''}<br><small>Verifica que la orden incluya cantidad y nombre del producto (ej: <code>2x AMAZON TV 4D STICK</code>).</small>`;
+                }
+                return;
+            }
+
+            // 3. Cálculo financiero exacto (VES vs USD vs EUR + IVA ÷ 1.16)
+            const monedaDetectadaRaw = String(parsedData.moneda_detectada || 'VES').toUpperCase().trim();
+            const monedaDetectada = (monedaDetectadaRaw === 'USD' || monedaDetectadaRaw === 'EUR' || monedaDetectadaRaw === 'VES')
+                ? monedaDetectadaRaw
+                : 'VES';
+
+            if (parsedData.monto_ya_incluye_iva === false && checkIva) {
+                checkIva.checked = false;
+            }
+
+            const aplicaIVA = checkIva ? checkIva.checked : true;
+            const tasaParseada = window.parseNumeroOrdenLatino(inputTasa?.value);
+            const tasaAplicar = Math.max(0.01, tasaParseada || window.tasaVivaBCV || window._ultimoUsdBcv || 1);
+            const montoTotalDetectado = window.parseNumeroOrdenLatino(parsedData.monto_total_detectado);
+
+            let montoBrutoBs = 0;
+            let montoNetoBs = 0;
+            let montoBrutoDivisa = 0;
+            let totalNetoUSD = 0;
+
+            if (monedaDetectada === 'USD') {
+                montoBrutoDivisa = montoTotalDetectado;
+                totalNetoUSD = (aplicaIVA && montoBrutoDivisa > 0) ? (montoBrutoDivisa / 1.16) : montoBrutoDivisa;
+                montoBrutoBs = montoBrutoDivisa * tasaAplicar;
+                montoNetoBs = totalNetoUSD * tasaAplicar;
+            } else if (monedaDetectada === 'EUR') {
+                montoBrutoDivisa = montoTotalDetectado;
+                const netoEUR = (aplicaIVA && montoBrutoDivisa > 0) ? (montoBrutoDivisa / 1.16) : montoBrutoDivisa;
+                // Si el selector del modal está en EUR con tasa Bs/EUR o tasa Bs/USD
+                const tasaUsdRef = window.tasaVivaBCV || window._ultimoUsdBcv || tasaAplicar;
+                const eurRate = (monedaBase === 'EUR' && tasaAplicar > 1 && tasaUsdRef > 1)
+                    ? (tasaAplicar / tasaUsdRef)
+                    : (window.tasaVivaEUR && tasaUsdRef > 1 ? (window.tasaVivaEUR / tasaUsdRef) : 1.08);
+                totalNetoUSD = netoEUR * eurRate;
+                montoBrutoBs = montoBrutoDivisa * (monedaBase === 'EUR' ? tasaAplicar : (window.tasaVivaEUR || tasaAplicar));
+                montoNetoBs = netoEUR * (monedaBase === 'EUR' ? tasaAplicar : (window.tasaVivaEUR || tasaAplicar));
+            } else {
+                // VES (Bolívares)
+                montoBrutoBs = montoTotalDetectado;
+                montoNetoBs = (aplicaIVA && montoBrutoBs > 0) ? (montoBrutoBs / 1.16) : montoBrutoBs;
+                totalNetoUSD = tasaAplicar > 0 ? (montoNetoBs / tasaAplicar) : 0;
+                montoBrutoDivisa = tasaAplicar > 0 ? (montoBrutoBs / tasaAplicar) : 0;
+            }
+
+            const totalNetoUSDRedondeado = Math.round(totalNetoUSD * 100) / 100;
+
+            // Distribuir precio unitario neto en USD
+            const prods = parsedData.items.map(item => ({
+                cantidad: Math.max(1, parseInt(item.cantidad, 10) || 1),
+                descripcion: String(item.descripcion || 'REPUESTO').toUpperCase().trim(),
+                precioOriginal: window.parseNumeroOrdenLatino(item.precio_unitario_original),
+                precio: 0
+            }));
+
+            const tienenPreciosIndividuales = prods.every(p => p.precioOriginal > 0);
+            if (tienenPreciosIndividuales) {
+                prods.forEach(p => {
+                    const puSinIva = aplicaIVA ? (p.precioOriginal / 1.16) : p.precioOriginal;
+                    let puUSD = puSinIva;
+                    if (monedaDetectada === 'VES') puUSD = puSinIva / tasaAplicar;
+                    else if (monedaDetectada === 'EUR') puUSD = puSinIva * 1.08;
+                    p.precio = Math.max(0, Math.round(puUSD * 100) / 100);
+                });
+            } else {
+                const totalUnidades = prods.reduce((sum, p) => sum + p.cantidad, 0);
+                const precioUnitarioNetoUSD = totalUnidades > 0 ? (totalNetoUSDRedondeado / totalUnidades) : 0;
+                let sumaAcumulada = 0;
+                prods.forEach((p, idx) => {
+                    if (idx === prods.length - 1 && prods.length > 1) {
+                        const restante = totalNetoUSDRedondeado - sumaAcumulada;
+                        p.precio = Math.max(0, Math.round((restante / p.cantidad) * 100) / 100);
+                    } else {
+                        p.precio = Math.max(0, Math.round(precioUnitarioNetoUSD * 100) / 100);
+                        sumaAcumulada += (p.cantidad * p.precio);
+                    }
+                });
+            }
+
+            const totalCalculadoFinalUSD = prods.reduce((sum, p) => sum + (p.cantidad * p.precio), 0);
+
+            // Construir metadatos informativos ignorados como ítems
+            const metaPartes = [];
+            if (parsedData.departamento) metaPartes.push(`Depto: ${parsedData.departamento}`);
+            if (parsedData.cliente_o_solicitante) metaPartes.push(`Solicitante: ${parsedData.cliente_o_solicitante}`);
+            if (parsedData.urgente) metaPartes.push('PRIORIDAD: URGENTE');
+            if (parsedData.observaciones && !metaPartes.some(m => m.includes(parsedData.observaciones))) {
+                metaPartes.push(parsedData.observaciones);
+            }
+            const observacionesCompletas = metaPartes.join(' | ');
+
+            const ocDetectada = parsedData.orden_compra || (texto.match(/(?:orden\s*(?:de\s*compra)?|o\/?c)\s*[:#-]?\s*([a-zA-Z0-9_-]{2,})/i)?.[1] || '');
+            const clienteNombre = (parsedData.cliente_o_solicitante && !/inversiones\s+fb\s+parts/i.test(parsedData.cliente_o_solicitante))
+                ? String(parsedData.cliente_o_solicitante).trim()
+                : '';
+
+            if (statusDiv) statusDiv.style.display = 'none';
+
+            // 4. Confirmación obligatoria antes de inyectar al pedido
+            const badgeOrigen = origenAnalisis === 'ia'
+                ? `<span style="display:inline-flex; align-items:center; gap:5px; background:#dcfce7; color:#166534; padding:3px 9px; border-radius:999px; font-size:11px; font-weight:700;">✨ Extraído con Gemini IA</span>`
+                : `<span style="display:inline-flex; align-items:center; gap:5px; background:#fef3c7; color:#92400e; padding:3px 9px; border-radius:999px; font-size:11px; font-weight:700;">⚙️ Extracción Inteligente Local${errorAPI ? ' (IA sin respuesta)' : ''}</span>`;
+
+            const datosIgnoradosHtml = [
+                parsedData.departamento ? `<div><strong>Departamento:</strong> ${SecuritySanitizer.escapeHtml(parsedData.departamento)}</div>` : '',
+                parsedData.cliente_o_solicitante ? `<div><strong>Solicitante / Cliente:</strong> ${SecuritySanitizer.escapeHtml(parsedData.cliente_o_solicitante)}</div>` : '',
+                parsedData.urgente ? `<div><strong>Prioridad:</strong> <span style="color:#dc2626; font-weight:700;">URGENTE</span></div>` : '',
+                parsedData.observaciones ? `<div><strong>Observaciones:</strong> ${SecuritySanitizer.escapeHtml(parsedData.observaciones)}</div>` : ''
+            ].filter(Boolean).join('');
+
+            const fmtVe = (num) => Number(num || 0).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+            const brutoLabel = monedaDetectada === 'USD'
+                ? `$${totalBrutoUSDHtml(montoBrutoDivisa)} USD (Ref. Bs. ${fmtVe(montoBrutoBs)})`
+                : `Bs. ${fmtVe(montoBrutoBs)}`;
+            function totalBrutoUSDHtml(v) { return Number(v || 0).toFixed(2); }
+
             const resumenHTML = `
-                <div style="text-align: left; font-size: 13px; color: #374151; font-family: sans-serif;">
-                    <p style="margin-bottom: 8px;"><strong>${prods.length} repuestos</strong> cargados en el formulario de pedido:</p>
-                    <ul style="padding-left: 20px; margin-bottom: 12px; max-height: 140px; overflow-y: auto;">
-                        ${prods.map(p => `<li><b>${p.cantidad}x</b> ${SecuritySanitizer.escapeHtml(p.descripcion)} &rarr; $${p.precio.toFixed(2)} c/u</li>`).join('')}
+                <div style="text-align: left; font-size: 13px; color: #374151; font-family: sans-serif; line-height: 1.45;">
+                    <div style="margin-bottom: 10px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px;">
+                        ${badgeOrigen}
+                        <span style="font-size: 11px; color: #475569; font-weight: 700;">Moneda: ${monedaDetectada} • Tasa: Bs. ${tasaAplicar.toFixed(2)}</span>
+                    </div>
+
+                    <div style="font-weight: 700; color: #1e293b; margin-bottom: 6px;">Productos reales detectados (${prods.length}):</div>
+                    <ul style="padding: 8px 12px 8px 24px; margin: 0 0 12px 0; max-height: 140px; overflow-y: auto; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px;">
+                        ${prods.map(p => `<li style="margin-bottom:4px;"><b>${p.cantidad}x</b> ${SecuritySanitizer.escapeHtml(p.descripcion)} &rarr; <strong style="color:#385723;">$${p.precio.toFixed(2)} c/u</strong></li>`).join('')}
                     </ul>
-                    <hr style="margin: 8px 0; border: none; border-top: 1px dashed #cbd5e1;">
-                    <p style="margin: 4px 0;">Monto Bruto: <b>Bs. ${Number(montoBrutoBs).toLocaleString('es-VE', {minimumFractionDigits: 2})}</b></p>
-                    ${aplicaIVA ? `<p style="margin: 4px 0; color: #15803d;">Neto sin IVA (-16%): <b>Bs. ${Number(montoNetoBs).toLocaleString('es-VE', {minimumFractionDigits: 2})}</b></p>` : ''}
-                    <p style="margin: 6px 0 0 0; font-size: 15px; color: #385723; font-weight: bold;">
-                        Total Pedido (${monedaBase}): $${totalDivisaRedondeado.toFixed(2)} <span style="font-size: 11.5px; font-weight: normal; color: #64748b;">(Tasa Bs. ${tasaAplicada.toFixed(2)})</span>
-                    </p>
+
+                    <div style="background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 8px; padding: 10px 12px; margin-bottom: 10px;">
+                        <div style="font-size: 12px; color: #334155;">Monto Bruto Detectado: <b>${brutoLabel}</b></div>
+                        ${aplicaIVA ? `<div style="font-size: 12px; color: #15803d; margin-top: 2px;">Base sin IVA (&divide; 1.16): <b>${monedaDetectada === 'USD' ? '$' + totalNetoUSDRedondeado.toFixed(2) + ' USD' : 'Bs. ' + fmtVe(montoNetoBs)}</b></div>` : `<div style="font-size: 12px; color: #64748b; margin-top: 2px;">Sin descuento de IVA aplicado</div>`}
+                        <div style="font-size: 15px; color: #385723; font-weight: 800; margin-top: 6px; border-top: 1px dashed #86efac; padding-top: 6px;">
+                            Total Neto USD a Cargar: $${totalCalculadoFinalUSD.toFixed(2)}
+                        </div>
+                    </div>
+
+                    ${datosIgnoradosHtml ? `
+                    <div style="background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 8px; padding: 8px 10px; font-size: 11.5px; color: #475569;">
+                        <div style="font-weight: 700; color: #334155; margin-bottom: 3px;">Metadatos movidos a Observaciones (ignorados como ítems):</div>
+                        ${datosIgnoradosHtml}
+                    </div>` : ''}
                 </div>
             `;
 
+            const payloadCarga = {
+                prods,
+                clienteNombre,
+                ordenCompra: ocDetectada,
+                observacionesCompletas
+            };
+
             if (typeof Swal !== 'undefined') {
-                Swal.fire({
+                const confirmRes = await Swal.fire({
                     icon: 'success',
-                    title: '¡Orden Importada y Calculada!',
+                    title: '¡Orden Analizada!',
                     html: resumenHTML,
+                    showCancelButton: true,
                     confirmButtonColor: '#385723',
-                    confirmButtonText: 'Aceptar'
+                    cancelButtonColor: '#64748b',
+                    confirmButtonText: 'Confirmar y Cargar',
+                    cancelButtonText: 'Cancelar'
                 });
+                if (confirmRes.isConfirmed) {
+                    window._aplicarOrdenIAAlFormulario(payloadCarga);
+                }
             } else {
-                alert(`¡Orden Importada! Total ${monedaBase}: $${totalDivisaRedondeado.toFixed(2)}`);
+                const resumenTexto = prods.map(p => `${p.cantidad}x ${p.descripcion} -> $${p.precio.toFixed(2)} c/u`).join('\n');
+                if (confirm(`¡Orden Analizada!\n\n${resumenTexto}\n\nTotal Neto USD: $${totalCalculadoFinalUSD.toFixed(2)}\n\n¿Confirmar y cargar al formulario?`)) {
+                    window._aplicarOrdenIAAlFormulario(payloadCarga);
+                }
             }
         };
 
