@@ -88,18 +88,19 @@
     }
 
     html {
-        background: #385723 !important;
         background-color: #385723 !important;
-        height: 100% !important;
+        background-image: linear-gradient(to bottom, #385723 0%, #385723 35%, #ffffff 35%, #ffffff 100%) !important;
+        background-attachment: fixed !important;
     }
 
     body {
         -webkit-tap-highlight-color: transparent;
         overscroll-behavior-y: none !important;
-        height: 100% !important;
-        min-height: 100% !important;
-        background: #385723 !important;
-        background-color: #385723 !important;
+        height: auto !important;
+        min-height: 100lvh !important;
+        min-height: -webkit-fill-available !important;
+        background-color: #eef3f0 !important;
+        background-image: none !important;
     }
 
     #ios-status-bar-shield {
@@ -379,7 +380,7 @@
         z-index: 995 !important;
     }
 
-    /* --- F) Bottom Tab Bar Fija Estilo iOS (pegada al borde físico inferior) --- */
+    /* --- F) Bottom Tab Bar Fija Estilo iOS (pegada al borde físico inferior con sello blanco ::after) --- */
     #mobile-bottom-nav {
         display: flex !important;
         position: fixed !important;
@@ -391,6 +392,7 @@
         min-height: 58px !important;
         padding-bottom: var(--safe-bottom) !important;
         background: #ffffff !important;
+        background-color: #ffffff !important;
         backdrop-filter: none !important;
         -webkit-backdrop-filter: none !important;
         border-top: 1px solid var(--border-soft) !important;
@@ -398,6 +400,18 @@
         box-shadow: 0 -3px 15px rgba(0, 0, 0, 0.06) !important;
         align-items: center !important;
         justify-content: space-around !important;
+        overflow: visible !important;
+    }
+
+    #mobile-bottom-nav::after {
+        content: "";
+        position: absolute;
+        left: 0;
+        right: 0;
+        top: 100%;
+        height: 120px;
+        background-color: #ffffff;
+        pointer-events: none;
     }
 
     .bottom-nav-item {
@@ -478,6 +492,7 @@
         height: auto !important;
         max-height: none !important;
         background: #ffffff !important;
+        background-color: #ffffff !important;
         border-radius: 0 !important;
         z-index: 99998 !important;
         box-shadow: none !important;
@@ -485,8 +500,19 @@
         transition: transform 0.28s cubic-bezier(0.16, 1, 0.3, 1) !important;
         padding-top: calc(var(--safe-top) + 34px) !important;
         padding-bottom: max(16px, var(--safe-bottom)) !important;
-        overflow: hidden !important;
+        overflow: visible !important;
         overscroll-behavior: contain !important;
+    }
+
+    #mobile-modules-drawer::after {
+        content: "";
+        position: absolute;
+        left: 0;
+        right: 0;
+        top: 100%;
+        height: 120px;
+        background-color: #ffffff;
+        pointer-events: none;
     }
 
     #mobile-modules-drawer.open {
@@ -805,6 +831,7 @@
         backdrop-filter: none !important;
         -webkit-backdrop-filter: none !important;
         filter: none !important;
+        overflow: visible !important;
         overscroll-behavior: contain !important;
     }
     #modal-visor-documento #visor-doc-topbar {
@@ -831,11 +858,24 @@
         -webkit-overflow-scrolling: touch !important;
     }
     #modal-visor-documento #visor-doc-bottombar {
+        position: relative !important;
+        bottom: 0 !important;
         background: #ffffff !important;
+        background-color: #ffffff !important;
         padding: 12px max(14px, var(--safe-right)) max(12px, var(--safe-bottom)) max(14px, var(--safe-left)) !important;
         backdrop-filter: none !important;
         -webkit-backdrop-filter: none !important;
         filter: none !important;
+    }
+    #modal-visor-documento #visor-doc-bottombar::after {
+        content: "";
+        position: absolute;
+        left: 0;
+        right: 0;
+        top: 100%;
+        height: 120px;
+        background-color: #ffffff;
+        pointer-events: none;
     }
     #modal-visor-documento #visor-doc-bottombar button {
         min-height: 44px !important;
