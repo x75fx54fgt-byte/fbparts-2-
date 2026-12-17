@@ -38,7 +38,8 @@
 #sidebar-backdrop,
 #btn-toggle-bcv-mobile,
 #mobile-modules-drawer-backdrop,
-#mobile-modules-drawer {
+#mobile-modules-drawer,
+#ios-status-bar-shield {
     display: none;
 }
 
@@ -72,16 +73,28 @@
     }
 
     html {
-        background: #eef3f0 !important;
-        background-color: #eef3f0 !important;
+        background: #385723 !important;
+        background-color: #385723 !important;
     }
 
     body {
         -webkit-tap-highlight-color: transparent;
-        overscroll-behavior-y: none;
-        min-height: 100%;
+        overscroll-behavior-y: none !important;
+        min-height: 100dvh !important;
         background: #eef3f0 !important;
         background-color: #eef3f0 !important;
+    }
+
+    #ios-status-bar-shield {
+        display: block !important;
+        position: fixed !important;
+        top: 0 !important;
+        left: 0 !important;
+        right: 0 !important;
+        height: var(--safe-top) !important;
+        background-color: #385723 !important;
+        z-index: 99999 !important;
+        pointer-events: none !important;
     }
 
     #app-wrapper,
@@ -98,10 +111,10 @@
         left: 0 !important;
         right: 0 !important;
         width: 100% !important;
-        height: calc(84px + var(--safe-top)) !important;
-        min-height: calc(84px + var(--safe-top)) !important;
-        max-height: calc(84px + var(--safe-top)) !important;
-        padding-top: calc(var(--safe-top) + 34px) !important;
+        height: calc(78px + var(--safe-top)) !important;
+        min-height: calc(78px + var(--safe-top)) !important;
+        max-height: calc(78px + var(--safe-top)) !important;
+        padding-top: calc(var(--safe-top) + 12px) !important;
         padding-bottom: 12px !important;
         padding-left: max(var(--safe-left), 14px) !important;
         padding-right: max(var(--safe-right), 14px) !important;
@@ -109,6 +122,8 @@
         background-color: #385723 !important;
         backdrop-filter: none !important;
         -webkit-backdrop-filter: none !important;
+        filter: none !important;
+        opacity: 1 !important;
         box-shadow: none !important;
         display: flex !important;
         align-items: center !important;
@@ -174,7 +189,7 @@
     #ticker-tasas-container {
         display: flex !important;
         position: fixed !important;
-        top: calc(84px + var(--safe-top)) !important;
+        top: calc(78px + var(--safe-top)) !important;
         left: 0 !important;
         right: 0 !important;
         width: 100% !important;
@@ -269,7 +284,7 @@
         width: 100% !important;
         max-width: 100% !important;
         margin-left: 0 !important;
-        padding-top: calc(126px + var(--safe-top)) !important;
+        padding-top: calc(120px + var(--safe-top)) !important;
         padding-bottom: calc(95px + var(--safe-bottom)) !important;
         padding-left: 14px !important;
         padding-right: 14px !important;
@@ -441,11 +456,11 @@
         max-height: none !important;
         background: #ffffff !important;
         border-radius: 0 !important;
-        z-index: 99999 !important;
+        z-index: 99998 !important;
         box-shadow: none !important;
         transform: translateY(100%) !important;
         transition: transform 0.28s cubic-bezier(0.16, 1, 0.3, 1) !important;
-        padding-top: max(12px, var(--safe-top)) !important;
+        padding-top: calc(var(--safe-top) + 12px) !important;
         padding-bottom: max(16px, var(--safe-bottom)) !important;
         overflow: hidden !important;
         overscroll-behavior: contain !important;
@@ -770,11 +785,13 @@
         overscroll-behavior: contain !important;
     }
     #modal-visor-documento #visor-doc-topbar {
-        padding: max(10px, var(--safe-top)) max(14px, var(--safe-right)) 12px max(14px, var(--safe-left)) !important;
+        padding: calc(var(--safe-top) + 12px) max(14px, var(--safe-right)) 12px max(14px, var(--safe-left)) !important;
         background: #385723 !important;
+        background-color: #385723 !important;
         backdrop-filter: none !important;
         -webkit-backdrop-filter: none !important;
         filter: none !important;
+        opacity: 1 !important;
         transform: none !important;
         flex-wrap: nowrap !important;
     }
