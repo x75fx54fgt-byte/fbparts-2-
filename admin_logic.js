@@ -546,7 +546,7 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
                 }
                 if (btn) {
                     btn.disabled = false;
-                    btn.innerHTML = origHtml || '📤 Compartir PDF';
+                    btn.innerHTML = origHtml || '<i class="fas fa-share-square"></i> Compartir PDF';
                 }
             }
         };
@@ -675,7 +675,7 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
                 if (btn.innerHTML && btn.innerHTML.includes('fa-spinner') && !btn.dataset.keepDisabled) {
                     btn.disabled = false;
                     if (btn.id === 'btn-analizar-precio-foto') btn.innerHTML = '<i class="fas fa-magic"></i> ✨ Analizar Precio con IA';
-                    else if (btn.id === 'btn-visor-compartir-pdf') btn.innerHTML = '📤 Compartir PDF';
+                    else if (btn.id === 'btn-visor-compartir-pdf') btn.innerHTML = '<i class="fas fa-share-square"></i> Compartir PDF';
                 }
             });
 
