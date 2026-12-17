@@ -143,7 +143,7 @@
     <link rel="apple-touch-icon" sizes="512x512" href="img/icon-512.png" />
     <title>Panel de Administración | F&B Parts</title>
     <link rel="icon" type="image/png" href="img/icon-192.png">
-    <link rel="stylesheet" href="styles-mobile-admin.css?v=20261217_v9">
+    <link rel="stylesheet" href="styles-mobile-admin.css?v=20261217_v10">
     <script src="https://cdn.tailwindcss.com"></script>
     <script>
       tailwind.config = {
@@ -398,6 +398,7 @@
 
 
             /* 2. SUPRESIÓN UNIVERSAL: Elementos de interfaz que NUNCA deben imprimirse */
+            body::before,
             #ticker-tasas-container,
             #ticker-wrapper,
             .ticker-marquee-wrapper,
@@ -775,6 +776,7 @@
 
             html {
                 background-color: #385723 !important;
+                background-image: none !important;
                 margin: 0 !important;
                 padding: 0 !important;
                 max-width: none !important;
@@ -792,6 +794,19 @@
                 overflow-y: visible !important;
                 box-sizing: border-box !important;
                 -webkit-tap-highlight-color: transparent;
+            }
+
+            /* Bloque fijo verde sólido detrás de la Dynamic Island en iPhone PWA */
+            body::before {
+                content: "";
+                position: fixed;
+                top: 0;
+                left: 0;
+                right: 0;
+                height: env(safe-area-inset-top, 0px);
+                background-color: #385723;
+                z-index: 99999;
+                pointer-events: none;
             }
 
             #app-wrapper {
@@ -1102,7 +1117,7 @@
                 z-index: 995 !important;
             }
 
-            /* 10. Bottom Tab Bar limpia y pegada al borde real */
+            /* 10. Bottom Tab Bar limpia y pegada al borde real + indicador activo arriba del botón */
             #mobile-bottom-nav {
                 display: flex !important;
                 position: fixed !important;
@@ -1112,16 +1127,73 @@
                 height: auto !important;
                 min-height: 0 !important;
                 margin: 0 !important;
-                padding: 8px 0 calc(8px + env(safe-area-inset-bottom, 0px)) 0 !important;
+                padding: 0 4px max(14px, calc(env(safe-area-inset-bottom, 0px) - 12px)) 4px !important;
                 background-color: #ffffff !important;
                 backdrop-filter: none !important;
                 -webkit-backdrop-filter: none !important;
                 border-top: 1px solid #e5e7eb !important;
                 box-sizing: border-box !important;
-                z-index: 1000 !important;
+                z-index: 9990 !important;
                 box-shadow: 0 -3px 15px rgba(0, 0, 0, 0.06) !important;
-                align-items: center !important;
+                align-items: stretch !important;
                 justify-content: space-around !important;
+            }
+
+            #mobile-bottom-nav .bottom-nav-item {
+                position: relative !important;
+                flex: 1 !important;
+                display: flex !important;
+                flex-direction: column !important;
+                align-items: center !important;
+                justify-content: center !important;
+                gap: 4px !important;
+                height: auto !important;
+                min-height: 0 !important;
+                padding: 10px 4px 4px 4px !important;
+                margin: 0 !important;
+                color: #64748b !important;
+                text-decoration: none !important;
+                border: none !important;
+                background: transparent !important;
+                cursor: pointer !important;
+                font-size: 10px !important;
+                font-weight: 600 !important;
+                font-family: 'Roboto', sans-serif !important;
+            }
+
+            #mobile-bottom-nav .bottom-nav-item i,
+            #mobile-bottom-nav .bottom-nav-item svg {
+                font-size: 18px !important;
+                margin-top: 0 !important;
+                position: static !important;
+                transform: none !important;
+                line-height: 1 !important;
+                transition: color 0.15s ease !important;
+            }
+
+            #mobile-bottom-nav .bottom-nav-item.active {
+                color: #385723 !important;
+                font-weight: 700 !important;
+            }
+
+            #mobile-bottom-nav .bottom-nav-item.active i,
+            #mobile-bottom-nav .bottom-nav-item.active svg {
+                color: #385723 !important;
+                transform: none !important;
+                margin-top: 0 !important;
+                position: static !important;
+            }
+
+            #mobile-bottom-nav .bottom-nav-item.active::after {
+                content: "";
+                position: absolute;
+                top: 0;
+                left: 50%;
+                transform: translateX(-50%);
+                width: 32px;
+                height: 3px;
+                border-radius: 0 0 3px 3px;
+                background-color: #385723;
             }
 
             /* 11. Arreglo definitivo de Tarjetas de Tablas (Stock / Pedidos / CRM) */

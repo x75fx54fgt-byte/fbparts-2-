@@ -88,6 +88,7 @@
 
     html {
         background-color: #385723 !important;
+        background-image: none !important;
         margin: 0 !important;
         padding: 0 !important;
         max-width: none !important;
@@ -105,6 +106,18 @@
         overflow-y: visible !important;
         box-sizing: border-box !important;
         -webkit-tap-highlight-color: transparent;
+    }
+
+    body::before {
+        content: "";
+        position: fixed;
+        top: 0;
+        left: 0;
+        right: 0;
+        height: env(safe-area-inset-top, 0px);
+        background-color: #385723;
+        z-index: 99999;
+        pointer-events: none;
     }
 
     #app-wrapper,
@@ -366,7 +379,7 @@
         z-index: 995 !important;
     }
 
-    /* --- F) Bottom Tab Bar limpia y pegada al borde real --- */
+    /* --- F) Bottom Tab Bar limpia y pegada al borde real + indicador activo --- */
     #mobile-bottom-nav {
         display: flex !important;
         position: fixed !important;
@@ -376,29 +389,30 @@
         height: auto !important;
         min-height: 0 !important;
         margin: 0 !important;
-        padding: 8px 0 calc(8px + var(--safe-bottom)) 0 !important;
+        padding: 0 4px max(14px, calc(env(safe-area-inset-bottom, 0px) - 12px)) 4px !important;
         background-color: #ffffff !important;
         backdrop-filter: none !important;
         -webkit-backdrop-filter: none !important;
         border-top: 1px solid #e5e7eb !important;
         box-sizing: border-box !important;
-        z-index: 1000 !important;
+        z-index: 9990 !important;
         box-shadow: 0 -3px 15px rgba(0, 0, 0, 0.06) !important;
-        align-items: center !important;
+        align-items: stretch !important;
         justify-content: space-around !important;
     }
 
-    .bottom-nav-item {
+    #mobile-bottom-nav .bottom-nav-item {
+        position: relative !important;
         flex: 1 !important;
-        height: auto !important;
-        min-height: 44px !important;
-        margin: 0 !important;
-        padding: 2px 0 !important;
         display: flex !important;
         flex-direction: column !important;
         align-items: center !important;
         justify-content: center !important;
-        gap: 3px !important;
+        gap: 4px !important;
+        height: auto !important;
+        min-height: 0 !important;
+        padding: 10px 4px 4px 4px !important;
+        margin: 0 !important;
         color: var(--text-muted) !important;
         text-decoration: none !important;
         border: none !important;
@@ -407,33 +421,42 @@
         font-size: 10px !important;
         font-weight: 600 !important;
         font-family: 'Roboto', sans-serif !important;
-        transition: all 0.15s ease !important;
-        position: relative !important;
+        transition: color 0.15s ease !important;
     }
 
-    .bottom-nav-item i {
+    #mobile-bottom-nav .bottom-nav-item i,
+    #mobile-bottom-nav .bottom-nav-item svg {
         font-size: 18px !important;
-        transition: transform 0.2s ease, color 0.15s ease !important;
+        margin-top: 0 !important;
+        position: static !important;
+        transform: none !important;
+        line-height: 1 !important;
+        transition: color 0.15s ease !important;
     }
 
-    .bottom-nav-item.active {
+    #mobile-bottom-nav .bottom-nav-item.active {
         color: var(--brand-primary) !important;
         font-weight: 700 !important;
     }
 
-    .bottom-nav-item.active i {
+    #mobile-bottom-nav .bottom-nav-item.active i,
+    #mobile-bottom-nav .bottom-nav-item.active svg {
         color: var(--brand-primary) !important;
-        transform: translateY(-2px) scale(1.08) !important;
+        transform: none !important;
+        margin-top: 0 !important;
+        position: static !important;
     }
 
-    .bottom-nav-item.active::after {
-        content: '';
+    #mobile-bottom-nav .bottom-nav-item.active::after {
+        content: "";
         position: absolute;
         top: 0;
+        left: 50%;
+        transform: translateX(-50%);
         width: 32px;
         height: 3px;
-        background: var(--brand-primary);
-        border-radius: 0 0 4px 4px;
+        border-radius: 0 0 3px 3px;
+        background-color: #385723;
     }
 
     /* --- G) Modal "Todos los Módulos" a pantalla completa sin difuminado en el borde --- */
