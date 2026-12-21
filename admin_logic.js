@@ -3132,28 +3132,55 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
                     const evIntlPed = (Array.isArray(ped.eventosInternacionales) && ped.eventosInternacionales.length > 0)
                         ? ped.eventosInternacionales
                         : (Array.isArray(ped.tramoInternacionalEventos) ? ped.tramoInternacionalEventos : []);
+                    const tokensPrivPed = String(ped.trackingInternacionalInterno || '').trim().toLowerCase().split(/[\s,;/]+/).filter(t => t.length >= 4);
+                    const esTrackingSoloPrivado = (numTxt, agTxt) => {
+                        const nLow = String(numTxt || '').trim().toLowerCase();
+                        if (window._esCourierInternacionalPrivado && window._esCourierInternacionalPrivado(agTxt)) return true;
+                        if (nLow && (tokensPrivPed.includes(nLow) || /^1z/i.test(nLow))) return true;
+                        return false;
+                    };
+                    const guiasNacionalesPed = [];
+                    if (Array.isArray(ped.guiasEnvio) && ped.guiasEnvio.length > 0) {
+                        ped.guiasEnvio.forEach(g => {
+                            if (g.tipoTramo !== 'IMPORTACION' && !esTrackingSoloPrivado(g.numero, g.agencia)) {
+                                guiasNacionalesPed.push(g);
+                            }
+                        });
+                    }
+                    const trackingPublicoLimpiar = (() => {
+                        if (!ped.tracking) return '';
+                        if (window._esCourierInternacionalPrivado && window._esCourierInternacionalPrivado(ped.agenciaEnvio || ped.envio || '')) return '';
+                        return String(ped.tracking).split(/[,;/]+/).map(s => s.trim()).filter(s => s && !esTrackingSoloPrivado(s, '')).join(', ');
+                    })();
+
                     if (ped.envio && ped.envio.includes('Motorizado')) {
-                        let guiaReal = ped.trackingMotorizado || ped.tracking || 'Pendiente';
+                        let guiaReal = ped.trackingMotorizado || trackingPublicoLimpiar || 'Pendiente';
                         if (guiaReal && guiaReal !== 'Pendiente') tieneGuiaAsignada = true;
                         trackingHtml = `<span style="font-size:11px; color:#1d6fa5;">🏍️ Guía Moto: <b>${guiaReal}</b></span><br>`;
                     } else if (ped.envio && ped.envio.includes('Encomienda')) {
-                        const agenciaNombre = ped.agenciaEnvio || 'Tealca/Zoom';
+                        const agBruta = ped.agenciaEnvio || '';
+                        const agenciaNombre = (window._esCourierInternacionalPrivado && window._esCourierInternacionalPrivado(agBruta)) ? 'Nacional' : (agBruta || 'Tealca/Zoom');
                         if (ped.trackingMotorizado) trackingHtml += `<span style="font-size:11px; color:#1d6fa5;">🏍️ Traslado Agencia: <b>${ped.trackingMotorizado}</b></span><br>`;
-                        if (evIntlPed.length > 0) {
+                        if (evIntlPed.length > 0 || ped.trackingInternacionalInterno) {
                             const paisIntlEsc = SecuritySanitizer.escapeHtml(ped.paisOrigenInternacional || 'Importación');
+                            const privInfo = [ped.courierInternacionalInterno, ped.trackingInternacionalInterno].filter(Boolean).join(' ');
                             trackingHtml += `<span style="font-size:10.5px; color:#0369a1; background:#e0f2fe; padding:1px 6px; border-radius:4px; font-weight:700; display:inline-block; margin-bottom:2px;">✈️ ${paisIntlEsc} (${evIntlPed.length} hitos)</span><br>`;
+                            if (privInfo) {
+                                trackingHtml += `<span style="font-size:10px; color:#92400e; background:#fef3c7; padding:1px 5px; border-radius:4px; display:inline-block; margin-bottom:2px;">🔒 Interno: ${SecuritySanitizer.escapeHtml(privInfo)}</span><br>`;
+                            }
                         }
-                        if (ped.tracking) {
+                        if (trackingPublicoLimpiar || guiasNacionalesPed.length > 0) {
                             tieneGuiaAsignada = true;
-                            trackingHtml += `<span style="font-size:11px; color:#d35400;">📦 Guía ${agenciaNombre}: <b>${ped.tracking}</b></span><br>`;
-                        } else if (evIntlPed.length > 0) {
+                            const numMostrar = guiasNacionalesPed.length > 0 ? guiasNacionalesPed.map(g => g.numero).join(', ') : trackingPublicoLimpiar;
+                            trackingHtml += `<span style="font-size:11px; color:#d35400;">📦 Guía ${SecuritySanitizer.escapeHtml(agenciaNombre)}: <b>${SecuritySanitizer.escapeHtml(numMostrar)}</b></span><br>`;
+                        } else if (evIntlPed.length > 0 || ped.trackingInternacionalInterno) {
                             trackingHtml += `<span style="font-size:10.5px; color:#64748b;">Esperando guía nacional</span><br>`;
                         }
-                        if (!ped.tracking && !ped.trackingMotorizado && evIntlPed.length === 0) {
+                        if (!trackingPublicoLimpiar && guiasNacionalesPed.length === 0 && !ped.trackingMotorizado && evIntlPed.length === 0 && !ped.trackingInternacionalInterno) {
                             trackingHtml += `<span style="font-size:11px; color:#999;">Sin guías asignadas</span><br>`;
                         }
                     } else {
-                        if (evIntlPed.length > 0) {
+                        if (evIntlPed.length > 0 || ped.trackingInternacionalInterno) {
                             const paisIntlEsc = SecuritySanitizer.escapeHtml(ped.paisOrigenInternacional || 'Importación');
                             trackingHtml += `<span style="font-size:10.5px; color:#0369a1; background:#e0f2fe; padding:1px 6px; border-radius:4px; font-weight:700; display:inline-block; margin-bottom:2px;">✈️ ${paisIntlEsc} (${evIntlPed.length} hitos)</span><br>`;
                         } else {
@@ -3172,7 +3199,8 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
                         `;
                     } else if (tieneSoloIntl) {
                         btnGuiaAccion = `
-                            <button type="button" onclick="window.copiarLinkRastreoPedido('${docId}', this)" style="background:#0369a1; color:white; border:none; padding:8px 10px; border-radius:4px; cursor:pointer;" title="🔗 Copiar Link de Rastreo Internacional"><i class="fas fa-link"></i></button>
+                            <button type="button" onclick="window.copiarMensajeGuiaPedido('${docId}')" style="background:#25D366; color:white; border:none; padding:8px 10px; border-radius:4px; cursor:pointer;" title="📲 Copiar Mensaje con Link Público de Importación"><i class="fab fa-whatsapp"></i></button>
+                            <button type="button" onclick="window.copiarLinkRastreoPedido('${docId}', this)" style="background:#0369a1; color:white; border:none; padding:8px 10px; border-radius:4px; cursor:pointer;" title="🔗 Copiar Link Público Único (?pedido=)"><i class="fas fa-link"></i></button>
                             <button type="button" onclick="window.abrirAsignadorGuiaParaPedido('${docId}')" style="background:#d97706; color:white; border:none; padding:8px 10px; border-radius:4px; cursor:pointer;" title="📦 Gestionar Importación / Asignar Guía Nacional"><i class="fas fa-barcode"></i></button>
                         `;
                     } else if (!esRetiroLocal) {
@@ -4364,21 +4392,11 @@ REGLAS CRÍTICAS:
                 const dest = (document.getElementById('modal-guia-destinatario-val')?.value || '').trim();
                 const ciud = (document.getElementById('modal-guia-ciudad-val')?.value || '').trim();
 
-                // Auto-detección inteligente de agencia internacional por formato de guía:
-                // 1) Si empieza por "1Z" (formato estándar de UPS de 18 caracteres): auto-seleccionar UPS e IMPORTACIÓN
-                if (num.toUpperCase().startsWith('1Z')) {
-                    const agActual = document.getElementById('modal-guia-agencia-val')?.value;
-                    if (agActual !== 'UPS') {
-                        window.seleccionarAgenciaModalGuia('UPS');
-                    }
-                } else if (/^\d{10}$/.test(num)) {
-                    // 2) Si son exactamente 10 dígitos y estamos en tramo de Importación o agencia DHL
-                    const agActual = document.getElementById('modal-guia-agencia-val')?.value;
-                    const tramoActual = document.getElementById('modal-guia-tramo-val')?.value;
-                    if (tramoActual === 'IMPORTACION' || agActual === 'DHL') {
-                        if (agActual !== 'DHL') window.seleccionarAgenciaModalGuia('DHL');
-                    }
-                }
+                // Advertir si en el Bloque A (Guía Nacional Pública) se introduce una guía extranjera
+                const selIdWarn = window._guiaPedidoSeleccionadoId || document.getElementById('modal-guia-selector-manual-pedido')?.value;
+                const pedSelWarn = selIdWarn ? window.pedidosDBLocal?.[selIdWarn] : null;
+                const privTokensWarn = String(pedSelWarn?.trackingInternacionalInterno || '').toLowerCase().split(/[\s,;/]+/).filter(t => t.length >= 4);
+                const esPosibleGuiaIntl = num.toUpperCase().startsWith('1Z') || (num && privTokensWarn.includes(num.toLowerCase()));
 
                 if (window._guiaDatosExtraidos) {
                     window._guiaDatosExtraidos.numero_guia = num;
@@ -4393,14 +4411,15 @@ REGLAS CRÍTICAS:
                     window._guiaCola[window._guiaColaIndex].dataExtraida.destino_ciudad = ciud;
                 }
 
-                // Alerta de posible duplicado si este número ya existe en las guías del pedido seleccionado
+                // Alerta de posible duplicado o guía extranjera en Bloque A
                 const alertaDup = document.getElementById('modal-guia-alerta-duplicado');
                 if (alertaDup) {
-                    const selId = window._guiaPedidoSeleccionadoId || document.getElementById('modal-guia-selector-manual-pedido')?.value;
-                    const pedSel = selId ? window.pedidosDBLocal?.[selId] : null;
-                    const guiasReg = Array.isArray(pedSel?.guiasEnvio) ? pedSel.guiasEnvio : [];
-                    const yaExiste = num && guiasReg.some(g => (g.numero || '').toLowerCase() === num.toLowerCase());
-                    if (yaExiste) {
+                    const guiasReg = Array.isArray(pedSelWarn?.guiasEnvio) ? pedSelWarn.guiasEnvio : [];
+                    const yaExiste = num && guiasReg.some(g => (g.numero || '').toLowerCase() === num.toLowerCase() && g.tipoTramo !== 'IMPORTACION');
+                    if (esPosibleGuiaIntl) {
+                        alertaDup.style.display = 'block';
+                        alertaDup.innerHTML = `🔒 <b>Guía internacional detectada:</b> Déjala vacía aquí y guárdala en el <b>Bloque B (Tramo Internacional Privado)</b>.`;
+                    } else if (yaExiste) {
                         alertaDup.style.display = 'block';
                         alertaDup.innerHTML = `<i class="fas fa-exclamation-triangle"></i> <b>Guía ya registrada:</b> Este pedido ya tiene registrado el número <code>${SecuritySanitizer.escapeHtml(num)}</code> en uno de sus bultos.`;
                     } else {
@@ -4748,28 +4767,22 @@ REGLAS CRÍTICAS:
          * Selecciona agencia en el modal de guía
          */
         window.seleccionarAgenciaModalGuia = function(agencia) {
+            const agenciaSegura = (window._esCourierInternacionalPrivado && window._esCourierInternacionalPrivado(agencia))
+                ? 'Tealca'
+                : (agencia || 'Tealca');
             const valInput = document.getElementById('modal-guia-agencia-val');
-            if (valInput) valInput.value = agencia;
+            if (valInput) valInput.value = agenciaSegura;
 
             const buttons = document.querySelectorAll('.btn-toggle-agencia');
             buttons.forEach(btn => {
-                if (btn.getAttribute('data-agencia').toLowerCase() === (agencia || '').toLowerCase()) {
+                if ((btn.getAttribute('data-agencia') || '').toLowerCase() === agenciaSegura.toLowerCase()) {
                     btn.classList.add('active');
                 } else {
                     btn.classList.remove('active');
                 }
             });
 
-            // Si se selecciona UPS o DHL, preseleccionar automáticamente tipoTramo: 'IMPORTACION'
-            if (['ups', 'dhl'].includes((agencia || '').toLowerCase())) {
-                window.seleccionarTramoModalGuia('IMPORTACION');
-            } else if (['tealca', 'zoom', 'mrw', 'handling', 'intercargo', 'rlu', 'motorizado'].includes((agencia || '').toLowerCase())) {
-                // Para agencias nacionales, auto-seleccionar Entrega a Cliente a menos que el usuario lo cambie manualmente
-                const tramoActual = document.getElementById('modal-guia-tramo-val')?.value;
-                if (!tramoActual || tramoActual === 'IMPORTACION') {
-                    window.seleccionarTramoModalGuia('ENTREGA_CLIENTE');
-                }
-            }
+            window.seleccionarTramoModalGuia('ENTREGA_CLIENTE');
         };
 
         /**
@@ -4838,19 +4851,30 @@ REGLAS CRÍTICAS:
         window.confirmarAsignacionGuia = async function(seguirMismoPedido = false) {
             const docId = window._guiaPedidoSeleccionadoId || document.getElementById('modal-guia-selector-manual-pedido')?.value;
             if (!docId) {
-                alert("Por favor selecciona el pedido al cual deseas asignar la guía.");
+                window._avisarTramoIntl('warning', 'Pedido no seleccionado', 'Por favor selecciona el pedido al cual deseas asignar la guía nacional.');
                 return;
             }
 
             const numeroGuia = (document.getElementById('modal-guia-numero-val')?.value || '').trim();
             if (!numeroGuia) {
-                alert("Por favor ingresa o confirma el número de guía.");
+                window._avisarTramoIntl('info', 'Falta la guía nacional', 'Ingresa el número de guía nacional (Tealca/Zoom/MRW/etc.) o usa el botón azul del Bloque B ("Guardar Solo Tramo Internacional") si aún está en importación.');
                 document.getElementById('modal-guia-numero-val')?.focus();
                 return;
             }
 
             const agencia = document.getElementById('modal-guia-agencia-val')?.value || 'Tealca';
+            if ((window._esCourierInternacionalPrivado && window._esCourierInternacionalPrivado(agencia)) || /^1z/i.test(numeroGuia)) {
+                window._avisarTramoIntl('warning', 'Guía internacional en Bloque A', 'Las guías extranjeras (DHL, UPS, FedEx, USPS) deben guardarse únicamente en el Bloque B privado para no exponerse al cliente.');
+                return;
+            }
+
             const pedOriginal = (window.pedidosDBLocal && window.pedidosDBLocal[docId]) || {};
+            const tokensPrivOrig = String(pedOriginal.trackingInternacionalInterno || '').trim().toLowerCase().split(/[\s,;/]+/).filter(t => t.length >= 4);
+            if (tokensPrivOrig.includes(numeroGuia.toLowerCase())) {
+                window._avisarTramoIntl('warning', 'Número privado detectado', 'Este número corresponde a la guía internacional privada del Bloque B. Ingresa aquí la guía nacional venezolana.');
+                return;
+            }
+
             const destGuia = (document.getElementById('modal-guia-destinatario-val')?.value || '').trim();
             const ciudadGuia = (document.getElementById('modal-guia-ciudad-val')?.value || '').trim();
 
@@ -4863,29 +4887,44 @@ REGLAS CRÍTICAS:
             }
             if (btnOtro) btnOtro.disabled = true;
 
-            // Construir lista de guías multi-bulto respetando retrocompatibilidad
+            // Construir lista de guías nacionales multi-bulto excluyendo guías extranjeras/importación antiguas
+            const guiasPrivadasAntiguas = [];
             let guiasExistentes = [];
             if (Array.isArray(pedOriginal.guiasEnvio) && pedOriginal.guiasEnvio.length > 0) {
-                guiasExistentes = [...pedOriginal.guiasEnvio];
-            } else if (pedOriginal.tracking || pedOriginal.trackingMotorizado || pedOriginal.ultimaGuiaAsignada) {
-                guiasExistentes.push({
-                    numero: pedOriginal.tracking || pedOriginal.trackingMotorizado || pedOriginal.ultimaGuiaAsignada,
-                    agencia: pedOriginal.agenciaEnvio || (pedOriginal.envio?.includes('Motorizado') ? 'Motorizado' : 'Tealca'),
-                    destinatario: pedOriginal.cliente || '',
-                    ciudad: pedOriginal.rutasMotorizado || '',
-                    fecha: pedOriginal.fechaGuia || pedOriginal.fecha || new Date().toLocaleDateString('es-VE'),
-                    timestamp: pedOriginal.fechaActualizacionGuia || new Date().toISOString()
+                pedOriginal.guiasEnvio.forEach(g => {
+                    const numG = String(g.numero || '').trim();
+                    const esIntlOld = g.tipoTramo === 'IMPORTACION' || (window._esCourierInternacionalPrivado && window._esCourierInternacionalPrivado(g.agencia)) || (numG && tokensPrivOrig.includes(numG.toLowerCase()));
+                    if (esIntlOld) {
+                        if (numG) guiasPrivadasAntiguas.push(numG);
+                    } else if (numG) {
+                        guiasExistentes.push(g);
+                    }
                 });
+            } else if (pedOriginal.tracking || pedOriginal.trackingMotorizado || pedOriginal.ultimaGuiaAsignada) {
+                const candNum = String(pedOriginal.tracking || pedOriginal.trackingMotorizado || pedOriginal.ultimaGuiaAsignada || '').trim();
+                const candAg = pedOriginal.agenciaEnvio || (pedOriginal.envio?.includes('Motorizado') ? 'Motorizado' : 'Tealca');
+                if ((window._esCourierInternacionalPrivado && window._esCourierInternacionalPrivado(candAg)) || tokensPrivOrig.includes(candNum.toLowerCase())) {
+                    if (candNum) guiasPrivadasAntiguas.push(candNum);
+                } else if (candNum) {
+                    guiasExistentes.push({
+                        numero: candNum,
+                        agencia: candAg,
+                        destinatario: pedOriginal.cliente || '',
+                        ciudad: pedOriginal.rutasMotorizado || '',
+                        fecha: pedOriginal.fechaGuia || pedOriginal.fecha || new Date().toLocaleDateString('es-VE'),
+                        timestamp: pedOriginal.fechaActualizacionGuia || new Date().toISOString()
+                    });
+                }
             }
 
-            const tramo = document.getElementById('modal-guia-tramo-val')?.value || (['UPS', 'DHL'].includes(agencia) ? 'IMPORTACION' : 'ENTREGA_CLIENTE');
+            const tramo = 'ENTREGA_CLIENTE';
 
             // Evitar duplicar el mismo número exacto si se re-edita
             const existeIndex = guiasExistentes.findIndex(g => (g.numero || '').toLowerCase() === numeroGuia.toLowerCase());
             const nuevaGuiaObj = {
                 numero: numeroGuia,
                 agencia: agencia,
-                tipoTramo: tramo, // 'IMPORTACION' | 'ENTREGA_CLIENTE'
+                tipoTramo: tramo,
                 destinatario: destGuia || pedOriginal.cliente || '',
                 ciudad: ciudadGuia || pedOriginal.rutasMotorizado || '',
                 fecha: new Date().toLocaleDateString('es-VE'),
@@ -4916,29 +4955,22 @@ REGLAS CRÍTICAS:
                 }
             } else {
                 updateData.tracking = trackingConsolidado;
-                if (!pedOriginal.envio || pedOriginal.envio.includes('Retiro')) {
+                if (!pedOriginal.envio || pedOriginal.envio.includes('Retiro') || (window._esCourierInternacionalPrivado && window._esCourierInternacionalPrivado(pedOriginal.envio))) {
                     updateData.envio = `Encomienda ${agencia}`;
                 }
             }
 
-            // Actualización de estado según el tramo:
-            // Si es IMPORTACION, pasa a 'En Importación / Amazon' si estaba en Pendiente/Procesando (NUNCA Despachado al cliente)
-            if (tramo === 'IMPORTACION') {
-                if (!pedOriginal.estado || pedOriginal.estado === 'Pendiente' || pedOriginal.estado === 'Procesando') {
-                    updateData.estado = 'En Importación / Amazon';
-                }
-            } else {
-                // Si es ENTREGA_CLIENTE, si estaba en Pendiente, Procesando o En Casillero, pasa a Despachado
-                if (!pedOriginal.estado || pedOriginal.estado === 'Pendiente' || pedOriginal.estado === 'Procesando' || pedOriginal.estado === 'En Casillero / Listo para Despacho' || pedOriginal.estado === 'En Importación') {
-                    updateData.estado = 'Despachado';
-                }
+            // Al registrar guía nacional, pasa a Despachado si estaba pendiente/en importación
+            if (!pedOriginal.estado || ['Pendiente', 'Procesando', 'En Casillero / Listo para Despacho', 'En Importación', 'En Importación / Amazon'].includes(pedOriginal.estado)) {
+                updateData.estado = 'Despachado';
             }
 
-            // Incluir datos de Tramo Internacional Previo si están cargados en el modal
+            // Incluir datos de Tramo Internacional Previo si están cargados en el Bloque B
             if (window.recopilarDatosTramoInternacionalModal) {
                 const intlData = window.recopilarDatosTramoInternacionalModal(pedOriginal);
-                if (intlData.tieneCambios || (Array.isArray(intlData.eventos) && intlData.eventos.length > 0) || intlData.guiaPrivada) {
-                    updateData.trackingInternacionalInterno = intlData.guiaPrivada;
+                if (intlData.tieneCambios || (Array.isArray(intlData.eventos) && intlData.eventos.length > 0) || intlData.trackingInternacionalInterno || intlData.courierInternacionalInterno) {
+                    updateData.trackingInternacionalInterno = intlData.trackingInternacionalInterno;
+                    updateData.courierInternacionalInterno = intlData.courierInternacionalInterno;
                     updateData.paisOrigenInternacional = intlData.paisOrigen;
                     updateData.eventosInternacionales = intlData.eventos;
                     updateData.tramoInternacionalEventos = intlData.eventos;
@@ -4946,6 +4978,12 @@ REGLAS CRÍTICAS:
             }
 
             try {
+                // Borrar documentos residuales en tracking_publico de cualquier tracking extranjero previo
+                for (const privOld of guiasPrivadasAntiguas) {
+                    if (privOld && privOld.toLowerCase() !== numeroGuia.toLowerCase() && privOld !== docId) {
+                        try { await deleteDoc(doc(db, 'tracking_publico', privOld)); } catch (_) {}
+                    }
+                }
                 await updateDoc(doc(db, "pedidos", docId), updateData);
 
                 // Actualizar en memoria local
@@ -5096,10 +5134,15 @@ REGLAS CRÍTICAS:
                     }, 1400);
                 }
 
-                // Abrir modal con datos iniciales para edición/ingreso manual
+                // Abrir modal con datos iniciales para edición/ingreso manual (sin filtrar guías extranjeras en Bloque A)
+                const tokensPrivOpen = String(ped.trackingInternacionalInterno || '').toLowerCase().split(/[\s,;/]+/).filter(t => t.length >= 4);
+                const rawTrackOpen = (window._esCourierInternacionalPrivado && window._esCourierInternacionalPrivado(ped.agenciaEnvio || ped.envio || ''))
+                    ? ''
+                    : String(ped.tracking || ped.trackingMotorizado || '').split(/[,;/]+/).map(s => s.trim()).filter(s => s && !tokensPrivOpen.includes(s.toLowerCase()) && !/^1z/i.test(s)).join(', ');
+
                 const datosGuiaManual = {
-                    numero_guia: ped.tracking || ped.trackingMotorizado || '',
-                    agencia_detectada: ped.envio?.includes('Zoom') ? 'Zoom' : (ped.envio?.includes('MRW') ? 'MRW' : (ped.envio?.includes('Motorizado') ? 'Motorizado' : 'Tealca')),
+                    numero_guia: rawTrackOpen,
+                    agencia_detectada: ped.envio?.includes('Zoom') ? 'Zoom' : (ped.envio?.includes('MRW') ? 'MRW' : (ped.envio?.includes('Liberty') ? 'Liberty Express' : (ped.envio?.includes('Motorizado') ? 'Motorizado' : 'Tealca'))),
                     cliente_o_destinatario: ped.cliente || '',
                     destino_ciudad: ped.rutasMotorizado || '',
                     confianza: "alta",
@@ -5122,44 +5165,56 @@ REGLAS CRÍTICAS:
             const cliente = ped.cliente || 'Estimado cliente';
             const fecha = ped.fechaGuia || ped.fecha || new Date().toLocaleDateString('es-VE');
             const destino = ped.rutasMotorizado || 'Dirección acordada';
+            const docId = ped.id || window._guiaPedidoSeleccionadoId || '';
+            const infoLink = docId ? window.obtenerInfoLinkRastreo(docId, ped) : null;
+            const tokensPriv = String(ped.trackingInternacionalInterno || '').toLowerCase().split(/[\s,;/]+/).filter(t => t.length >= 4);
+            const esPrivMsg = (n, a) => {
+                const nL = String(n || '').trim().toLowerCase();
+                return (window._esCourierInternacionalPrivado && window._esCourierInternacionalPrivado(a)) || (nL && (tokensPriv.includes(nL) || /^1z/i.test(nL)));
+            };
 
-            // Obtener arreglo de guías (multi-bulto) o respaldo
+            // Obtener arreglo de guías nacionales únicamente (jamás exponer DHL/UPS/guía extranjera)
             let guias = [];
             if (Array.isArray(ped.guiasEnvio) && ped.guiasEnvio.length > 0) {
-                guias = ped.guiasEnvio;
-            } else if (ped.tracking || ped.trackingMotorizado || ped.ultimaGuiaAsignada) {
+                guias = ped.guiasEnvio.filter(g => g.tipoTramo !== 'IMPORTACION' && !esPrivMsg(g.numero, g.agencia));
+            }
+            if (guias.length === 0 && (ped.tracking || ped.trackingMotorizado || ped.ultimaGuiaAsignada)) {
                 const ag = ped.agenciaEnvio || (ped.envio?.includes('Motorizado') ? 'Motorizado' : 'Encomienda Nacional');
-                guias = [{
-                    numero: ped.tracking || ped.trackingMotorizado || ped.ultimaGuiaAsignada,
-                    agencia: ag
-                }];
+                const candNum = String(ped.tracking || ped.trackingMotorizado || ped.ultimaGuiaAsignada || '').trim();
+                if (candNum && !esPrivMsg(candNum, ag)) {
+                    guias = [{ numero: candNum, agencia: ag }];
+                }
+            }
+
+            if (guias.length === 0) {
+                const linkPublico = infoLink?.url || (docId ? `https://www.fybparts.com/rastreo.html?pedido=${encodeURIComponent(docId)}` : 'https://www.fybparts.com/rastreo.html');
+                return `Estimado/a *${cliente}*, un saludo cordial de parte de *Inversiones F&B Parts*. 🚗⚙️\n\n` +
+                       `Le informamos que su pedido ya cuenta con seguimiento logístico activo de *Inversiones F&B Parts*:\n\n` +
+                       `🔗 *Enlace de Rastreo Oficial:* ${linkPublico}\n\n` +
+                       `Desde este enlace podrá visualizar el avance de su envío en tiempo real. ¡Gracias por su confianza! 🤝`;
             }
 
             let bloqueGuias = '';
             if (guias.length > 1) {
                 bloqueGuias = `📦 *Despacho Multi-Bulto (${guias.length} bultos en total):*\n` +
                     guias.map((g, idx) => `   • *Bulto #${idx + 1}:* ${g.agencia || 'Encomienda'} — Guía: \`${g.numero}\``).join('\n');
-            } else if (guias.length === 1) {
+            } else {
                 bloqueGuias = `📦 *Empresa / Transporte:* ${guias[0].agencia || 'Encomienda'}\n` +
                               `🔢 *Número de Guía:* ${guias[0].numero}`;
-            } else {
-                const agencia = ped.agenciaEnvio || (ped.envio?.includes('Motorizado') ? 'Motorizado (Caracas)' : 'Encomienda Nacional');
-                const guia = ped.tracking || ped.trackingMotorizado || 'Pendiente';
-                bloqueGuias = `📦 *Empresa / Transporte:* ${agencia}\n` +
-                              `🔢 *Número de Guía:* ${guia}`;
             }
 
             return `Estimado/a *${cliente}*, un saludo cordial de parte del equipo de *Inversiones FB Parts*. 🚗⚙️\n\n` +
                    `Le notificamos que su pedido ha sido *despachado con éxito*:\n\n` +
                    `${bloqueGuias}\n` +
                    `📅 *Fecha de Despacho:* ${fecha}\n` +
-                   (destino && destino !== 'Dirección acordada' ? `📍 *Destino:* ${destino}\n\n` : `\n`) +
-                   `Puede realizar el seguimiento en línea en la página oficial de la encomienda utilizando su número de guía.\n\n` +
+                   (destino && destino !== 'Dirección acordada' ? `📍 *Destino:* ${destino}\n` : '') +
+                   (infoLink?.url ? `🔗 *Rastreo en vivo:* ${infoLink.url}\n\n` : '\n') +
+                   `Puede realizar el seguimiento en línea utilizando su enlace oficial de F&B Parts.\n\n` +
                    `¡Muchas gracias por su confianza y preferencia! 🤝`;
         };
 
         /**
-         * Construye la URL de rastreo (individual si es 1 guía, o unificada Multi-Bulto si son varias)
+         * Construye la URL de rastreo (individual si es 1 guía nacional, o unificada ?pedido= si tiene tramo internacional o multi-bulto)
          */
         window.obtenerInfoLinkRastreo = function(docId, pedOverride = null) {
             const ped = pedOverride || (window.pedidosDBLocal ? window.pedidosDBLocal[docId] : null);
@@ -5167,32 +5222,40 @@ REGLAS CRÍTICAS:
 
             const guiasSet = new Set();
             const invalidos = ['pendiente', 's/n', 'n/a', '-', '0', ''];
+            const tokensPriv = String(ped.trackingInternacionalInterno || '').toLowerCase().split(/[\s,;/]+/).filter(t => t.length >= 4);
+            const esPrivLink = (n, ag) => {
+                const nL = String(n || '').trim().toLowerCase();
+                if (!nL || invalidos.includes(nL)) return true;
+                if (window._esCourierInternacionalPrivado && window._esCourierInternacionalPrivado(ag)) return true;
+                if (tokensPriv.includes(nL) || /^1z/i.test(nL)) return true;
+                return false;
+            };
 
-            // 1. Revisar arreglo multi-bulto guiasEnvio
+            // 1. Revisar arreglo multi-bulto guiasEnvio (solo nacionales)
             if (Array.isArray(ped.guiasEnvio) && ped.guiasEnvio.length > 0) {
                 ped.guiasEnvio.forEach(g => {
                     const num = String(g.numero || '').trim();
-                    if (num && !invalidos.includes(num.toLowerCase())) guiasSet.add(num);
+                    if (g.tipoTramo !== 'IMPORTACION' && !esPrivLink(num, g.agencia)) guiasSet.add(num);
                 });
             }
 
-            // 2. Revisar campo tracking (separado por comas, punto y coma o barras)
-            if (ped.tracking && typeof ped.tracking === 'string') {
+            // 2. Revisar campo tracking si no pertenece a courier internacional
+            if (ped.tracking && typeof ped.tracking === 'string' && !(window._esCourierInternacionalPrivado && window._esCourierInternacionalPrivado(ped.agenciaEnvio || ped.envio || ''))) {
                 ped.tracking.split(/[,;/]+/).forEach(part => {
                     const num = part.trim();
-                    if (num && !invalidos.includes(num.toLowerCase())) guiasSet.add(num);
+                    if (!esPrivLink(num, '')) guiasSet.add(num);
                 });
             }
 
             // 3. Fallback a ultimaGuiaAsignada o trackingMotorizado si no hay guías de encomienda
             if (guiasSet.size === 0 && ped.ultimaGuiaAsignada) {
                 const num = String(ped.ultimaGuiaAsignada).trim();
-                if (num && !invalidos.includes(num.toLowerCase())) guiasSet.add(num);
+                if (!esPrivLink(num, ped.agenciaEnvio || '')) guiasSet.add(num);
             }
             if (guiasSet.size === 0 && ped.trackingMotorizado && typeof ped.trackingMotorizado === 'string') {
                 ped.trackingMotorizado.split(/[,;/]+/).forEach(part => {
                     const num = part.trim();
-                    if (num && !invalidos.includes(num.toLowerCase())) guiasSet.add(num);
+                    if (!esPrivLink(num, 'Motorizado')) guiasSet.add(num);
                 });
             }
 
@@ -23787,6 +23850,25 @@ window.renderizarHistorialLiquidaciones = function() {
 // =========================================================================
 window._tramoInternacionalEventosTemp = [];
 
+window._esCourierInternacionalPrivado = function(txt) {
+    return /\b(dhl(\s+express)?|ups(\s*\(amazon\))?|usps|fedex|correios(\s+do\s+brasil)?|jadlog|importaci[oó]n)\b/i.test(String(txt || ''));
+};
+
+window._extraerCourierYNumeroPrivado = function(rawInput, rawTextBackup = '') {
+    const inp = SecuritySanitizer.cleanText(rawInput || '', 160);
+    const detectarCourier = (src) => {
+        const m = String(src || '').match(/\b(DHL(\s+Express)?|UPS|USPS|FedEx|Correios(\s+do\s+Brasil)?|Jadlog|Amazon)\b/i);
+        return m ? m[1].toUpperCase().replace(/\s+/g, ' ') : '';
+    };
+    let courier = detectarCourier(inp) || detectarCourier(rawTextBackup);
+    let tracking = inp;
+    if (courier) {
+        tracking = inp.replace(new RegExp(`^\\s*${courier.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*[:#-]?\\s*`, 'i'), '').trim();
+    }
+    if (!tracking && inp) tracking = inp;
+    return { tracking, courier, completo: [courier, tracking].filter(Boolean).join(' ').trim() };
+};
+
 window._getModalTramoIntl = function(triggerEl = null) {
     if (triggerEl && typeof triggerEl.closest === 'function') {
         const closestModal = triggerEl.closest('.modal-overlay, [role="dialog"]');
@@ -23848,7 +23930,15 @@ window.cargarTramoInternacionalEnModal = function(docId, triggerEl = null) {
         if (el) el.value = '';
     });
 
-    if (privInput) privInput.value = ped?.trackingInternacionalInterno || '';
+    if (privInput) {
+        const cSaved = String(ped?.courierInternacionalInterno || '').trim();
+        const tSaved = String(ped?.trackingInternacionalInterno || '').trim();
+        if (cSaved && tSaved && !tSaved.toUpperCase().startsWith(cSaved.toUpperCase())) {
+            privInput.value = `${cSaved} ${tSaved}`;
+        } else {
+            privInput.value = tSaved || cSaved || '';
+        }
+    }
 
     const paisGuardado = ped?.paisOrigenInternacional || 'Estados Unidos';
     if (selPais) {
@@ -23877,7 +23967,11 @@ window.cargarTramoInternacionalEnModal = function(docId, triggerEl = null) {
 
 window.recopilarDatosTramoInternacionalModal = function(pedOriginal = null, triggerEl = null) {
     const modal = window._getModalTramoIntl(triggerEl);
-    const guiaPrivada = SecuritySanitizer.cleanText(modal.querySelector('#modal-guia-intl-privada')?.value || '', 160);
+    const rawPriv = SecuritySanitizer.cleanText(modal.querySelector('#modal-guia-intl-privada')?.value || '', 160);
+    const rawHist = modal.querySelector('#modal-guia-intl-raw')?.value || '';
+    const extraido = window._extraerCourierYNumeroPrivado(rawPriv, rawHist);
+    const guiaPrivada = extraido.tracking || rawPriv;
+    const courierPrivado = extraido.courier || pedOriginal?.courierInternacionalInterno || '';
     const paisOrigen = window.obtenerPaisOrigenModalIntl(modal);
     const eventos = Array.isArray(window._tramoInternacionalEventosTemp)
         ? window._tramoInternacionalEventosTemp.map((ev, i) => ({
@@ -23893,8 +23987,15 @@ window.recopilarDatosTramoInternacionalModal = function(pedOriginal = null, trig
     const prevRaw = Array.isArray(pedOriginal?.eventosInternacionales) && pedOriginal.eventosInternacionales.length > 0
         ? pedOriginal.eventosInternacionales
         : (Array.isArray(pedOriginal?.tramoInternacionalEventos) ? pedOriginal.tramoInternacionalEventos : []);
-    const tieneCambios = (eventos.length > 0 || prevRaw.length > 0 || guiaPrivada !== (pedOriginal?.trackingInternacionalInterno || ''));
-    return { guiaPrivada, paisOrigen, eventos, tieneCambios };
+    const tieneCambios = (eventos.length > 0 || prevRaw.length > 0 || guiaPrivada !== (pedOriginal?.trackingInternacionalInterno || '') || courierPrivado !== (pedOriginal?.courierInternacionalInterno || ''));
+    return {
+        guiaPrivada,
+        trackingInternacionalInterno: guiaPrivada,
+        courierInternacionalInterno: courierPrivado,
+        paisOrigen,
+        eventos,
+        tieneCambios
+    };
 };
 
 window.renderizarPreviewTramoIntl = function(triggerEl = null) {
@@ -24233,8 +24334,10 @@ window.sincronizarPedidoTrackingPublico = async function(docId, ped) {
             ? ped.eventosInternacionales
             : (Array.isArray(ped.tramoInternacionalEventos) ? ped.tramoInternacionalEventos : []);
         const guiaPrivada = String(ped.trackingInternacionalInterno || '').trim();
+        const tokensPrivados = guiaPrivada.toLowerCase().split(/[\s,;/]+/).filter(t => t.length >= 4);
         const limpiarPrivada = (txt) => {
             let s = String(txt || '');
+            s = s.replace(/\b(dhl(\s+express)?|ups|usps|fedex|correios(\s+do\s+brasil)?|jadlog)\b/gi, 'Operador Logístico');
             if (guiaPrivada && guiaPrivada.length >= 4) {
                 const escaped = guiaPrivada.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
                 s = s.replace(new RegExp(escaped, 'gi'), '');
@@ -24248,7 +24351,8 @@ window.sincronizarPedidoTrackingPublico = async function(docId, ped) {
             ...ev,
             tramo: 'internacional',
             estatus: limpiarPrivada(ev.estatus),
-            ubicacion: limpiarPrivada(ev.ubicacion)
+            ubicacion: limpiarPrivada(ev.ubicacion),
+            oficina: 'Logística Internacional F&B Parts'
         }));
         const paisOrigen = ped.paisOrigenInternacional || 'Origen Internacional';
 
@@ -24258,45 +24362,65 @@ window.sincronizarPedidoTrackingPublico = async function(docId, ped) {
             clienteSanitizado = pts.length >= 2 ? `${pts[0]} ${pts[1][0]}.` : pts[0];
         }
 
-        // Recoger guías nacionales (excluyendo cualquier código que pudiera venir de tramo internacional privado)
+        // Recoger SOLO guías nacionales venezolanas (nunca DHL/UPS/USPS/FedEx ni códigos privados)
         const guiasNacionales = [];
         const invalidos = ['pendiente', 's/n', 'n/a', '-', '0', ''];
+        const esPrivado = (num, ag) => {
+            const nL = String(num || '').trim().toLowerCase();
+            if (!nL || invalidos.includes(nL)) return true;
+            if (window._esCourierInternacionalPrivado && window._esCourierInternacionalPrivado(ag)) return true;
+            if (tokensPrivados.includes(nL) || /^1z/i.test(nL)) return true;
+            return false;
+        };
+
         if (Array.isArray(ped.guiasEnvio)) {
             ped.guiasEnvio.forEach(g => {
                 const n = String(g.numero || '').trim();
-                const esNac = g.tipoTramo !== 'IMPORTACION';
-                if (esNac && n && !invalidos.includes(n.toLowerCase()) && !guiasNacionales.some(x => x.numero === n)) {
-                    guiasNacionales.push({ numero: n, agencia: g.agencia || ped.agenciaEnvio || ped.envio || 'Encomienda' });
+                const ag = g.agencia || ped.agenciaEnvio || ped.envio || 'Encomienda';
+                if (g.tipoTramo !== 'IMPORTACION' && !esPrivado(n, ag) && !guiasNacionales.some(x => x.numero === n)) {
+                    guiasNacionales.push({ numero: n, agencia: ag });
                 }
             });
         }
-        if (guiasNacionales.length === 0 && ped.tracking) {
+        if (guiasNacionales.length === 0 && ped.tracking && !(window._esCourierInternacionalPrivado && window._esCourierInternacionalPrivado(ped.agenciaEnvio || ped.envio || ''))) {
             String(ped.tracking).split(/[,;/]+/).forEach(part => {
                 const n = part.trim();
-                if (n && !invalidos.includes(n.toLowerCase()) && !guiasNacionales.some(x => x.numero === n)) {
-                    guiasNacionales.push({ numero: n, agencia: ped.agenciaEnvio || ped.envio || 'Encomienda' });
+                const ag = ped.agenciaEnvio || ped.envio || 'Encomienda';
+                if (!esPrivado(n, ag) && !guiasNacionales.some(x => x.numero === n)) {
+                    guiasNacionales.push({ numero: n, agencia: ag });
                 }
             });
+        }
+
+        // Borrar documentos públicos residuales asociados a la guía privada extranjera
+        for (const tok of tokensPrivados) {
+            if (tok && tok.length >= 6 && tok !== String(docId).toLowerCase() && !guiasNacionales.some(g => g.numero.toLowerCase() === tok)) {
+                try { await deleteDoc(doc(db, 'tracking_publico', tok)); } catch (_) {}
+            }
+        }
+        if (guiaPrivada && guiaPrivada !== docId && !guiasNacionales.some(g => g.numero === guiaPrivada)) {
+            try { await deleteDoc(doc(db, 'tracking_publico', guiaPrivada)); } catch (_) {}
         }
 
         const estLow = String(ped.estado || '').toLowerCase();
         const lastIntlTxt = eventosIntl.length > 0 ? String(eventosIntl[eventosIntl.length - 1].estatus || '').toLowerCase() : '';
+        const codigoFBP = `FBP-${String(ped.numero || ped.correlativo || docId).slice(-6).toUpperCase()}`;
 
         // CASO A: Solo Tramo Internacional (aún sin guía nacional en Venezuela)
         if (guiasNacionales.length === 0 && eventosIntl.length > 0) {
-            const enCentroLogistico = estLow.includes('casillero') || estLow.includes('sucursal') || lastIntlTxt.includes('centro logistico') || lastIntlTxt.includes('centro logístico') || lastIntlTxt.includes('listo para despacho');
+            const enCentroLogistico = estLow.includes('casillero') || estLow.includes('sucursal') || lastIntlTxt.includes('centro logistico') || lastIntlTxt.includes('centro logístico') || lastIntlTxt.includes('listo para despacho') || lastIntlTxt.includes('caracas');
             const estadoActual = enCentroLogistico ? 'en_sucursal' : 'en_transito';
             const estadoTexto = enCentroLogistico
-                ? 'Recibido en Centro Logístico Caracas — Preparando envío nacional'
-                : 'En tránsito internacional hacia Venezuela';
+                ? 'Recibido en Centro Logístico F&B Parts — Caracas (Listo para envío nacional)'
+                : 'En tránsito logístico internacional hacia Venezuela';
 
             const movs = window.unificarEventosInternacionalNacional(eventosIntl, [], '');
             await setDoc(doc(db, 'tracking_publico', docId), {
-                codigoGuia: `FBP-${String(docId).slice(0, 6).toUpperCase()}`,
+                codigoGuia: codigoFBP,
                 pedidoId: docId,
                 ordenId: docId,
-                agencia: 'Logística Internacional F&B Parts',
-                courier: 'LOGISTICA INTERNACIONAL',
+                agencia: 'Inversiones F&B Parts',
+                courier: 'INVERSIONES F&B PARTS',
                 cliente: clienteSanitizado,
                 paisOrigenInternacional: paisOrigen,
                 estadoActual,
@@ -24305,7 +24429,7 @@ window.sincronizarPedidoTrackingPublico = async function(docId, ped) {
                 fechaEmision: ped.fecha || new Date().toLocaleDateString('es-VE'),
                 fechaActualizacion: new Date().toISOString(),
                 historialMovimientos: movs
-            }, { merge: true });
+            });
             return;
         }
 
@@ -24318,7 +24442,7 @@ window.sincronizarPedidoTrackingPublico = async function(docId, ped) {
                 if (snapPrev.exists()) {
                     prevDoc = snapPrev.data();
                     if (Array.isArray(prevDoc.historialMovimientos)) {
-                        movsExistentesNac = prevDoc.historialMovimientos.filter(m => m.tramo !== 'internacional');
+                        movsExistentesNac = prevDoc.historialMovimientos.filter(m => m.tramo !== 'internacional' && !(window._esCourierInternacionalPrivado && window._esCourierInternacionalPrivado(`${m.oficina || ''} ${m.estatus || ''}`)));
                     }
                 }
             } catch(ePrev) {}
@@ -24339,10 +24463,12 @@ window.sincronizarPedidoTrackingPublico = async function(docId, ped) {
 
             const movsUnificados = window.unificarEventosInternacionalNacional(eventosIntl, movsExistentesNac, gObj.agencia);
 
-            let estadoClaveSync = prevDoc?.estadoActual || 'en_transito';
+            let estadoClaveSync = (prevDoc && !(window._esCourierInternacionalPrivado && window._esCourierInternacionalPrivado(prevDoc.agencia || prevDoc.courier || ''))) ? (prevDoc.estadoActual || 'en_transito') : 'en_transito';
             if (estLow.includes('entregad')) estadoClaveSync = 'entregado';
             else if (estLow.includes('retiro') || estLow.includes('sucursal') || estLow.includes('casillero')) estadoClaveSync = 'en_sucursal';
             else if (estLow.includes('pendiente')) estadoClaveSync = 'en_origen';
+
+            const estadoTextoPrev = prevDoc?.estadoTexto && !(window._esCourierInternacionalPrivado && window._esCourierInternacionalPrivado(prevDoc.estadoTexto)) ? prevDoc.estadoTexto : '';
 
             const payloadNac = {
                 codigoGuia: gObj.numero,
@@ -24353,17 +24479,17 @@ window.sincronizarPedidoTrackingPublico = async function(docId, ped) {
                 cliente: clienteSanitizado,
                 paisOrigenInternacional: paisOrigen,
                 estadoActual: estadoClaveSync,
-                estadoTexto: prevDoc?.estadoTexto || (estadoClaveSync === 'entregado' ? 'Entregado al cliente (Confirmado por F&B Parts)' : `Despacho en tránsito vía ${gObj.agencia}`),
+                estadoTexto: estadoTextoPrev || (estadoClaveSync === 'entregado' ? 'Entregado al cliente (Confirmado por F&B Parts)' : `Despacho nacional en tránsito vía ${gObj.agencia}`),
                 fechaEmision: prevDoc?.fechaEmision || ped.fechaGuia || ped.fecha || new Date().toLocaleDateString('es-VE'),
                 fechaActualizacion: new Date().toISOString(),
                 ciudadDestino: ped.rutasMotorizado ? ped.rutasMotorizado.toUpperCase() : (prevDoc?.ciudadDestino || 'Venezuela'),
                 historialMovimientos: movsUnificados
             };
 
-            await setDoc(doc(db, 'tracking_publico', gObj.numero), payloadNac, { merge: true });
+            await setDoc(doc(db, 'tracking_publico', gObj.numero), payloadNac);
             // Mantener también sincronizado bajo el ID del pedido si es el enlace compartido único
             if (gObj === guiasNacionales[0]) {
-                await setDoc(doc(db, 'tracking_publico', docId), payloadNac, { merge: true });
+                await setDoc(doc(db, 'tracking_publico', docId), payloadNac);
             }
         }
     } catch (e) {
@@ -24394,7 +24520,7 @@ window.guardarSoloTramoInternacional = async function(triggerEl = null) {
     const pedOriginal = (window.pedidosDBLocal && window.pedidosDBLocal[docId]) || {};
     const intlData = window.recopilarDatosTramoInternacionalModal(pedOriginal, modal);
 
-    if ((!intlData.eventos || intlData.eventos.length === 0) && !intlData.guiaPrivada) {
+    if ((!intlData.eventos || intlData.eventos.length === 0) && !intlData.trackingInternacionalInterno) {
         window._avisarTramoIntl('warning', 'Sin eventos internacionales', 'Genera al menos 1 evento internacional (con el Generador Rápido o Pegar Historial IA) antes de guardar.');
         return;
     }
@@ -24405,18 +24531,58 @@ window.guardarSoloTramoInternacional = async function(triggerEl = null) {
 
     try {
         const lastTxt = intlData.eventos.length > 0 ? String(intlData.eventos[intlData.eventos.length - 1].estatus || '').toLowerCase() : '';
-        const enCaracas = lastTxt.includes('centro logistico') || lastTxt.includes('centro logístico') || lastTxt.includes('listo para despacho');
+        const enCaracas = lastTxt.includes('centro logistico') || lastTxt.includes('centro logístico') || lastTxt.includes('listo para despacho') || lastTxt.includes('caracas');
 
         const upd = {
-            trackingInternacionalInterno: intlData.guiaPrivada,
+            trackingInternacionalInterno: intlData.trackingInternacionalInterno,
+            courierInternacionalInterno: intlData.courierInternacionalInterno,
             paisOrigenInternacional: intlData.paisOrigen,
             eventosInternacionales: intlData.eventos,
             tramoInternacionalEventos: intlData.eventos,
             fechaActualizacionGuia: new Date().toISOString()
         };
 
-        if (!pedOriginal.tracking && (!pedOriginal.estado || ['Pendiente', 'Procesando', 'En Importación', 'En Importación / Amazon'].includes(pedOriginal.estado))) {
+        // Limpiar cualquier tracking extranjero o courier internacional que haya quedado filtrado en los campos públicos del pedido
+        const tokensPrivLimpiar = String(intlData.trackingInternacionalInterno || '').toLowerCase().split(/[\s,;/]+/).filter(t => t.length >= 4);
+        const docsPublicosABorrar = new Set();
+        if (intlData.trackingInternacionalInterno) docsPublicosABorrar.add(intlData.trackingInternacionalInterno);
+        tokensPrivLimpiar.forEach(t => { if (t.length >= 6) docsPublicosABorrar.add(t); });
+
+        if (Array.isArray(pedOriginal.guiasEnvio) && pedOriginal.guiasEnvio.length > 0) {
+            const guiasLimpias = pedOriginal.guiasEnvio.filter(g => {
+                const nG = String(g.numero || '').trim();
+                const esPriv = g.tipoTramo === 'IMPORTACION' || window._esCourierInternacionalPrivado(g.agencia) || (nG && (tokensPrivLimpiar.includes(nG.toLowerCase()) || /^1z/i.test(nG)));
+                if (esPriv && nG) docsPublicosABorrar.add(nG);
+                return !esPriv;
+            });
+            if (guiasLimpias.length !== pedOriginal.guiasEnvio.length) {
+                upd.guiasEnvio = guiasLimpias;
+                upd.bultosCount = guiasLimpias.length;
+                upd.tracking = guiasLimpias.map(g => g.numero).join(', ');
+                upd.ultimaGuiaAsignada = guiasLimpias.length > 0 ? guiasLimpias[guiasLimpias.length - 1].numero : '';
+                if (guiasLimpias.length === 0 && window._esCourierInternacionalPrivado(pedOriginal.agenciaEnvio || '')) {
+                    upd.agenciaEnvio = '';
+                }
+            }
+        }
+        if (pedOriginal.tracking && (window._esCourierInternacionalPrivado(pedOriginal.agenciaEnvio || pedOriginal.envio || '') || tokensPrivLimpiar.includes(String(pedOriginal.tracking).trim().toLowerCase()))) {
+            String(pedOriginal.tracking).split(/[,;/]+/).map(s => s.trim()).filter(Boolean).forEach(n => docsPublicosABorrar.add(n));
+            upd.tracking = upd.tracking || '';
+            upd.ultimaGuiaAsignada = upd.ultimaGuiaAsignada || '';
+            if (window._esCourierInternacionalPrivado(pedOriginal.agenciaEnvio || '')) upd.agenciaEnvio = '';
+            if (window._esCourierInternacionalPrivado(pedOriginal.envio || '')) upd.envio = 'Encomienda Nacional';
+        }
+
+        const trackingActualLimpio = (upd.tracking !== undefined ? upd.tracking : pedOriginal.tracking) || '';
+        if (!trackingActualLimpio && (!pedOriginal.estado || ['Pendiente', 'Procesando', 'En Importación', 'En Importación / Amazon', 'Despachado'].includes(pedOriginal.estado))) {
             upd.estado = enCaracas ? 'En Casillero / Listo para Despacho' : 'En Importación';
+        }
+
+        // Eliminar cualquier tracking_publico/{guiaExtranjera} que pudiera existir
+        for (const pubOld of docsPublicosABorrar) {
+            if (pubOld && pubOld !== docId) {
+                try { await deleteDoc(doc(db, 'tracking_publico', pubOld)); } catch (_) {}
+            }
         }
 
         await updateDoc(doc(db, 'pedidos', docId), upd);
@@ -24438,8 +24604,8 @@ window.guardarSoloTramoInternacional = async function(triggerEl = null) {
         if (typeof Swal !== 'undefined') {
             Swal.fire({
                 icon: 'success',
-                title: '✈️ Tramo Internacional Guardado',
-                html: `<p style="font-size:13px;">Se guardaron <b>${intlData.eventos.length} evento(s)</b> sanitizados desde <b>${SecuritySanitizer.escapeHtml(intlData.paisOrigen)}</b> en <code>pedidos/${SecuritySanitizer.escapeHtml(docId)}</code> y se sincronizó <code>tracking_publico/${SecuritySanitizer.escapeHtml(docId)}</code> (guía privada protegida).</p><code style="font-size:11px; background:#f1f5f9; padding:6px 8px; border-radius:6px; display:block; margin-top:8px; word-break:break-all;">${linkCliente}</code>`,
+                title: '✈️ Tramo Internacional Guardado (Privado)',
+                html: `<p style="font-size:13px;">Se guardaron <b>${intlData.eventos.length} evento(s)</b> sanitizados desde <b>${SecuritySanitizer.escapeHtml(intlData.paisOrigen)}</b> únicamente en <code>pedidos/${SecuritySanitizer.escapeHtml(docId)}</code> y se publicó la vista segura <b>Inversiones F&B Parts</b> sin exponer guía ni courier extranjero.</p><code style="font-size:11px; background:#f1f5f9; padding:6px 8px; border-radius:6px; display:block; margin-top:8px; word-break:break-all;">${linkCliente}</code>`,
                 confirmButtonText: '🔗 Copiar Link del Cliente',
                 confirmButtonColor: '#0369a1',
                 showCancelButton: true,

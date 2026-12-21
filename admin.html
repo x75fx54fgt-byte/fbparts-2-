@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
     <script>
-        window.FB_PWA_VERSION = '2026.12.21-v19';
+        window.FB_PWA_VERSION = '2026.12.21-v20';
         window._pwaErroresLog = window._pwaErroresLog || [];
         window.registrarErrorPWA = function(tipo, mensaje, archivo, linea) {
             try {
@@ -179,8 +179,8 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js" crossorigin="anonymous"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js" crossorigin="anonymous"></script>
 
-    <link rel="stylesheet" href="styles.css?v=20261221_v19">
-    <link rel="stylesheet" href="styles-mobile-admin.css?v=20261221_v19">
+    <link rel="stylesheet" href="styles.css?v=20261221_v20">
+    <link rel="stylesheet" href="styles-mobile-admin.css?v=20261221_v20">
 
     <style>
 
@@ -1489,7 +1489,7 @@
                     </button>
                 </div>
                 <div id="sidebar-pwa-version-box" class="text-center text-[10px] text-gray-400 font-mono">
-                    PWA v<span id="sidebar-pwa-version">2026.12.21-v19</span>
+                    PWA v<span id="sidebar-pwa-version">2026.12.21-v20</span>
                 </div>
             </div>
         </aside>
@@ -5860,17 +5860,21 @@
                 <!-- Layout 2 Columnas Limpio y Sin Desbordamientos -->
                 <div style="display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.18fr); gap: 18px; align-items: start; box-sizing: border-box; width: 100%;">
                     
-                    <!-- Columna Izquierda: Datos de la Guía -->
-                    <div style="background: #f8faf9; border: 1px solid #e2e8f0; border-radius: 8px; padding: 16px; min-width: 0; max-width: 100%; box-sizing: border-box;">
+                    <!-- Columna Izquierda: BLOQUE A — Guía Nacional en Venezuela (Visible para el cliente) -->
+                    <div style="background: #f8faf9; border: 1.5px solid #bbf7d0; border-radius: 8px; padding: 16px; min-width: 0; max-width: 100%; box-sizing: border-box;">
                         
-                        <!-- Encabezado que respira bien con gap y flex-wrap -->
-                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; padding-bottom: 10px; border-bottom: 1px solid #e2e8f0; gap: 12px; flex-wrap: wrap;">
+                        <!-- Encabezado Bloque A -->
+                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; padding-bottom: 10px; border-bottom: 1px solid #d1fae5; gap: 10px; flex-wrap: wrap;">
                             <span style="font-family: 'Oswald', sans-serif; font-size: 14.5px; font-weight: 700; color: #385723; text-transform: uppercase; letter-spacing: 0.5px; display: inline-flex; align-items: center; gap: 6px;">
-                                <i class="fas fa-barcode" style="color: #5e8877;"></i> DATOS DE LA GUÍA
+                                🚚 BLOQUE A: GUÍA NACIONAL EN VENEZUELA
                             </span>
                             <span id="modal-guia-badge-confianza" style="font-size: 11px; font-weight: 700; padding: 4px 10px; border-radius: 14px; background: #dcfce7; color: #15803d; border: 1px solid #bbf7d0; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap;">
-                                <i class="fas fa-shield-alt"></i> Confianza: Alta
+                                <i class="fas fa-eye"></i> Visible al Cliente
                             </span>
+                        </div>
+
+                        <div style="background: #f0fdf4; border: 1px dashed #86efac; color: #166534; font-size: 11px; padding: 7px 10px; border-radius: 6px; margin-bottom: 12px; line-height: 1.4;">
+                            <i class="fas fa-info-circle"></i> <b>Nota:</b> Déjalo vacío mientras el pedido esté en importación; llénalo cuando despaches el paquete dentro de Venezuela.
                         </div>
 
                         <!-- Barra de Navegación de Cola Multi-Foto (Si hay varias imágenes cargadas) -->
@@ -5897,30 +5901,14 @@
                             <span style="font-size: 10.5px; color: #64748b; margin-top: 4px; display: block;">🔍 Clic en la imagen para ampliar</span>
                         </div>
 
-                        <!-- Tipo de Tramo (Importación Amazon vs Entrega al Cliente) -->
-                        <div style="margin-bottom: 12px; background: #ffffff; border: 1.5px solid #cbd5e1; border-radius: 7px; padding: 8px 10px;">
-                            <label style="display: block; font-size: 11.5px; font-weight: 700; color: #334155; margin-bottom: 6px;">
-                                <i class="fas fa-route" style="color: #5e8877;"></i> Tipo de Tramo del Bulto:
-                            </label>
-                            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px;" id="modal-guia-tramo-toggles">
-                                <button type="button" id="btn-tramo-importacion" class="btn-toggle-tramo" onclick="window.seleccionarTramoModalGuia('IMPORTACION')"
-                                        style="background: #ffffff; border: 1.5px solid #cbd5e1; color: #475569; padding: 7px 8px; border-radius: 6px; font-size: 11px; font-weight: 700; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 6px; transition: all 0.15s;">
-                                    <i class="fas fa-plane-arrival" style="color: #b45309;"></i> 📦 Importación (Amazon)
-                                </button>
-                                <button type="button" id="btn-tramo-entrega" class="btn-toggle-tramo active" onclick="window.seleccionarTramoModalGuia('ENTREGA_CLIENTE')"
-                                        style="background: #385723; border: 1.5px solid #2c441b; color: #ffffff; padding: 7px 8px; border-radius: 6px; font-size: 11px; font-weight: 700; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 6px; transition: all 0.15s;">
-                                    <i class="fas fa-truck" style="color: #4ade80;"></i> 🚗 Entrega a Cliente
-                                </button>
-                            </div>
-                            <input type="hidden" id="modal-guia-tramo-val" value="ENTREGA_CLIENTE">
-                        </div>
+                        <input type="hidden" id="modal-guia-tramo-val" value="ENTREGA_CLIENTE">
 
-                        <!-- Empresas de Envíos / Transporte (Nacionales e Internacionales) -->
+                        <!-- Encomiendas Nacionales en Venezuela -->
                         <div style="margin-bottom: 14px;">
-                            <div style="font-size: 11px; font-weight: 800; color: #64748b; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 5px; display: flex; align-items: center; gap: 5px;">
-                                <i class="fas fa-flag"></i> Nacionales / Encomiendas:
+                            <div style="font-size: 11px; font-weight: 800; color: #475569; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 6px; display: flex; align-items: center; gap: 5px;">
+                                <i class="fas fa-flag" style="color: #385723;"></i> Encomienda / Entrega Nacional (Venezuela):
                             </div>
-                            <div id="modal-guia-agencias-nacionales" style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 7px; margin-bottom: 9px;">
+                            <div id="modal-guia-agencias-nacionales" style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 7px; margin-bottom: 6px;">
                                 <button type="button" class="btn-toggle-agencia active" data-agencia="Tealca" onclick="window.seleccionarAgenciaModalGuia('Tealca')">
                                     <i class="fas fa-shipping-fast"></i> Tealca
                                 </button>
@@ -5929,6 +5917,9 @@
                                 </button>
                                 <button type="button" class="btn-toggle-agencia" data-agencia="MRW" onclick="window.seleccionarAgenciaModalGuia('MRW')">
                                     <i class="fas fa-box"></i> MRW
+                                </button>
+                                <button type="button" class="btn-toggle-agencia" data-agencia="Liberty Express" onclick="window.seleccionarAgenciaModalGuia('Liberty Express')">
+                                    <i class="fas fa-shipping-fast"></i> Liberty Express
                                 </button>
                                 <button type="button" class="btn-toggle-agencia" data-agencia="Handling" onclick="window.seleccionarAgenciaModalGuia('Handling')">
                                     <i class="fas fa-truck-loading"></i> Handling
@@ -5940,39 +5931,23 @@
                                     <i class="fas fa-pallet"></i> RLU Cargo
                                 </button>
                                 <button type="button" class="btn-toggle-agencia" data-agencia="Motorizado" onclick="window.seleccionarAgenciaModalGuia('Motorizado')">
-                                    <i class="fas fa-motorcycle"></i> Motorizado
+                                    <i class="fas fa-motorcycle"></i> Delivery Local Caracas
                                 </button>
-                                <button type="button" class="btn-toggle-agencia" data-agencia="Otra" onclick="window.seleccionarAgenciaModalGuia('Otra')">
-                                    <i class="fas fa-truck-moving"></i> Otra
+                                <button type="button" class="btn-toggle-agencia" data-agencia="Otra" onclick="window.seleccionarAgenciaModalGuia('Otra')" style="grid-column: 1 / -1;">
+                                    <i class="fas fa-truck-moving"></i> Otra Encomienda Nacional
                                 </button>
-                            </div>
-
-                            <!-- Grupo Visual: Internacional / Amazon -->
-                            <div style="background: #fffbeb; border: 1.5px solid #fde68a; border-radius: 7px; padding: 8px 10px;">
-                                <div style="font-size: 11px; font-weight: 800; color: #b45309; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 6px; display: flex; align-items: center; justify-content: space-between;">
-                                    <span><i class="fas fa-globe-americas"></i> Internacional / Amazon:</span>
-                                    <span style="font-size: 9.5px; background: #fef3c7; color: #92400e; padding: 1px 6px; border-radius: 4px; border: 1px solid #fcd34d;">Casillero / Proveedor</span>
-                                </div>
-                                <div id="modal-guia-agencias-internacionales" style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 7px;">
-                                    <button type="button" class="btn-toggle-agencia" data-agencia="UPS" onclick="window.seleccionarAgenciaModalGuia('UPS')" style="border-color: #fcd34d;">
-                                        <i class="fab fa-ups" style="color: #351c15;"></i> UPS (Amazon)
-                                    </button>
-                                    <button type="button" class="btn-toggle-agencia" data-agencia="DHL" onclick="window.seleccionarAgenciaModalGuia('DHL')" style="border-color: #fcd34d;">
-                                        <i class="fab fa-dhl" style="color: #d40511;"></i> DHL Express
-                                    </button>
-                                </div>
                             </div>
                             <input type="hidden" id="modal-guia-agencia-val" value="Tealca">
                         </div>
 
-                        <!-- Número de Guía (Con espacio amplio) -->
+                        <!-- Número de Guía Nacional (Con espacio amplio) -->
                         <div style="margin-bottom: 14px;">
                             <label style="display: block; font-size: 12px; font-weight: 700; color: #334155; margin-bottom: 4px;">
-                                <i class="fas fa-hashtag" style="color: #5e8877;"></i> Número de Guía / Tracking: <span style="color:#b91c1c;">*</span>
+                                <i class="fas fa-hashtag" style="color: #5e8877;"></i> Número de Guía Nacional (Tealca / Zoom / MRW):
                             </label>
-                            <input type="text" id="modal-guia-numero-val" placeholder="Ej: 20145678" oninput="window._actualizarEstadoGuiaInputsLigero()"
-                                   style="width: 100%; max-width: 100%; box-sizing: border-box; padding: 9px 12px; font-family: monospace; font-size: 14.5px; font-weight: 700; border: 1.5px solid #cbd5e1; border-radius: 6px; background: white; color: #1e293b; outline: none; transition: border-color 0.15s;">
-                            <!-- Alerta en vivo si el número ya existe en este pedido -->
+                            <input type="text" id="modal-guia-numero-val" placeholder="Dejar vacío durante importación (Ej: 20145678 al despachar en VZLA)" oninput="window._actualizarEstadoGuiaInputsLigero()"
+                                   style="width: 100%; max-width: 100%; box-sizing: border-box; padding: 9px 12px; font-family: monospace; font-size: 14px; font-weight: 700; border: 1.5px solid #cbd5e1; border-radius: 6px; background: white; color: #1e293b; outline: none; transition: border-color 0.15s;">
+                            <!-- Alerta en vivo si el número ya existe o parece guía extranjera -->
                             <div id="modal-guia-alerta-duplicado" style="display: none; background: #fffbeb; border: 1px solid #fde68a; color: #b45309; padding: 6px 10px; border-radius: 6px; font-size: 11.5px; margin-top: 6px;"></div>
                         </div>
 
@@ -6034,10 +6009,10 @@
 
                 </div>
 
-                <!-- ✈️ TRAMO INTERNACIONAL PREVIO (IMPORTACIÓN MULTI-COURIER) -->
-                <details id="detalles-tramo-internacional" style="margin-top: 16px; background: #f0f9ff; border: 1.5px solid #bae6fd; border-radius: 10px; padding: 12px 16px; box-sizing: border-box;">
+                <!-- ✈️ BLOQUE B: TRAMO INTERNACIONAL PREVIO (100% PRIVADO — SOLO ADMIN) -->
+                <details id="detalles-tramo-internacional" style="margin-top: 16px; background: #f0f9ff; border: 1.5px solid #7dd3fc; border-radius: 10px; padding: 12px 16px; box-sizing: border-box;">
                     <summary style="cursor: pointer; font-family: 'Oswald', sans-serif; font-size: 14px; font-weight: 700; color: #0369a1; text-transform: uppercase; letter-spacing: 0.4px; display: flex; align-items: center; justify-content: space-between; list-style: none;">
-                        <span>✈️ Tramo Internacional Previo (Importación Multi-Courier)</span>
+                        <span>✈️ BLOQUE B: Tramo Internacional Previo (100% Privado — Solo Admin)</span>
                         <span id="badge-tramo-intl-resumen" style="font-family: 'Roboto', sans-serif; font-size: 11px; background: #ffffff; color: #0284c7; border: 1px solid #7dd3fc; padding: 2px 9px; border-radius: 999px;">0 eventos</span>
                     </summary>
 
@@ -6045,9 +6020,9 @@
                         <!-- Campo privado solo admin -->
                         <div style="background: #fffbeb; border: 1px solid #fde68a; border-radius: 7px; padding: 9px 12px; margin-bottom: 12px;">
                             <label style="display: block; font-size: 11.5px; font-weight: 700; color: #92400e; margin-bottom: 4px;">
-                                🔒 Courier / Guía Internacional (Solo uso interno admin — Nunca visible al cliente):
+                                🔒 Courier y Guía Internacional (Uso interno — Ej: DHL 6713943051 — Nunca visible al cliente):
                             </label>
-                            <input type="text" id="modal-guia-intl-privada" placeholder="Ej: DHL 1234567890 / UPS 1Z... / Correios BR..."
+                            <input type="text" id="modal-guia-intl-privada" placeholder="Ej: DHL 6713943051 / UPS 1Z... / Correios BR..."
                                    style="width: 100%; box-sizing: border-box; padding: 7px 10px; font-family: monospace; font-size: 12.5px; border: 1px solid #fcd34d; border-radius: 5px; background: #ffffff;">
                         </div>
 
@@ -6658,7 +6633,7 @@
             }
         }, 8000);
     </script>
-    <script type="module" src="admin_logic.js?v=20261221_v19"></script>
+    <script type="module" src="admin_logic.js?v=20261221_v20"></script>
 
 
     <!-- MODAL AUDITORIA INTERNA -->
@@ -7599,7 +7574,7 @@
             </button>
         </div>
         <div style="text-align: center; font-size: 10px; color: #94a3b8; padding: 4px 12px calc(6px + env(safe-area-inset-bottom, 0px)) 12px; font-family: monospace; background: #fafafa;">
-            F&B Parts Admin PWA v2026.12.21-v19
+            F&B Parts Admin PWA v2026.12.21-v20
         </div>
     </div>
 
