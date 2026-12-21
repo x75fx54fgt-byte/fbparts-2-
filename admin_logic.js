@@ -2383,7 +2383,10 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
                 trackingMotVal = `MOT${letMot}-${aleatorio}`;
             }
 
+            const sigNum = window.obtenerSiguienteNumeroPedidoGlobal ? await window.obtenerSiguienteNumeroPedidoGlobal() : 1;
             const nuevoPedido = {
+                numeroPedido: sigNum,
+                codigoGuiaPublica: window.formatearCodigoGuiaFBP ? window.formatearCodigoGuiaFBP(sigNum) : `FBP-${String(sigNum).padStart(6, '0')}`,
                 email: SecuritySanitizer.cleanText(document.getElementById('client-email').value, 100),
                 cliente: SecuritySanitizer.cleanText(document.getElementById('client-name').value, 120),
                 total: SecuritySanitizer.sanitizeAmount(totalPedido),
@@ -3114,7 +3117,11 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
 
                 pedidosFiltrados.forEach((ped, idx) => {
                     const docId = ped.id;
-                    const numOrden = idx + 1;
+                    const numOrden = (ped.numeroPedido && parseInt(ped.numeroPedido, 10) > 0) ? parseInt(ped.numeroPedido, 10) : (idx + 1);
+                    ped._numOrdenVisual = idx + 1;
+                    if (window.pedidosDBLocal && window.pedidosDBLocal[docId]) {
+                        window.pedidosDBLocal[docId]._numOrdenVisual = idx + 1;
+                    }
 
                     let badgeClass = 'badge-status-activo';
                     if(ped.estado === 'Pendiente' || ped.estado === 'Procesando') badgeClass = 'badge-status-inactivo';
@@ -3153,6 +3160,7 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
                         return String(ped.tracking).split(/[,;/]+/).map(s => s.trim()).filter(s => s && !esTrackingSoloPrivado(s, '')).join(', ');
                     })();
 
+                    const infoCorr = window.asegurarCorrelativoPedido ? window.asegurarCorrelativoPedido(docId, ped, numOrden) : { numCorrelativo: numOrden, codigoFBP: `FBP-${String(numOrden).padStart(6, '0')}` };
                     if (ped.envio && ped.envio.includes('Motorizado')) {
                         let guiaReal = ped.trackingMotorizado || trackingPublicoLimpiar || 'Pendiente';
                         if (guiaReal && guiaReal !== 'Pendiente') tieneGuiaAsignada = true;
@@ -3161,7 +3169,7 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
                         const agBruta = ped.agenciaEnvio || '';
                         const agenciaNombre = (window._esCourierInternacionalPrivado && window._esCourierInternacionalPrivado(agBruta)) ? 'Nacional' : (agBruta || 'Tealca/Zoom');
                         if (ped.trackingMotorizado) trackingHtml += `<span style="font-size:11px; color:#1d6fa5;">🏍️ Traslado Agencia: <b>${ped.trackingMotorizado}</b></span><br>`;
-                        if (evIntlPed.length > 0 || ped.trackingInternacionalInterno) {
+                        if (evIntlPed.length > 0 || ped.trackingInternacionalInterno || ped.codigoGuiaPublica) {
                             const paisIntlEsc = SecuritySanitizer.escapeHtml(ped.paisOrigenInternacional || 'Importación');
                             const privInfo = [ped.courierInternacionalInterno, ped.trackingInternacionalInterno].filter(Boolean).join(' ');
                             trackingHtml += `<span style="font-size:10.5px; color:#0369a1; background:#e0f2fe; padding:1px 6px; border-radius:4px; font-weight:700; display:inline-block; margin-bottom:2px;">✈️ ${paisIntlEsc} (${evIntlPed.length} hitos)</span><br>`;
@@ -3173,16 +3181,18 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
                             tieneGuiaAsignada = true;
                             const numMostrar = guiasNacionalesPed.length > 0 ? guiasNacionalesPed.map(g => g.numero).join(', ') : trackingPublicoLimpiar;
                             trackingHtml += `<span style="font-size:11px; color:#d35400;">📦 Guía ${SecuritySanitizer.escapeHtml(agenciaNombre)}: <b>${SecuritySanitizer.escapeHtml(numMostrar)}</b></span><br>`;
-                        } else if (evIntlPed.length > 0 || ped.trackingInternacionalInterno) {
+                        } else if (evIntlPed.length > 0 || ped.trackingInternacionalInterno || ped.codigoGuiaPublica) {
+                            trackingHtml += `<span style="font-size:11px; color:#0f766e; background:#f0fdfa; border:1px solid #99f6e4; padding:1px 6px; border-radius:4px; font-weight:700; display:inline-block; margin-bottom:2px;">🏷️ Guía Interna: <b>${SecuritySanitizer.escapeHtml(infoCorr.codigoFBP)}</b></span><br>`;
                             trackingHtml += `<span style="font-size:10.5px; color:#64748b;">Esperando guía nacional</span><br>`;
                         }
-                        if (!trackingPublicoLimpiar && guiasNacionalesPed.length === 0 && !ped.trackingMotorizado && evIntlPed.length === 0 && !ped.trackingInternacionalInterno) {
+                        if (!trackingPublicoLimpiar && guiasNacionalesPed.length === 0 && !ped.trackingMotorizado && evIntlPed.length === 0 && !ped.trackingInternacionalInterno && !ped.codigoGuiaPublica) {
                             trackingHtml += `<span style="font-size:11px; color:#999;">Sin guías asignadas</span><br>`;
                         }
                     } else {
-                        if (evIntlPed.length > 0 || ped.trackingInternacionalInterno) {
+                        if (evIntlPed.length > 0 || ped.trackingInternacionalInterno || ped.codigoGuiaPublica) {
                             const paisIntlEsc = SecuritySanitizer.escapeHtml(ped.paisOrigenInternacional || 'Importación');
                             trackingHtml += `<span style="font-size:10.5px; color:#0369a1; background:#e0f2fe; padding:1px 6px; border-radius:4px; font-weight:700; display:inline-block; margin-bottom:2px;">✈️ ${paisIntlEsc} (${evIntlPed.length} hitos)</span><br>`;
+                            trackingHtml += `<span style="font-size:11px; color:#0f766e; background:#f0fdfa; border:1px solid #99f6e4; padding:1px 6px; border-radius:4px; font-weight:700; display:inline-block; margin-bottom:2px;">🏷️ Guía Interna: <b>${SecuritySanitizer.escapeHtml(infoCorr.codigoFBP)}</b></span><br>`;
                         } else {
                             trackingHtml = `<span style="font-size:11px; color:#999;">Sin guía (Retiro en Local)</span><br>`;
                         }
@@ -3191,7 +3201,7 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
                     // Botón de acción de Guía (WhatsApp si ya tiene / Asignar si no tiene)
                     let btnGuiaAccion = '';
                     const esRetiroLocal = ped.envio && ped.envio.toLowerCase().includes('retiro');
-                    const tieneSoloIntl = !tieneGuiaAsignada && evIntlPed.length > 0;
+                    const tieneSoloIntl = !tieneGuiaAsignada && (evIntlPed.length > 0 || Boolean(ped.trackingInternacionalInterno) || Boolean(ped.codigoGuiaPublica));
                     if (tieneGuiaAsignada) {
                         btnGuiaAccion = `
                             <button type="button" onclick="window.copiarMensajeGuiaPedido('${docId}')" style="background:#25D366; color:white; border:none; padding:8px 12px; border-radius:4px; cursor:pointer;" title="📲 Copiar Mensaje de Guía para WhatsApp"><i class="fab fa-whatsapp"></i></button>
@@ -4939,6 +4949,7 @@ REGLAS CRÍTICAS:
 
             const trackingConsolidado = guiasExistentes.map(g => g.numero).join(', ');
 
+            const infoCorrAsig = window.asegurarCorrelativoPedido ? window.asegurarCorrelativoPedido(docId, pedOriginal) : null;
             const updateData = {
                 guiasEnvio: guiasExistentes,
                 bultosCount: guiasExistentes.length,
@@ -4947,6 +4958,10 @@ REGLAS CRÍTICAS:
                 fechaGuia: new Date().toLocaleDateString('es-VE'),
                 fechaActualizacionGuia: new Date().toISOString()
             };
+            if (infoCorrAsig) {
+                updateData.numeroPedido = infoCorrAsig.numCorrelativo;
+                updateData.codigoGuiaPublica = infoCorrAsig.codigoFBP;
+            }
 
             if (agencia === 'Motorizado') {
                 updateData.trackingMotorizado = trackingConsolidado;
@@ -5187,11 +5202,14 @@ REGLAS CRÍTICAS:
             }
 
             if (guias.length === 0) {
+                const infoCorrMsg = window.asegurarCorrelativoPedido ? window.asegurarCorrelativoPedido(docId, ped) : null;
+                const codFbpMsg = infoCorrMsg?.codigoFBP || ped.codigoGuiaPublica || '';
                 const linkPublico = infoLink?.url || (docId ? `https://www.fybparts.com/rastreo.html?pedido=${encodeURIComponent(docId)}` : 'https://www.fybparts.com/rastreo.html');
                 return `Estimado/a *${cliente}*, un saludo cordial de parte de *Inversiones F&B Parts*. 🚗⚙️\n\n` +
                        `Le informamos que su pedido ya cuenta con seguimiento logístico activo de *Inversiones F&B Parts*:\n\n` +
+                       (codFbpMsg ? `🏷️ *Guía Interna de Rastreo:* \`${codFbpMsg}\`\n` : '') +
                        `🔗 *Enlace de Rastreo Oficial:* ${linkPublico}\n\n` +
-                       `Desde este enlace podrá visualizar el avance de su envío en tiempo real. ¡Gracias por su confianza! 🤝`;
+                       `Desde este enlace (o ingresando su código en nuestro portal) podrá visualizar el avance de su envío en tiempo real. ¡Gracias por su confianza! 🤝`;
             }
 
             let bloqueGuias = '';
@@ -13327,7 +13345,10 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
                 trackingVal = `MOT${letMot}-${aleatorio}`;
             }
 
+            const infoCorrEdit = window.asegurarCorrelativoPedido ? window.asegurarCorrelativoPedido(docId, pedOriginal) : null;
             const datosActualizados = {
+                numeroPedido: infoCorrEdit ? infoCorrEdit.numCorrelativo : (pedOriginal.numeroPedido || 1),
+                codigoGuiaPublica: infoCorrEdit ? infoCorrEdit.codigoFBP : (pedOriginal.codigoGuiaPublica || 'FBP-000001'),
                 email: document.getElementById('edit-pedido-email').value.trim(),
                 cliente: document.getElementById('edit-pedido-cliente').value.trim(),
                 envio: envioVal,
@@ -13733,7 +13754,10 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
             const pagarFleteEdit = !!document.getElementById('edit-pedido-pagar-flete')?.checked;
             const montoFleteEdit = pagarFleteEdit ? SecuritySanitizer.sanitizeAmount(document.getElementById('edit-pedido-monto-flete')?.value) : 0;
 
+            const infoCorrEdit = window.asegurarCorrelativoPedido ? window.asegurarCorrelativoPedido(docId, pedOriginal) : null;
             const datosActualizados = {
+                numeroPedido: infoCorrEdit ? infoCorrEdit.numCorrelativo : (pedOriginal.numeroPedido || 1),
+                codigoGuiaPublica: infoCorrEdit ? infoCorrEdit.codigoFBP : (pedOriginal.codigoGuiaPublica || 'FBP-000001'),
                 email: document.getElementById('edit-pedido-email').value.trim(),
                 cliente: document.getElementById('edit-pedido-cliente').value.trim(),
                 envio: envioVal,
@@ -16742,7 +16766,10 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
             });
             const hoy = new Date();
             const fechaStr = String(hoy.getDate()).padStart(2,'0') + '/' + String(hoy.getMonth()+1).padStart(2,'0') + '/' + hoy.getFullYear();
+            const sigNumCambio = window.obtenerSiguienteNumeroPedidoGlobal ? await window.obtenerSiguienteNumeroPedidoGlobal() : 1;
             const nuevoPedido = {
+                numeroPedido: sigNumCambio,
+                codigoGuiaPublica: window.formatearCodigoGuiaFBP ? window.formatearCodigoGuiaFBP(sigNumCambio) : `FBP-${String(sigNumCambio).padStart(6, '0')}`,
                 cliente, email: pedOriginal.email || '', telefono: pedOriginal.telefono || '',
                 direccion, municipio: pedOriginal.municipio || '', envio, productos, total,
                 estado: 'Pendiente', fecha: fechaStr, esCambio: true, etiquetaCambio: etiqueta,
@@ -23850,6 +23877,76 @@ window.renderizarHistorialLiquidaciones = function() {
 // =========================================================================
 window._tramoInternacionalEventosTemp = [];
 
+window.formatearCodigoGuiaFBP = function(numero) {
+    const n = parseInt(String(numero || '').replace(/\D+/g, ''), 10);
+    if (!n || n <= 0) return '';
+    return `FBP-${String(n).padStart(6, '0')}`;
+};
+
+window.obtenerSiguienteNumeroPedidoGlobal = async function() {
+    let lista = window._pedidosTodosCache;
+    if (!Array.isArray(lista) || lista.length === 0) {
+        try {
+            const snap = await getDocs(collection(db, "pedidos"));
+            lista = [];
+            snap.forEach(d => lista.push({ id: d.id, ...d.data() }));
+        } catch (_) {
+            lista = [];
+        }
+    }
+    let maxNum = 0;
+    lista.forEach(p => {
+        const np = parseInt(p?.numeroPedido || p?.correlativo || 0, 10);
+        if (np > maxNum) maxNum = np;
+    });
+    return Math.max(maxNum, lista.length) + 1;
+};
+
+window.asegurarCorrelativoPedido = function(docId, ped = null, numVisualOpcional = null) {
+    const lista = Array.isArray(window._pedidosTodosCache) ? window._pedidosTodosCache : [];
+    const pedObj = ped || (docId && window.pedidosDBLocal ? window.pedidosDBLocal[docId] : null) || {};
+
+    // 1. Si ya tiene numeroPedido numérico guardado en Firestore
+    const npExistente = parseInt(pedObj.numeroPedido || pedObj.correlativo || 0, 10);
+    if (npExistente > 0) {
+        return { numCorrelativo: npExistente, codigoFBP: window.formatearCodigoGuiaFBP(npExistente) };
+    }
+
+    // 2. Si ya tenía codigoGuiaPublica numérico FBP-000007
+    const matchFbp = String(pedObj.codigoGuiaPublica || '').trim().match(/^FBP-(\d+)$/i);
+    if (matchFbp) {
+        const n = parseInt(matchFbp[1], 10);
+        if (n > 0) return { numCorrelativo: n, codigoFBP: window.formatearCodigoGuiaFBP(n) };
+    }
+
+    // 3. Usar número secuencial mostrado en la tabla Gestión de Pedidos si no está ocupado por otro docId
+    const visualCand = parseInt(numVisualOpcional || pedObj._numOrdenVisual || 0, 10);
+    const yaOcupado = (n) => lista.some(p => p.id !== docId && parseInt(p.numeroPedido || p.correlativo || 0, 10) === n);
+    if (visualCand > 0 && !yaOcupado(visualCand)) {
+        return { numCorrelativo: visualCand, codigoFBP: window.formatearCodigoGuiaFBP(visualCand) };
+    }
+
+    // 4. Fallback determinístico cronológico en la lista de pedidos (nunca letras aleatorias)
+    if (lista.length > 0 && docId) {
+        const ordenados = [...lista].sort((a, b) => {
+            const ta = Number(a.timestamp || 0) || (window.parseFechaSegura ? (window.parseFechaSegura(a.fecha)?.getTime() || 0) : 0);
+            const tb = Number(b.timestamp || 0) || (window.parseFechaSegura ? (window.parseFechaSegura(b.fecha)?.getTime() || 0) : 0);
+            if (ta !== tb) return ta - tb;
+            return String(a.id || '').localeCompare(String(b.id || ''));
+        });
+        const pos = ordenados.findIndex(p => p.id === docId);
+        let cand = pos >= 0 ? (pos + 1) : (lista.length + 1);
+        while (yaOcupado(cand)) cand++;
+        return { numCorrelativo: cand, codigoFBP: window.formatearCodigoGuiaFBP(cand) };
+    }
+
+    // Último respaldo puramente numérico
+    let numFallback = 1;
+    const digitsDoc = String(docId || '').replace(/\D+/g, '');
+    if (digitsDoc) numFallback = parseInt(digitsDoc.slice(-5), 10) || 1;
+    return { numCorrelativo: numFallback, codigoFBP: window.formatearCodigoGuiaFBP(numFallback) };
+};
+
 window._esCourierInternacionalPrivado = function(txt) {
     return /\b(dhl(\s+express)?|ups(\s*\(amazon\))?|usps|fedex|correios(\s+do\s+brasil)?|jadlog|importaci[oó]n)\b/i.test(String(txt || ''));
 };
@@ -24402,9 +24499,22 @@ window.sincronizarPedidoTrackingPublico = async function(docId, ped) {
             try { await deleteDoc(doc(db, 'tracking_publico', guiaPrivada)); } catch (_) {}
         }
 
+        const infoCorrSync = window.asegurarCorrelativoPedido(docId, ped);
+        const numCorrelativo = infoCorrSync.numCorrelativo;
+        const codigoFBP = infoCorrSync.codigoFBP;
+
         const estLow = String(ped.estado || '').toLowerCase();
         const lastIntlTxt = eventosIntl.length > 0 ? String(eventosIntl[eventosIntl.length - 1].estatus || '').toLowerCase() : '';
-        const codigoFBP = `FBP-${String(ped.numero || ped.correlativo || docId).slice(-6).toUpperCase()}`;
+
+        // Borrar posible documento residual antiguo con letras aleatorias FBP-XXXXXX si es distinto del correlativo numérico
+        const legacyFbpId = `FBP-${String(docId).slice(-6).toUpperCase()}`;
+        if (legacyFbpId !== codigoFBP && legacyFbpId !== docId) {
+            try { await deleteDoc(doc(db, 'tracking_publico', legacyFbpId)); } catch (_) {}
+        }
+        const legacyFbpPrefix = `FBP-${String(docId).slice(0, 6).toUpperCase()}`;
+        if (legacyFbpPrefix !== codigoFBP && legacyFbpPrefix !== docId) {
+            try { await deleteDoc(doc(db, 'tracking_publico', legacyFbpPrefix)); } catch (_) {}
+        }
 
         // CASO A: Solo Tramo Internacional (aún sin guía nacional en Venezuela)
         if (guiasNacionales.length === 0 && eventosIntl.length > 0) {
@@ -24415,10 +24525,12 @@ window.sincronizarPedidoTrackingPublico = async function(docId, ped) {
                 : 'En tránsito logístico internacional hacia Venezuela';
 
             const movs = window.unificarEventosInternacionalNacional(eventosIntl, [], '');
-            await setDoc(doc(db, 'tracking_publico', docId), {
+            const payloadIntl = {
                 codigoGuia: codigoFBP,
+                codigoGuiaPublica: codigoFBP,
+                numeroPedido: numCorrelativo,
                 pedidoId: docId,
-                ordenId: docId,
+                ordenId: String(numCorrelativo),
                 agencia: 'Inversiones F&B Parts',
                 courier: 'INVERSIONES F&B PARTS',
                 cliente: clienteSanitizado,
@@ -24429,7 +24541,9 @@ window.sincronizarPedidoTrackingPublico = async function(docId, ped) {
                 fechaEmision: ped.fecha || new Date().toLocaleDateString('es-VE'),
                 fechaActualizacion: new Date().toISOString(),
                 historialMovimientos: movs
-            });
+            };
+            await setDoc(doc(db, 'tracking_publico', docId), payloadIntl);
+            await setDoc(doc(db, 'tracking_publico', codigoFBP), payloadIntl);
             return;
         }
 
@@ -24472,8 +24586,10 @@ window.sincronizarPedidoTrackingPublico = async function(docId, ped) {
 
             const payloadNac = {
                 codigoGuia: gObj.numero,
+                codigoGuiaPublica: codigoFBP,
+                numeroPedido: numCorrelativo,
                 pedidoId: docId,
-                ordenId: docId,
+                ordenId: String(numCorrelativo),
                 agencia: gObj.agencia,
                 courier: String(gObj.agencia || 'ENCOMIENDA').toUpperCase(),
                 cliente: clienteSanitizado,
@@ -24487,9 +24603,10 @@ window.sincronizarPedidoTrackingPublico = async function(docId, ped) {
             };
 
             await setDoc(doc(db, 'tracking_publico', gObj.numero), payloadNac);
-            // Mantener también sincronizado bajo el ID del pedido si es el enlace compartido único
+            // Mantener también sincronizado bajo el ID del pedido y la guía correlativa FBP-XXXXXX
             if (gObj === guiasNacionales[0]) {
                 await setDoc(doc(db, 'tracking_publico', docId), payloadNac);
+                await setDoc(doc(db, 'tracking_publico', codigoFBP), payloadNac);
             }
         }
     } catch (e) {
@@ -24533,7 +24650,10 @@ window.guardarSoloTramoInternacional = async function(triggerEl = null) {
         const lastTxt = intlData.eventos.length > 0 ? String(intlData.eventos[intlData.eventos.length - 1].estatus || '').toLowerCase() : '';
         const enCaracas = lastTxt.includes('centro logistico') || lastTxt.includes('centro logístico') || lastTxt.includes('listo para despacho') || lastTxt.includes('caracas');
 
+        const infoCorrIntl = window.asegurarCorrelativoPedido(docId, pedOriginal);
         const upd = {
+            numeroPedido: infoCorrIntl.numCorrelativo,
+            codigoGuiaPublica: infoCorrIntl.codigoFBP,
             trackingInternacionalInterno: intlData.trackingInternacionalInterno,
             courierInternacionalInterno: intlData.courierInternacionalInterno,
             paisOrigenInternacional: intlData.paisOrigen,
@@ -24605,7 +24725,7 @@ window.guardarSoloTramoInternacional = async function(triggerEl = null) {
             Swal.fire({
                 icon: 'success',
                 title: '✈️ Tramo Internacional Guardado (Privado)',
-                html: `<p style="font-size:13px;">Se guardaron <b>${intlData.eventos.length} evento(s)</b> sanitizados desde <b>${SecuritySanitizer.escapeHtml(intlData.paisOrigen)}</b> únicamente en <code>pedidos/${SecuritySanitizer.escapeHtml(docId)}</code> y se publicó la vista segura <b>Inversiones F&B Parts</b> sin exponer guía ni courier extranjero.</p><code style="font-size:11px; background:#f1f5f9; padding:6px 8px; border-radius:6px; display:block; margin-top:8px; word-break:break-all;">${linkCliente}</code>`,
+                html: `<p style="font-size:13px;">Se asignó la guía interna correlativa <b>${SecuritySanitizer.escapeHtml(infoCorrIntl.codigoFBP)}</b> y se guardaron <b>${intlData.eventos.length} evento(s)</b> sanitizados desde <b>${SecuritySanitizer.escapeHtml(intlData.paisOrigen)}</b> sin exponer guía ni courier extranjero.</p><code style="font-size:11px; background:#f1f5f9; padding:6px 8px; border-radius:6px; display:block; margin-top:8px; word-break:break-all;">${linkCliente}</code>`,
                 confirmButtonText: '🔗 Copiar Link del Cliente',
                 confirmButtonColor: '#0369a1',
                 showCancelButton: true,

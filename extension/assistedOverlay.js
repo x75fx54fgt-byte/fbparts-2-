@@ -36,6 +36,11 @@
         const contTealca = document.getElementById('resultDataTraking') || document.querySelector('.tracking-table, .tracking-table-responsive');
         const filasT = contTealca ? contTealca.querySelectorAll('.tracking-row, .tracking-table-responsive, table tr') : [];
         yaTieneResultado = (filasT.length > 0) || Boolean(document.querySelector('#statusNumberTraking.visible-status'));
+    } else if (idAgencia.includes('correios')) {
+        const contCorr = document.querySelector('#ver-mais-timeline, .linha_status, .step, #resultado');
+        yaTieneResultado = Boolean(contCorr && (contCorr.innerText || '').trim().length > 30);
+    } else if (idAgencia.includes('usps') || idAgencia.includes('fedex') || idAgencia.includes('ups') || idAgencia.includes('dhl') || idAgencia.includes('17track')) {
+        yaTieneResultado = /\b(delivered|in\s+transit|out\s+for\s+delivery|arrived\s+at\s+facility|departed\s+facility|entregado|en\s+tr[aá]nsito|customs|objeto\s+entregue|encaminhado)\b/i.test(bodyText) && bodyText.length > 180;
     } else {
         const regexEncabezado = /informaci[oó]n\s+del\s+env[ií]o/i;
         yaTieneResultado = regexEncabezado.test(bodyText) || 
@@ -53,6 +58,13 @@
                 "input[name*='codigo' i]",
                 "input[name*='tracking' i]",
                 "input[name='busqueda']",
+                "input[name='objeto']",
+                "input#objeto",
+                "input#tracking-input",
+                "input[name='tLabels']",
+                "input#trackingNumber",
+                "input#c-tracking-input",
+                "input#stApp_trackingNumber",
                 "input[placeholder*='guia' i]",
                 "input[placeholder*='nro' i]",
                 "input[placeholder*='código' i]",
@@ -163,6 +175,15 @@
                 <b>📋 Pasos en MRW:</b><br>
                 1. Completa la verificación o código de seguridad.<br>
                 2. Al ver la información de entrega, pulsa <b>Listo para guardar en Firebase</b>.
+            </div>
+        `;
+    } else if (idAgencia.includes('usps') || idAgencia.includes('fedex') || idAgencia.includes('ups') || idAgencia.includes('dhl') || idAgencia.includes('correios') || idAgencia.includes('17track')) {
+        instruccionHtml = `
+            <div style="background: #f0f9ff; border: 1px solid #7dd3fc; border-radius: 6px; padding: 8px 10px; margin-bottom: 10px; font-size: 11.5px; color: #0369a1;">
+                <b>✈️ Importación Internacional (${agencia}):</b><br>
+                1. Resuelve cualquier Captcha si el portal lo solicita.<br>
+                2. Cuando veas el historial en pantalla, pulsa <b>Listo para guardar en Firebase</b>.<br>
+                3. Los datos sensibles se anonimizarán automáticamente antes de publicarse.
             </div>
         `;
     } else {
@@ -720,30 +741,54 @@
             datosEstructurados = extraerDatosZoomDOM(guia);
             textoExtraido = extraerTextoLimpioResultado();
         } else {
-            // Extractor universal para MRW, Handling, Intercargo, RLU, UPS y DHL
+            // Extractor universal para MRW, Handling, Intercargo, RLU, UPS, DHL, USPS, FedEx, Correios y 17TRACK
             textoExtraido = extraerTextoLimpioResultado();
             const movimientos = [];
+            const vistosEvt = new Set();
+            const agregarEvt = (fecha, hora, estatus, ubicacion) => {
+                const st = String(estatus || '').replace(/\s+/g, ' ').trim();
+                const ub = String(ubicacion || '').replace(/\s+/g, ' ').trim();
+                if (!st || st.length < 3) return;
+                const key = `${fecha}|${st.toUpperCase()}`;
+                if (!vistosEvt.has(key)) {
+                    vistosEvt.add(key);
+                    movimientos.push({
+                        paso: movimientos.length + 1,
+                        fecha: fecha || '',
+                        hora: hora || '',
+                        estatus: st.substring(0, 160),
+                        ubicacion: ub.substring(0, 100),
+                        oficina: agencia
+                    });
+                }
+            };
+
             const tablas = Array.from(document.querySelectorAll('table'));
             tablas.forEach(t => {
                 const filas = Array.from(t.querySelectorAll('tr')).filter(r => r.querySelectorAll('td').length >= 2);
-                filas.forEach((r, idx) => {
+                filas.forEach((r) => {
                     const tds = Array.from(r.querySelectorAll('td')).map(td => td.innerText.trim()).filter(Boolean);
                     if (tds.length >= 2) {
-                        const fecha = tds.find(v => /\d{2}[\/\-]\d{2}[\/\-]\d{2,4}/.test(v)) || '';
+                        const fecha = tds.find(v => /\d{1,4}[\/\-]\d{1,2}[\/\-]\d{2,4}/.test(v)) || '';
                         const hora = tds.find(v => /\d{1,2}:\d{2}/.test(v)) || '';
                         const estatus = tds.find(v => v !== fecha && v !== hora) || tds[0];
                         const ubicacion = tds.find(v => v !== fecha && v !== hora && v !== estatus) || '';
-                        movimientos.push({
-                            paso: idx + 1,
-                            fecha,
-                            hora,
-                            estatus: estatus.substring(0, 120),
-                            ubicacion: ubicacion.substring(0, 80),
-                            oficina: agencia
-                        });
+                        agregarEvt(fecha, hora, estatus, ubicacion);
                     }
                 });
             });
+
+            if (movimientos.length === 0) {
+                const bloques = Array.from(document.querySelectorAll('.step, .linha_status, .yqcr-ps, [class*="timeline"] li, [class*="event"], [class*="checkpoint"], [class*="shipment"] li, .thPanalAction li'));
+                bloques.forEach(b => {
+                    const rawB = (b.innerText || '').trim();
+                    if (rawB.length < 10 || rawB.length > 420) return;
+                    const mF = rawB.match(/(\d{1,4}[\/\-]\d{1,2}[\/\-]\d{2,4}|[A-Za-z]{3,9}\s+\d{1,2},?\s+\d{4})/);
+                    const mH = rawB.match(/(\d{1,2}:\d{2}(?:\s*(?:AM|PM))?)/i);
+                    const linesB = rawB.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+                    agregarEvt(mF ? mF[1] : '', mH ? mH[1] : '', linesB[0] || rawB, linesB[1] || '');
+                });
+            }
 
             if (movimientos.length > 0) {
                 datosEstructurados = {

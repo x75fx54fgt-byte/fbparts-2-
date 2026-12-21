@@ -367,7 +367,7 @@
                 <div id="wrap-btn-mapa-entregado" class="hidden">
                     <button type="button" id="btn-toggle-mapa-entregado" onclick="window.mostrarMapaEntregado()"
                         class="w-full py-2.5 px-4 rounded-xl border border-gray-300 bg-gray-50 hover:bg-gray-100 text-gray-700 text-xs font-oswald font-bold uppercase tracking-wider flex items-center justify-center gap-2 transition">
-                        <span>🗺️ Ver ubicación de entrega</span>
+                        <span>🗺️ Ver oficina donde fue entregado</span>
                     </button>
                 </div>
 
@@ -496,6 +496,19 @@
             return 'en_transito';
         }
 
+        function resolverCodigoFBPDesdeObjeto(obj, fallbackId = '') {
+            const direct = String(obj?.codigoGuiaPublica || '').trim().toUpperCase();
+            if (/^FBP-\d{4,}$/.test(direct)) return direct;
+            const numRaw = obj?.numeroPedido || obj?.correlativo || obj?.ordenId || obj?.numero || '';
+            const nInt = parseInt(String(numRaw).replace(/\D+/g, ''), 10);
+            if (nInt > 0) return `FBP-${String(nInt).padStart(6, '0')}`;
+            const cur = String(obj?.codigoGuia || '').trim().toUpperCase();
+            if (/^FBP-\d{4,}$/.test(cur)) return cur;
+            const fbDigits = String(fallbackId || '').replace(/\D+/g, '');
+            if (fbDigits) return `FBP-${fbDigits.slice(-6).padStart(6, '0')}`;
+            return 'FBP-000001';
+        }
+
         function esCourierInternacionalPrivado(texto) {
             return /\b(dhl(\s+express)?|ups|usps|fedex|correios(\s+do\s+brasil)?|jadlog)\b|v[ií]a\s+dhl|encomienda\s+(dhl|ups|fedex)/i.test(String(texto || ''));
         }
@@ -610,8 +623,10 @@
                 const agencia = esPrivada ? 'Inversiones F&B Parts' : agRaw;
                 const estadoRaw = gItem?.estadoRastreo || pedidoContexto.estado || 'EN_TRANSITO';
                 const docVuelo = {
-                    codigoGuia: esPrivada ? `FBP-${String(pedidoContexto.id || limpia).slice(-6).toUpperCase()}` : limpia,
-                    ordenId: pedidoContexto.id,
+                    codigoGuia: esPrivada ? resolverCodigoFBPDesdeObjeto(pedidoContexto, limpia) : limpia,
+                    codigoGuiaPublica: resolverCodigoFBPDesdeObjeto(pedidoContexto, limpia),
+                    numeroPedido: pedidoContexto.numeroPedido || null,
+                    ordenId: pedidoContexto.numeroPedido || pedidoContexto.id,
                     _trackingPrivado: pedidoContexto.trackingInternacionalInterno || '',
                     agencia,
                     courier: esPrivada ? 'INVERSIONES F&B PARTS' : detectarCourierTexto(agencia),
@@ -681,7 +696,11 @@
                                 resultados = (await Promise.all(promesas)).filter(Boolean);
                             } else if (Array.isArray(pedDoc.eventosInternacionales || pedDoc.tramoInternacionalEventos) && (pedDoc.eventosInternacionales || pedDoc.tramoInternacionalEventos).length > 0) {
                                 // Pedido en Tramo Internacional aún sin guía nacional
-                                let docIntl = await obtenerDetalleGuiaIndividual(pedidoIdParam, null, null);
+                                const codFBP = resolverCodigoFBPDesdeObjeto(pedDoc, pedidoIdParam);
+                                let docIntl = await obtenerDetalleGuiaIndividual(codFBP, null, null);
+                                if (!docIntl) {
+                                    docIntl = await obtenerDetalleGuiaIndividual(pedidoIdParam, null, null);
+                                }
                                 if (!docIntl) {
                                     const evIntlRaw = pedDoc.eventosInternacionales || pedDoc.tramoInternacionalEventos;
                                     const evIntl = evIntlRaw.map(ev => ({ ...ev, tramo: 'internacional' }));
@@ -689,8 +708,11 @@
                                     const lastLow = normalizarTextoRastreo(`${lastEv.estatus || ''} ${pedDoc.estado || ''}`);
                                     const enCentro = lastLow.includes('centro logistico') || lastLow.includes('casillero') || lastLow.includes('listo para despacho');
                                     docIntl = {
-                                        codigoGuia: `FBP-${String(pedidoIdParam).slice(-6).toUpperCase()}`,
-                                        ordenId: pedidoIdParam,
+                                        codigoGuia: codFBP,
+                                        codigoGuiaPublica: codFBP,
+                                        numeroPedido: pedDoc.numeroPedido || null,
+                                        ordenId: pedDoc.numeroPedido || pedidoIdParam,
+                                        pedidoId: pedidoIdParam,
                                         _trackingPrivado: pedDoc.trackingInternacionalInterno || '',
                                         agencia: 'Inversiones F&B Parts',
                                         courier: 'INVERSIONES F&B PARTS',
@@ -706,6 +728,9 @@
                                         historialMovimientos: evIntl
                                     };
                                 } else {
+                                    docIntl.codigoGuia = codFBP;
+                                    docIntl.codigoGuiaPublica = codFBP;
+                                    docIntl.pedidoId = docIntl.pedidoId || pedidoIdParam;
                                     docIntl._trackingPrivado = pedDoc.trackingInternacionalInterno || '';
                                 }
                                 resultados = [fusionarTramoInternacionalEnDoc(docIntl, pedDoc)];
@@ -732,19 +757,40 @@
                         }
                     } catch (e) {}
 
-                    const promesas = codigos.map(cod => {
+                    const promesas = codigos.map(async (cod) => {
                         const codUp = cod.toUpperCase();
+                        const esFormatoDigitsFBP = /^\d{4,7}$/.test(codUp);
+                        const fbpMatchDigits = codUp.match(/^FBP-(\d+)$/i);
+                        const codFBP = esFormatoDigitsFBP
+                            ? `FBP-${codUp.padStart(6, '0')}`
+                            : (fbpMatchDigits ? `FBP-${fbpMatchDigits[1].padStart(6, '0')}` : '');
+                        const numBuscadoInt = esFormatoDigitsFBP
+                            ? parseInt(codUp, 10)
+                            : (fbpMatchDigits ? parseInt(fbpMatchDigits[1], 10) : null);
+
                         const pedMatch = todosPedidos.find(p => {
                             const t = String(p.tracking || '').toUpperCase().split(/[,;/]+/).map(s => s.trim());
                             const tm = String(p.trackingMotorizado || '').toUpperCase();
                             const id = String(p.id || '').toUpperCase();
+                            const cgp = String(p.codigoGuiaPublica || '').toUpperCase();
+                            const np = p.numeroPedido !== undefined && p.numeroPedido !== null ? parseInt(String(p.numeroPedido), 10) : null;
                             if (t.includes(codUp) || tm === codUp || id === codUp) return true;
+                            if (cgp && (cgp === codUp || (codFBP && cgp === codFBP))) return true;
+                            if (numBuscadoInt && np && np === numBuscadoInt) return true;
                             if (Array.isArray(p.guiasEnvio)) {
                                 return p.guiasEnvio.some(g => String(g.numero || '').trim().toUpperCase() === codUp);
                             }
                             return false;
                         }) || null;
 
+                        if (codFBP) {
+                            const porFBP = await obtenerDetalleGuiaIndividual(codFBP, pedMatch);
+                            if (porFBP) return porFBP;
+                            if (pedMatch && Array.isArray(pedMatch.eventosInternacionales || pedMatch.tramoInternacionalEventos) && (pedMatch.eventosInternacionales || pedMatch.tramoInternacionalEventos).length > 0) {
+                                const porIdPed = await obtenerDetalleGuiaIndividual(pedMatch.id, pedMatch);
+                                if (porIdPed) return porIdPed;
+                            }
+                        }
                         return obtenerDetalleGuiaIndividual(cod, pedMatch);
                     });
 
@@ -911,6 +957,8 @@
 
                 const esEntregadoHist = /\b(entregad[oa]|retirad[oa]\s+por\s+(el\s+)?cliente|entrega\s+efectiva|entrega\s+efectuada)\b/.test(normUltimo);
                 const esSucursalHist = /(tienda\s+destino|recepcion\s+en\s+tienda|oficina\s+destino|sucursal\s+destino|disponible\s+para(\s+el)?\s+retiro|listo\s+para(\s+el)?\s+retiro|en\s+taquilla|en\s+sucursal|por\s+retirar)/.test(normUltimo);
+                const esTransitoHist = /\b(en\s+transito|en\s+camino|en\s+ruta|despachad[oa]\s+a|despachad[oa]\s+hacia|salida\s+de\s+origen|traslado\s+entre)\b/.test(normUltimo);
+                const esOrigenHist = /\b(recibido\s+en\s+oficina|recibido\s+en\s+agencia|admitido\s+en\s+agencia|recepcion\s+en\s+tienda\s+origen|recepcion\s+de\s+envio|guia\s+creada|en\s+tienda\s+origen|en\s+origen)\b/.test(normUltimo);
 
                 if (estadoInicial !== 'entregado') {
                     if (esEntregadoHist) {
@@ -918,6 +966,12 @@
                         fueElevado = true;
                     } else if (esSucursalHist && estadoInicial !== 'en_sucursal') {
                         estadoFinal = 'en_sucursal';
+                        fueElevado = true;
+                    } else if (esTransitoHist && estadoInicial === 'en_origen') {
+                        estadoFinal = 'en_transito';
+                        fueElevado = true;
+                    } else if (esOrigenHist && ultimoEvento.tramo !== 'internacional' && !esTransitoHist && !esSucursalHist && estadoInicial !== 'en_sucursal') {
+                        estadoFinal = 'en_origen';
                         fueElevado = true;
                     }
                 }
@@ -978,32 +1032,15 @@
             const courierRaw = String(data?.courier || data?.agencia || 'ENCOMIENDA').trim();
             const agenciaRaw = String(data?.agencia || courierRaw).trim();
             const normEnvio = normalizarTextoRastreo(`${courierRaw} ${agenciaRaw}`);
-
-            // 0. Privacidad Tramo Internacional: si no hay guía nacional aún o el evento más reciente es internacional, NUNCA ubicar fuera de Venezuela ni mostrar courier extranjero
             const soloIntlSinGuiaNac = esDocSoloInternacional(data);
+
+            // REGLA 1 — Tramo Internacional o sin guía nacional aún: ocultar mapa por completo
             if (soloIntlSinGuiaNac || ultimoEvento?.tramo === 'internacional' || normEnvio.includes('logistica internacional') || esCourierInternacionalPrivado(`${courierRaw} ${agenciaRaw}`)) {
-                const ultNorm = normalizarTextoRastreo(`${ultimoEvento?.estatus || ''} ${ultimoEvento?.ubicacion || ''} ${data?.estadoTexto || ''}`);
-                const enCentroCcs = estadoFinal === 'en_sucursal' || ultNorm.includes('caracas') || ultNorm.includes('centro logistico') || ultNorm.includes('listo para despacho');
-                if (enCentroCcs) {
-                    return {
-                        visible: true,
-                        esImportacion: true,
-                        modo: 'search',
-                        query: 'Centro Logístico Caracas, Venezuela',
-                        etiqueta: 'Centro Logístico Caracas, Venezuela'
-                    };
-                }
-                return {
-                    visible: true,
-                    esImportacion: true,
-                    modo: 'place',
-                    query: 'Aeropuerto Internacional de Maiquetía, Venezuela',
-                    etiqueta: 'Aeropuerto Internacional de Maiquetía, Venezuela'
-                };
+                return { visible: false };
             }
 
-            // 1. Retiro en Tienda / Sede F&B Parts
-            if (normEnvio.includes('retiro') || normEnvio.includes('tienda fb') || normEnvio.includes('f&b') || normEnvio.includes('local')) {
+            // REGLA 1.5 — Retiro en Tienda / Sede F&B Parts (excluyendo pedidos en importación)
+            if ((normEnvio.includes('retiro') || normEnvio.includes('tienda fb') || normEnvio.includes('local')) && !normEnvio.includes('inversiones f&b parts')) {
                 return {
                     visible: true,
                     modo: 'place',
@@ -1012,12 +1049,17 @@
                 };
             }
 
-            // 2. Delivery / Motorizado sin sede física pública
+            // Delivery / Motorizado sin sede física pública
             if (normEnvio.includes('motorizado') || normEnvio.includes('delivery')) {
                 return { visible: false };
             }
 
-            // 3. Encomienda (Tealca, Zoom, MRW, Handling, Intercargo, RLU, etc.)
+            // REGLA 3 — En Tránsito Nacional entre sedes/ciudades: ocultar mapa mientras viaja
+            if (estadoFinal === 'en_transito') {
+                return { visible: false };
+            }
+
+            // Solo continuar para oficinas fijas: en_origen (Regla 2), en_sucursal (Regla 4) o entregado (Regla 5)
             let courierNombre = capitalizarTitulosMapa(courierRaw.replace(/\s*\(.*?\)\s*/g, ' ').trim());
             if (!courierNombre || courierNombre.toLowerCase() === 'encomienda') {
                 courierNombre = capitalizarTitulosMapa(agenciaRaw) || 'Encomienda';
@@ -1131,36 +1173,40 @@
             _mapaPendienteUrl = embedUrl;
 
             if (nombreEl) nombreEl.innerText = consulta.etiqueta || consulta.query;
-            if (btnLlegar) btnLlegar.href = mapsLink;
+            if (btnLlegar) {
+                btnLlegar.href = mapsLink;
+                btnLlegar.classList.remove('hidden');
+            }
 
-            if (consulta.esImportacion) {
-                seccion.className = 'bg-white rounded-2xl p-4 sm:p-5 shadow-sm border border-sky-200 transition-all';
-                if (tituloEl) tituloEl.innerHTML = '🌐 Importación Internacional en Curso';
+            if (estadoFinal === 'en_origen') {
+                // REGLA 2: Registrado en Oficina Nacional de Origen
+                seccion.className = 'bg-white rounded-2xl p-4 sm:p-5 shadow-sm border border-amber-300 transition-all';
+                if (tituloEl) tituloEl.innerHTML = '🏢 Registrado en Oficina de Origen';
                 if (badgeEl) badgeEl.classList.add('hidden');
                 if (wrapBtnEntregado) wrapBtnEntregado.classList.add('hidden');
                 if (wrapIframe) wrapIframe.classList.remove('hidden');
                 iframe.src = embedUrl;
             } else if (estadoFinal === 'en_sucursal') {
+                // REGLA 4: En Oficina de Entrega / Destino
                 seccion.className = 'bg-white rounded-2xl p-4 sm:p-5 shadow-sm border-2 border-[#385723] transition-all';
-                if (tituloEl) tituloEl.innerHTML = '🏪 Punto de Retiro Disponible';
+                if (tituloEl) tituloEl.innerHTML = '📍 Disponible en Oficina de Entrega';
                 if (badgeEl) badgeEl.classList.remove('hidden');
                 if (wrapBtnEntregado) wrapBtnEntregado.classList.add('hidden');
                 if (wrapIframe) wrapIframe.classList.remove('hidden');
                 iframe.src = embedUrl;
             } else if (estadoFinal === 'entregado') {
+                // REGLA 5: Entregado — colapsado por defecto con botón discreto
                 seccion.className = 'bg-white rounded-2xl p-4 sm:p-5 shadow-sm border border-gray-200/80 transition-all';
-                if (tituloEl) tituloEl.innerHTML = '📍 Ubicación de Entrega';
+                if (tituloEl) tituloEl.innerHTML = '📍 Oficina de Entrega Final';
                 if (badgeEl) badgeEl.classList.add('hidden');
                 if (wrapBtnEntregado) wrapBtnEntregado.classList.remove('hidden');
                 if (wrapIframe) wrapIframe.classList.add('hidden');
                 iframe.removeAttribute('src');
             } else {
-                seccion.className = 'bg-white rounded-2xl p-4 sm:p-5 shadow-sm border border-gray-200/80 transition-all';
-                if (tituloEl) tituloEl.innerHTML = '📍 Última Sede / Plataforma Reportada';
-                if (badgeEl) badgeEl.classList.add('hidden');
-                if (wrapBtnEntregado) wrapBtnEntregado.classList.add('hidden');
-                if (wrapIframe) wrapIframe.classList.remove('hidden');
-                iframe.src = embedUrl;
+                // Por seguridad, cualquier otro estado transitorio permanece oculto
+                seccion.classList.add('hidden');
+                iframe.removeAttribute('src');
+                _mapaPendienteUrl = '';
             }
         }
 
@@ -1244,15 +1290,14 @@
             const ctxSan = { trackingPrivado: data._trackingPrivado || '' };
 
             let guia = String(data.codigoGuia || 'S/N').trim();
-            if (esSoloIntl && (!guia.startsWith('FBP-') || /^\d{8,}$/.test(guia) || /^1Z/i.test(guia) || guia === String(data._trackingPrivado || '').trim())) {
-                const baseId = String(data.ordenId || data.pedidoId || guia || 'FBP').slice(-6).toUpperCase();
-                guia = `FBP-${baseId}`;
-            } else {
+            if (esSoloIntl && !/^FBP-\d{4,}$/i.test(guia)) {
+                guia = resolverCodigoFBPDesdeObjeto(data, data.ordenId || data.pedidoId || guia);
+            } else if (!esSoloIntl) {
                 guia = sanitizarTextoPublico(guia, ctxSan) || 'S/N';
             }
             document.getElementById('txt-numero-guia').innerText = guia;
             if (_listaGuiasDespacho.length <= 1) {
-                document.getElementById('input-guia-buscar').value = esSoloIntl ? '' : guia;
+                document.getElementById('input-guia-buscar').value = guia;
             }
 
             let courierRaw = data.courier || data.agencia || 'ENCOMIENDA';

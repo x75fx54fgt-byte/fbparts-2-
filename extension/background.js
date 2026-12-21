@@ -9,6 +9,7 @@ import {
     CARRIERS_CONFIG,
     ESTADOS_ESTANDAR,
     detectarCarrier,
+    detectarCarrierInternacional,
     construirUrlRastreo,
     normalizarEstatus
 } from './config/carriers.js';
@@ -27,6 +28,7 @@ let _tabActivaId = null;
 let _esperaTimeoutId = null;
 let _activeAbortController = null;
 let _ultimoInicioRastreoTimestamp = 0;
+let _todosPedidosCacheExt = [];
 
 // Storage para sesiones en memoria (tabId persistente durante recargas de página)
 const sessionStore = chrome.storage.session || chrome.storage.local;
@@ -216,10 +218,165 @@ function esGuiaValidaParaRastreo(numeroGuia, agenciaTexto) {
     return true;
 }
 
+function formatearCodigoFBPExt(numero) {
+    const n = parseInt(String(numero || '').replace(/\D+/g, ''), 10);
+    if (!n || n <= 0) return '';
+    return `FBP-${String(n).padStart(6, '0')}`;
+}
+
+function obtenerCorrelativoPedidoExt(ped, listaTodos = []) {
+    const baseList = (Array.isArray(listaTodos) && listaTodos.length > 0) ? listaTodos : _todosPedidosCacheExt;
+    const npExist = parseInt(ped?.numeroPedido || ped?.correlativo || ped?.ordenId || 0, 10);
+    if (npExist > 0) {
+        return { numCorrelativo: npExist, codigoFBP: formatearCodigoFBPExt(npExist) };
+    }
+    const matchFbp = String(ped?.codigoGuiaPublica || '').trim().match(/^FBP-(\d+)$/i);
+    if (matchFbp) {
+        const n = parseInt(matchFbp[1], 10);
+        if (n > 0) return { numCorrelativo: n, codigoFBP: formatearCodigoFBPExt(n) };
+    }
+
+    if (Array.isArray(baseList) && baseList.length > 0 && ped?.id) {
+        const ordenados = [...baseList].sort((a, b) => {
+            const ta = Number(a.timestamp || 0) || 0;
+            const tb = Number(b.timestamp || 0) || 0;
+            if (ta !== tb) return ta - tb;
+            return String(a.id || '').localeCompare(String(b.id || ''));
+        });
+        const yaOcupado = (n) => baseList.some(p => p.id !== ped.id && parseInt(p.numeroPedido || p.correlativo || 0, 10) === n);
+        const pos = ordenados.findIndex(p => p.id === ped.id);
+        let cand = pos >= 0 ? (pos + 1) : (baseList.length + 1);
+        while (yaOcupado(cand)) cand++;
+        return { numCorrelativo: cand, codigoFBP: formatearCodigoFBPExt(cand) };
+    }
+
+    const digits = String(ped?.id || '').replace(/\D+/g, '');
+    const fbNum = digits ? (parseInt(digits.slice(-5), 10) || 1) : 1;
+    return { numCorrelativo: fbNum, codigoFBP: formatearCodigoFBPExt(fbNum) };
+}
+
+function detectarPaisDesdeTextoIntl(texto, fallback = 'Origen Internacional') {
+    const low = String(texto || '').toLowerCase();
+    if (/\b(brasil|brazil|correios|jadlog|curitiba|sao\s+paulo|s[aã]o\s+paulo|guarulhos|campinas|rio\s+de\s+janeiro|objeto\s+postado|encaminhado|br$)\b/i.test(low)) return 'Brasil';
+    if (/\b(united\s+states|usa|u\.s\.|miami|doral|hialeah|medley|orlando|fort\s+lauderdale|cincinnati|memphis|louisville|new\s+york|newark|houston|los\s+angeles|usps|\bfl\b|\bny\b|\btx\b|\bca\b)\b/i.test(low)) return 'Estados Unidos';
+    if (/\b(china|shenzhen|guangzhou|hong\s+kong|shanghai|beijing|cainiao|yanwen|sf\s+express)\b/i.test(low)) return 'China';
+    if (/\b(panam[aá]|ciudad\s+de\s+panama|col[oó]n)\b/i.test(low)) return 'Panamá';
+    if (/\b(espa[ñn]a|spain|madrid|barcelona|alemania|germany|frankfurt|leipzig|italia|italy|francia|france|europa|europe)\b/i.test(low)) return 'Europa';
+    return fallback || 'Origen Internacional';
+}
+
+/**
+ * Sanitiza y anonimiza al 100% eventos de couriers mundiales antes de guardar en Firebase.
+ * Prohibido filtrar números de guía extranjeros, códigos de vuelo, couriers ni proveedores/casilleros.
+ */
+export function sanitizarEventosInternacionales(eventosCrudos = [], courierInterno = '', textoCrudo = '', trackingPrivado = '', paisFallback = 'Origen Internacional') {
+    const corpusTexto = [
+        textoCrudo,
+        courierInterno,
+        ...(Array.isArray(eventosCrudos) ? eventosCrudos.map(e => `${e.estatus || ''} ${e.ubicacion || ''} ${e.oficina || ''}`) : [])
+    ].join(' ');
+    const paisGeneral = detectarPaisDesdeTextoIntl(corpusTexto, paisFallback);
+
+    const limpiarTokenPriv = (s) => {
+        let out = String(s || '');
+        if (trackingPrivado && String(trackingPrivado).trim().length >= 4) {
+            const tokens = String(trackingPrivado).trim().split(/[\s,;/]+/).filter(t => t.length >= 4);
+            tokens.forEach(tok => {
+                out = out.replace(new RegExp(tok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), '');
+            });
+        }
+        return out
+            .replace(/\b1Z[0-9A-Z]{10,20}\b/gi, '')
+            .replace(/\b[A-Z]{2}\d{9}[A-Z]{2}\b/gi, '')
+            .replace(/\b(?:AWB|MAWB|HAWB|FLIGHT|VUELO|MANIFIESTO|TRACKING|GUIA|GUÍA)[:#\s-]*[A-Z0-9-]{4,25}\b/gi, '')
+            .replace(/\b\d{8,24}\b/g, '')
+            .replace(/\b(DHL(\s+Express|\s+eCommerce)?|UPS(\s*\(Amazon\))?|USPS|FedEx(\s+Global)?|Correios(\s+do\s+Brasil)?|Jadlog|17TRACK|LATAM\s+Cargo|Amazon(\s+Logistics)?|Yanwen|Cainiao|SF\s+Express|Royal\s+Mail|DPD|GLS|TNT|Aramex|Blue\s+Express)\b/gi, 'Operador Logístico')
+            .replace(/\b(Miami|Doral|Hialeah|Medley|Fort\s+Lauderdale|Orlando|Cincinnati|New\s+York|Newark|Jamaica|Queens|Houston|Memphis|Louisville|Ontario|Los\s+Angeles|Curitiba|Sao\s+Paulo|São\s+Paulo|Guarulhos|Campinas|Rio\s+de\s+Janeiro|Shenzhen|Guangzhou|Hong\s+Kong|Shanghai|Panama\s+City|Ciudad\s+de\s+Panama|Colon|Madrid|Barcelona|Frankfurt|Leipzig)\b(,?\s*[A-Z]{2})?/gi, paisGeneral)
+            .replace(/\s{2,}/g, ' ')
+            .trim();
+    };
+
+    const traducirHitoCorporativo = (estatusRaw, ubicRaw, fechaRaw, horaRaw) => {
+        const combinado = `${estatusRaw || ''} ${ubicRaw || ''}`.toLowerCase();
+        const paisHito = detectarPaisDesdeTextoIntl(combinado, paisGeneral);
+        let estatusLimpio = '';
+        let ubicacionLimpia = paisHito;
+
+        if (/\b(delivered|entregad[oa]|objeto\s+entregue|entrega\s+efetuada|entregue\s+ao|signed\s+by|received\s+by|left\s+at|caracas|centro\s+log[ií]stico|casillero)\b/i.test(combinado)) {
+            estatusLimpio = 'Recibido en Centro Logístico F&B Parts — Caracas (Listo para despacho nacional)';
+            ubicacionLimpia = 'Caracas, Venezuela';
+        } else if (/\b(cleared\s+customs|customs\s+cleared|libera[cç][aã]o\s+aduaneira|desaduan|liberaci[oó]n\s+aduanal)\b/i.test(combinado)) {
+            estatusLimpio = 'Proceso aduanal completado';
+            ubicacionLimpia = 'Maiquetía, Venezuela';
+        } else if (/\b(maiquet[ií]a|venezuela|customs|aduan|fiscaliza[cç][aã]o)\b/i.test(combinado)) {
+            estatusLimpio = 'Arribo a Venezuela — Aeropuerto Internacional de Maiquetía';
+            ubicacionLimpia = 'Maiquetía, Venezuela';
+        } else if (/\b(in\s+transit|em\s+tr[aâ]nsito|departed|encaminhado|on\s+the\s+way|out\s+for\s+delivery|saiu\s+para\s+entrega|outbound|arrived\s+at\s+facility|en\s+tr[aá]nsito|transporte|flight)\b/i.test(combinado)) {
+            estatusLimpio = 'En tránsito aéreo internacional hacia Venezuela';
+            ubicacionLimpia = paisHito;
+        } else if (/\b(picked\s+up|received|postado|objeto\s+postado|origin|shipment\s+information|label\s+created|processed|order\s+processed|recolectad|recibid)\b/i.test(combinado)) {
+            estatusLimpio = `Despachado desde plataforma logística internacional (${paisHito})`;
+            ubicacionLimpia = paisHito;
+        } else {
+            const textoLimpio = limpiarTokenPriv(estatusRaw);
+            if (textoLimpio.length >= 6) {
+                estatusLimpio = `En tránsito aéreo internacional hacia Venezuela (${paisHito})`;
+            }
+        }
+
+        if (!estatusLimpio) return null;
+        return {
+            tramo: 'internacional',
+            fecha: String(fechaRaw || '').trim() || new Date().toLocaleDateString('es-VE'),
+            hora: String(horaRaw || '').trim(),
+            ubicacion: ubicacionLimpia,
+            estatus: estatusLimpio,
+            oficina: 'Logística Internacional F&B Parts'
+        };
+    };
+
+    const salida = [];
+    const vistos = new Set();
+
+    const listaFuente = Array.isArray(eventosCrudos) && eventosCrudos.length > 0 ? eventosCrudos : [];
+    listaFuente.forEach(ev => {
+        const trad = traducirHitoCorporativo(ev.estatus, ev.ubicacion, ev.fecha, ev.hora);
+        if (trad) {
+            const k = `${trad.fecha.toUpperCase()}|${trad.estatus.toUpperCase()}`;
+            if (!vistos.has(k)) {
+                vistos.add(k);
+                salida.push({ paso: salida.length + 1, ...trad });
+            }
+        }
+    });
+
+    if (salida.length === 0 && textoCrudo) {
+        const lineas = String(textoCrudo).split(/\r?\n/).map(l => l.trim()).filter(l => l.length > 6);
+        let ultimaFecha = new Date().toLocaleDateString('es-VE');
+        lineas.forEach(l => {
+            const mD = l.match(/(\d{1,4}[\/\-]\d{1,2}[\/\-]\d{2,4})/);
+            if (mD) {
+                const p = mD[1].split(/[\/\-]/);
+                ultimaFecha = p[0].length === 4 ? `${p[2].padStart(2,'0')}/${p[1].padStart(2,'0')}/${p[0]}` : `${p[0].padStart(2,'0')}/${p[1].padStart(2,'0')}/${p[2].length === 2 ? '20'+p[2] : p[2]}`;
+            }
+            const mT = l.match(/(\d{1,2}:\d{2}(?:\s*(?:AM|PM))?)/i);
+            const trad = traducirHitoCorporativo(l, '', ultimaFecha, mT ? mT[1] : '');
+            if (trad) {
+                const k = `${trad.fecha.toUpperCase()}|${trad.estatus.toUpperCase()}`;
+                if (!vistos.has(k)) {
+                    vistos.add(k);
+                    salida.push({ paso: salida.length + 1, ...trad });
+                }
+            }
+        });
+    }
+
+    return { paisOrigen: paisGeneral, eventos: salida };
+}
+
 /**
  * Consulta pedidos activos desde Firestore
- * Filtro estricto: descarta pedidos cerrados (Entregado, Anulado, Cancelado, Devuelto)
- * y descarta códigos de motorizados (MOTJ, MOT, motorizado caracas).
+ * Incluye: pedidos pendientes nacionales Y pedidos con trackingInternacionalInterno activo (!importacionCompletada)
  */
 async function obtenerPedidosPendientesFirestore() {
     try {
@@ -232,13 +389,17 @@ async function obtenerPedidosPendientesFirestore() {
         const data = await resp.json();
         const docs = data.documents || [];
         const pedidos = docs.map(parseFirestoreDoc).filter(Boolean);
+        _todosPedidosCacheExt = pedidos;
 
-        // Filtrar pedidos estrictamente pendientes de encomienda pública
+        // Filtrar pedidos pendientes de encomienda nacional o importación internacional activa
         return pedidos.filter(ped => {
             const estadoGlobal = (ped.estado || '').toLowerCase().trim();
             if (['entregado', 'anulado', 'cancelado', 'devuelto'].includes(estadoGlobal)) {
                 return false;
             }
+
+            const tieneIntlActivo = Boolean(String(ped.trackingInternacionalInterno || '').trim()) && ped.importacionCompletada !== true;
+            if (tieneIntlActivo) return true;
 
             // Verificar si tiene guías de encomienda en guiasEnvio
             if (Array.isArray(ped.guiasEnvio) && ped.guiasEnvio.length > 0) {
@@ -298,24 +459,39 @@ async function actualizarPedidoFirestore(docId, camposActualizados, fieldPaths) 
  * Guarda o actualiza un documento sanitizado en la colección `tracking_publico/{codigoGuia}`
  * Protección estricta de privacidad: NUNCA incluye teléfono, dirección exacta ni precios.
  */
-async function sincronizarTrackingPublico({ codigoGuia, pedido, carrier, normalizado, datosEstructurados }) {
-    if (!codigoGuia) return false;
+async function sincronizarTrackingPublico({ codigoGuia, codigoGuiaPublica, numeroPedido, pedido, carrier, normalizado, datosEstructurados }) {
+    if (!codigoGuia && !pedido?.id) return false;
     try {
-        const guiaLimpia = encodeURIComponent(String(codigoGuia).trim());
-        const url = `${FIRESTORE_BASE_URL}/tracking_publico/${guiaLimpia}?key=${FIREBASE_CONFIG.apiKey}`;
+        const { numCorrelativo, codigoFBP } = obtenerCorrelativoPedidoExt(pedido || {}, _todosPedidosCacheExt);
+        const fbpFinal = codigoGuiaPublica || codigoFBP;
+        const numPedidoFinal = numeroPedido || numCorrelativo;
 
-        const carrierNombre = carrier?.nombre || (typeof carrier === 'string' ? carrier : 'Encomienda');
+        const carrierNombreRaw = carrier?.nombre || (typeof carrier === 'string' ? carrier : 'Encomienda');
+        const esSoloInternacional = (carrier?.categoria === 'INTERNACIONAL' || datosEstructurados?.esImportacionSinGuiaNac === true);
+        const trackingPrivStr = String(pedido?.trackingInternacionalInterno || '').trim();
+
+        const tokensPriv = trackingPrivStr.toLowerCase().split(/[\s,;/]+/).filter(t => t.length >= 4);
+        const limpiarPriv = (txt) => {
+            let s = String(txt || '').replace(/\b(dhl(\s+express|\s+ecommerce)?|ups|usps|fedex|correios(\s+do\s+brasil)?|jadlog|17track)\b/gi, 'Logística Internacional F&B Parts');
+            tokensPriv.forEach(tok => {
+                s = s.replace(new RegExp(tok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), '');
+            });
+            return s.replace(/\b1Z[0-9A-Z]{10,20}\b/gi, '').replace(/\s{2,}/g, ' ').trim();
+        };
+
         let courierTipo = 'ENCOMIENDA';
-        const cLower = carrierNombre.toLowerCase();
-        if (cLower.includes('zoom')) courierTipo = 'ZOOM';
+        const cLower = carrierNombreRaw.toLowerCase();
+        if (esSoloInternacional) courierTipo = 'INVERSIONES F&B PARTS';
+        else if (cLower.includes('zoom')) courierTipo = 'ZOOM';
         else if (cLower.includes('tealca')) courierTipo = 'TEALCA';
         else if (cLower.includes('motorizado') || cLower.includes('delivery')) courierTipo = 'DELIVERY CARACAS';
         else if (cLower.includes('mrw')) courierTipo = 'MRW';
+        else if (cLower.includes('liberty')) courierTipo = 'LIBERTY EXPRESS';
         else if (cLower.includes('handling')) courierTipo = 'HANDLING';
         else if (cLower.includes('intercargo')) courierTipo = 'INTERCARGO';
         else if (cLower.includes('rlu')) courierTipo = 'RLU CARGO';
-        else if (cLower.includes('dhl')) courierTipo = 'DHL';
-        else if (cLower.includes('ups')) courierTipo = 'UPS';
+
+        const carrierPublico = esSoloInternacional ? 'Inversiones F&B Parts' : carrierNombreRaw;
 
         let clienteSanitizado = 'Cliente F&B';
         if (pedido?.cliente) {
@@ -331,43 +507,58 @@ async function sincronizarTrackingPublico({ codigoGuia, pedido, carrier, normali
         const estatusEstandar = (datosEstructurados?.estadoEstandar || normalizado?.estado || '').toUpperCase();
         const estatusCodigo = (datosEstructurados?.estado || '').toLowerCase();
 
-        if (estatusCodigo === 'entregado' || estatusEstandar === ESTADOS_ESTANDAR.ENTREGADO) {
-            estadoClave = 'entregado';
-        } else if (estatusCodigo === 'en_sucursal' || estatusEstandar === ESTADOS_ESTANDAR.LISTO_RETIRO || estatusEstandar === 'EN_SUCURSAL') {
-            estadoClave = 'en_sucursal';
-        } else if (estatusCodigo === 'en_origen' || estatusEstandar === 'EN_ORIGEN') {
-            estadoClave = 'en_origen';
+        if (esSoloInternacional) {
+            const ultMov = Array.isArray(datosEstructurados?.historialMovimientos) && datosEstructurados.historialMovimientos.length > 0
+                ? datosEstructurados.historialMovimientos[datosEstructurados.historialMovimientos.length - 1]
+                : null;
+            const enCentroCcs = (estatusCodigo === 'entregado' || estatusEstandar === ESTADOS_ESTANDAR.ENTREGADO || /centro\s+log[ií]stico|caracas|listo\s+para\s+despacho/i.test(`${ultMov?.estatus || ''} ${normalizado?.resumen || ''}`));
+            estadoClave = enCentroCcs ? 'en_sucursal' : 'en_transito';
         } else {
-            estadoClave = 'en_transito';
+            if (estatusCodigo === 'entregado' || estatusEstandar === ESTADOS_ESTANDAR.ENTREGADO) {
+                estadoClave = 'entregado';
+            } else if (estatusCodigo === 'en_sucursal' || estatusEstandar === ESTADOS_ESTANDAR.LISTO_RETIRO || estatusEstandar === 'EN_SUCURSAL') {
+                estadoClave = 'en_sucursal';
+            } else if (estatusCodigo === 'en_origen' || estatusEstandar === 'EN_ORIGEN') {
+                estadoClave = 'en_origen';
+            } else {
+                estadoClave = 'en_transito';
+            }
         }
 
         const movimientosCrudos = (datosEstructurados?.historialMovimientos && datosEstructurados.historialMovimientos.length > 0)
             ? datosEstructurados.historialMovimientos
             : (normalizado?.historialMovimientos || []);
 
-        const movimientosNacionales = movimientosCrudos.map(m => ({
+        const movimientosNacionales = esSoloInternacional ? [] : movimientosCrudos.map(m => ({
             ...m,
+            estatus: limpiarPriv(m.estatus),
+            ubicacion: limpiarPriv(m.ubicacion),
             tramo: m.tramo || 'nacional'
         }));
 
-        // Preservar cualquier evento previo de Tramo Internacional (tanto en tracking_publico como en pedido)
+        // Preservar y sanear eventos de Tramo Internacional (de pedido o doc previo)
         const rawIntlPedido = pedido?.eventosInternacionales || pedido?.tramoInternacionalEventos;
-        let eventosInternacionales = Array.isArray(rawIntlPedido)
-            ? rawIntlPedido.map(m => ({ ...m, tramo: 'internacional' }))
-            : [];
+        let eventosInternacionales = esSoloInternacional
+            ? movimientosCrudos.map(m => ({ ...m, tramo: 'internacional', oficina: 'Logística Internacional F&B Parts' }))
+            : (Array.isArray(rawIntlPedido) ? rawIntlPedido.map(m => ({ ...m, tramo: 'internacional', estatus: limpiarPriv(m.estatus), ubicacion: limpiarPriv(m.ubicacion), oficina: 'Logística Internacional F&B Parts' })) : []);
 
-        try {
-            const respPrev = await fetch(url);
-            if (respPrev.ok) {
-                const docPrev = parseFirestoreDoc(await respPrev.json());
-                const intlPrev = Array.isArray(docPrev?.historialMovimientos)
-                    ? docPrev.historialMovimientos.filter(m => m && m.tramo === 'internacional')
-                    : [];
-                if (intlPrev.length > 0 && eventosInternacionales.length === 0) {
-                    eventosInternacionales = intlPrev;
+        const codigoDocPrincipal = esSoloInternacional ? fbpFinal : String(codigoGuia).trim();
+        const urlPrincipal = `${FIRESTORE_BASE_URL}/tracking_publico/${encodeURIComponent(codigoDocPrincipal)}?key=${FIREBASE_CONFIG.apiKey}`;
+
+        if (!esSoloInternacional && eventosInternacionales.length === 0) {
+            try {
+                const respPrev = await fetch(urlPrincipal);
+                if (respPrev.ok) {
+                    const docPrev = parseFirestoreDoc(await respPrev.json());
+                    const intlPrev = Array.isArray(docPrev?.historialMovimientos)
+                        ? docPrev.historialMovimientos.filter(m => m && m.tramo === 'internacional')
+                        : [];
+                    if (intlPrev.length > 0) {
+                        eventosInternacionales = intlPrev;
+                    }
                 }
-            }
-        } catch (ePrev) {}
+            } catch (ePrev) {}
+        }
 
         const vistosMov = new Set();
         const movimientos = [];
@@ -379,20 +570,28 @@ async function sincronizarTrackingPublico({ codigoGuia, pedido, carrier, normali
             }
         });
 
+        const estadoTextoSeguro = esSoloInternacional
+            ? (estadoClave === 'en_sucursal'
+                ? 'Recibido en Centro Logístico F&B Parts — Caracas (Listo para envío nacional)'
+                : 'En tránsito logístico internacional hacia Venezuela')
+            : limpiarPriv(datosEstructurados?.resumen || normalizado?.resumen || normalizado?.detalle || 'En tránsito hacia destino');
+
         const docPublico = {
-            codigoGuia: String(codigoGuia).trim(),
-            ordenId: pedido?.nro || pedido?.id || '',
+            codigoGuia: esSoloInternacional ? fbpFinal : String(codigoGuia).trim(),
+            codigoGuiaPublica: fbpFinal,
+            numeroPedido: numPedidoFinal,
+            ordenId: String(numPedidoFinal),
             pedidoId: pedido?.id || '',
             courier: courierTipo,
-            agencia: carrierNombre,
+            agencia: carrierPublico,
             cliente: clienteSanitizado,
             paisOrigenInternacional: pedido?.paisOrigenInternacional || '',
             estadoActual: estadoClave,
-            estadoTexto: datosEstructurados?.resumen || normalizado?.resumen || normalizado?.detalle || 'En tránsito hacia destino',
+            estadoTexto: estadoTextoSeguro,
             fechaEmision: pedido?.fecha || new Date().toLocaleDateString('es-VE'),
             fechaActualizacion: new Date().toISOString(),
-            ciudadDestino: datosEstructurados?.ciudad || pedido?.rutasMotorizado || '',
-            urlOficial: carrier ? construirUrlRastreo(carrier, codigoGuia) : '',
+            ciudadDestino: esSoloInternacional ? 'Venezuela' : (datosEstructurados?.ciudad || pedido?.rutasMotorizado || ''),
+            urlOficial: esSoloInternacional ? '' : (carrier ? construirUrlRastreo(carrier, codigoGuia) : ''),
             historialMovimientos: movimientos
         };
 
@@ -401,17 +600,31 @@ async function sincronizarTrackingPublico({ codigoGuia, pedido, carrier, normali
             fields[k] = toFirestoreValue(v);
         }
 
-        const resp = await fetch(url, {
-            method: 'PATCH',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ fields })
-        });
+        const patchUrl = async (targetDocId) => {
+            if (!targetDocId) return false;
+            const u = `${FIRESTORE_BASE_URL}/tracking_publico/${encodeURIComponent(targetDocId)}?key=${FIREBASE_CONFIG.apiKey}`;
+            const r = await fetch(u, {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ fields })
+            });
+            return r.ok;
+        };
 
-        if (!resp.ok) {
-            console.warn(`[Tracking Público] Aviso actualizando tracking_publico/${codigoGuia}:`, resp.status);
+        // Guardar en tracking_publico/{codigoFBP} y tracking_publico/{pedidoId} (y tracking_publico/{guiaNacional} si aplica)
+        const okMain = await patchUrl(codigoDocPrincipal);
+        if (fbpFinal && fbpFinal !== codigoDocPrincipal) {
+            await patchUrl(fbpFinal);
+        }
+        if (pedido?.id && pedido.id !== codigoDocPrincipal) {
+            await patchUrl(pedido.id);
+        }
+
+        if (!okMain) {
+            console.warn(`[Tracking Público] Aviso actualizando tracking_publico/${codigoDocPrincipal}`);
             return false;
         }
-        console.log(`✅ [Tracking Público] Sincronizado tracking_publico/${codigoGuia} (${estadoClave})`);
+        console.log(`✅ [Tracking Público] Sincronizado tracking_publico/${codigoDocPrincipal} (${estadoClave})`);
         return true;
     } catch (e) {
         console.warn(`[Tracking Público] Error sincronizando ${codigoGuia}:`, e.message);
@@ -1032,14 +1245,14 @@ async function consultarGuiaViaTab(carrier, numeroGuia) {
             return { exito: false, texto: '', error: 'Sin respuesta en Tealca', url };
         }
 
-        // 3. CASO GENÉRICO PARA OTRAS AGENCIAS
+        // 3. CASO GENÉRICO Y PORTALES MUNDIALES (DHL, UPS, USPS, FedEx, Correios, 17TRACK, Liberty, MRW, Handling, Intercargo, RLU)
         if (carrier.inputSelector && carrier.submitSelector) {
             try {
                 await chrome.scripting.executeScript({
                     target: { tabId: tab.id },
                     func: (inSel, subSel, num) => {
                         const input = document.querySelector(inSel);
-                        if (input) {
+                        if (input && !input.value) {
                             try {
                                 const nativeSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
                                 if (nativeSetter) {
@@ -1052,9 +1265,9 @@ async function consultarGuiaViaTab(carrier, numeroGuia) {
                             }
                             input.dispatchEvent(new Event('input', { bubbles: true }));
                             input.dispatchEvent(new Event('change', { bubbles: true }));
+                            const btn = document.querySelector(subSel);
+                            if (btn) btn.click();
                         }
-                        const btn = document.querySelector(subSel);
-                        if (btn) btn.click();
                     },
                     args: [carrier.inputSelector, carrier.submitSelector, numeroGuia]
                 });
@@ -1063,27 +1276,72 @@ async function consultarGuiaViaTab(carrier, numeroGuia) {
             }
         }
 
-        // Breve espera para renderizado
-        await esperarConCancelacion(carrier.waitMs || 2200);
+        // Breve espera para renderizado (mayor tolerancia en SPA internacionales)
+        await esperarConCancelacion(carrier.waitMs || (carrier.categoria === 'INTERNACIONAL' ? 3800 : 2200));
 
         if (_cancelarRastreo) return { exito: false, texto: '', error: 'Cancelado' };
 
-        // Inyectar script para extraer el texto renderizado
+        // Inyectar script inteligente para extraer texto y timeline de portales nacionales e internacionales
         const injection = await chrome.scripting.executeScript({
             target: { tabId: tab.id },
-            func: (selector) => {
+            func: (selector, esIntl) => {
                 try {
                     const el = selector ? document.querySelector(selector) : document.body;
-                    return el ? el.innerText : (document.body ? document.body.innerText : '');
+                    const texto = el ? el.innerText : (document.body ? document.body.innerText : '');
+                    const movimientos = [];
+                    if (esIntl) {
+                        const vistos = new Set();
+                        const agregar = (fecha, hora, estatus, ubicacion) => {
+                            const st = String(estatus || '').replace(/\s+/g, ' ').trim();
+                            if (!st || st.length < 4) return;
+                            const k = `${fecha}|${st.toUpperCase()}`;
+                            if (!vistos.has(k)) {
+                                vistos.add(k);
+                                movimientos.push({
+                                    paso: movimientos.length + 1,
+                                    fecha: fecha || '',
+                                    hora: hora || '',
+                                    estatus: st.slice(0, 160),
+                                    ubicacion: String(ubicacion || '').replace(/\s+/g, ' ').trim().slice(0, 100)
+                                });
+                            }
+                        };
+                        document.querySelectorAll('table tr').forEach(tr => {
+                            const tds = Array.from(tr.querySelectorAll('td')).map(td => td.innerText.trim()).filter(Boolean);
+                            if (tds.length >= 2) {
+                                const f = tds.find(v => /\d{1,4}[\/\-]\d{1,2}[\/\-]\d{2,4}/.test(v)) || '';
+                                const h = tds.find(v => /\d{1,2}:\d{2}/.test(v)) || '';
+                                const e = tds.find(v => v !== f && v !== h) || tds[0];
+                                const u = tds.find(v => v !== f && v !== h && v !== e) || '';
+                                agregar(f, h, e, u);
+                            }
+                        });
+                        if (movimientos.length === 0) {
+                            document.querySelectorAll('.step, .linha_status, .yqcr-ps, [class*="timeline"] li, [class*="event"], [class*="checkpoint"], [class*="shipment"] li, .thPanalAction li').forEach(node => {
+                                const raw = (node.innerText || '').trim();
+                                if (raw.length < 10 || raw.length > 420) return;
+                                const mF = raw.match(/(\d{1,4}[\/\-]\d{1,2}[\/\-]\d{2,4}|[A-Za-z]{3,9}\s+\d{1,2},?\s+\d{4})/);
+                                const mH = raw.match(/(\d{1,2}:\d{2}(?:\s*(?:AM|PM))?)/i);
+                                const lines = raw.split(/\r?\n/).map(x => x.trim()).filter(Boolean);
+                                agregar(mF ? mF[1] : '', mH ? mH[1] : '', lines[0] || raw, lines[1] || '');
+                            });
+                        }
+                    }
+                    return { texto, movimientos };
                 } catch (e) {
-                    return document.body ? document.body.innerText : '';
+                    return { texto: document.body ? document.body.innerText : '', movimientos: [] };
                 }
             },
-            args: [carrier.resultSelector || 'body']
+            args: [carrier.resultSelector || 'body', carrier.categoria === 'INTERNACIONAL']
         });
 
-        const texto = (injection && injection[0] && injection[0].result) ? injection[0].result : '';
-        return { exito: true, texto, url };
+        const resDom = (injection && injection[0] && injection[0].result) ? injection[0].result : { texto: '', movimientos: [] };
+        return {
+            exito: true,
+            texto: resDom.texto || '',
+            historialMovimientos: resDom.movimientos || [],
+            url
+        };
     } catch (e) {
         console.warn(`Aviso consultando pestaña para guía ${numeroGuia}:`, e.message);
         return { exito: false, texto: '', error: e.message, url };
@@ -1436,7 +1694,7 @@ export async function ejecutarRastreoSecuencial(forzar = false) {
 
         if (_cancelarRastreo) return;
 
-        // Desglosar la lista de guías a verificar (Filtro Estricto: excluir cerrados, MOTJ/MOT y motorizados)
+        // Desglosar guías nacionales Y pedidos con importación internacional activa (trackingInternacionalInterno & !importacionCompletada)
         const listaTareas = [];
         for (const ped of pedidos) {
             const estadoGlobal = (ped.estado || '').toLowerCase().trim();
@@ -1444,8 +1702,27 @@ export async function ejecutarRastreoSecuencial(forzar = false) {
                 continue;
             }
 
+            const trackPrivIntl = String(ped.trackingInternacionalInterno || '').trim();
+            if (trackPrivIntl && ped.importacionCompletada !== true) {
+                const courierIntlHint = String(ped.courierInternacionalInterno || '').trim();
+                const carrierIntl = detectarCarrierInternacional(trackPrivIntl, courierIntlHint);
+                listaTareas.push({
+                    pedido: ped,
+                    esImportacionPrivada: true,
+                    carrierOverride: carrierIntl,
+                    guia: {
+                        numero: trackPrivIntl,
+                        agencia: courierIntlHint || carrierIntl.nombre,
+                        tipoTramo: 'IMPORTACION',
+                        estadoRastreo: 'EN_TRANSITO'
+                    },
+                    guiaIndex: -1,
+                    totalGuiasPedido: 1
+                });
+            }
+
             let guias = Array.isArray(ped.guiasEnvio) && ped.guiasEnvio.length > 0 ? ped.guiasEnvio : [];
-            // Leer ÚNICAMENTE tracking o ultimaGuiaAsignada de encomienda. NUNCA trackingMotorizado.
+            // Leer ÚNICAMENTE tracking o ultimaGuiaAsignada de encomienda nacional. NUNCA trackingMotorizado.
             const rawTrack = ped.tracking || ped.ultimaGuiaAsignada;
             if (rawTrack && guias.length === 0) {
                 const trackings = rawTrack.split(/[,;/]+/).map(s => s.trim()).filter(Boolean);
@@ -1462,11 +1739,13 @@ export async function ejecutarRastreoSecuencial(forzar = false) {
             ped.guiasEnvio.forEach((g, idx) => {
                 const estatus = (g.estadoRastreo || '').toUpperCase().trim();
                 const agenciaTexto = g.agencia || ped.agenciaEnvio || ped.envio || '';
+                const esMismaQuePriv = trackPrivIntl && String(g.numero || '').trim().toLowerCase() === trackPrivIntl.toLowerCase();
 
-                // Filtro estricto: descartar guías ya entregadas, códigos MOTJ/MOT y métodos de motorizado
-                if (estatus !== ESTADOS_ESTANDAR.ENTREGADO && esGuiaValidaParaRastreo(g.numero, agenciaTexto)) {
+                // Descartar duplicado internacional, ya entregadas, códigos MOTJ/MOT y motorizados
+                if (!esMismaQuePriv && estatus !== ESTADOS_ESTANDAR.ENTREGADO && esGuiaValidaParaRastreo(g.numero, agenciaTexto)) {
                     listaTareas.push({
                         pedido: ped,
+                        esImportacionPrivada: g.tipoTramo === 'IMPORTACION',
                         guia: g,
                         guiaIndex: idx,
                         totalGuiasPedido: ped.guiasEnvio.length
@@ -1510,7 +1789,7 @@ export async function ejecutarRastreoSecuencial(forzar = false) {
             const tarea = listaTareas[i];
             const numGuia = tarea.guia.numero;
             const rawAgencia = (tarea.guia.agencia || tarea.pedido.agenciaEnvio || tarea.pedido.envio || '').trim();
-            const carrier = detectarCarrier(rawAgencia);
+            const carrier = tarea.carrierOverride || (tarea.esImportacionPrivada ? detectarCarrierInternacional(numGuia, rawAgencia) : detectarCarrier(rawAgencia));
 
             // Si es entrega local / motorizado / delivery directo sin portal público
             if (!carrier) {
@@ -1652,10 +1931,12 @@ export async function ejecutarRastreoSecuencial(forzar = false) {
             if (normalizado.estado === ESTADOS_ESTANDAR.NOVEDAD) novedadesDetectadas++;
             if (normalizado.requiereCaptcha) captchasRequeridos++;
 
+            const esImportTask = Boolean(tarea.esImportacionPrivada || tarea.guia.tipoTramo === 'IMPORTACION' || carrier?.categoria === 'INTERNACIONAL');
             const itemHistorial = {
                 numero: numGuia,
                 agencia: nombreCarrier,
-                tipoTramo: tarea.guia.tipoTramo || (carrier?.categoria === 'INTERNACIONAL' ? 'IMPORTACION' : 'ENTREGA_CLIENTE'),
+                tipoTramo: esImportTask ? 'IMPORTACION' : 'ENTREGA_CLIENTE',
+                esImportacionPrivada: esImportTask,
                 cliente: tarea.pedido.cliente || 'Cliente',
                 pedidoId: tarea.pedido.id,
                 estadoRastreo: normalizado.estado,
@@ -1669,77 +1950,167 @@ export async function ejecutarRastreoSecuencial(forzar = false) {
             // Registrar cada revisión inmediatamente con deduplicación estricta y notificar al popup
             await guardarEnHistorial(itemHistorial);
 
-            // 3. Regla de Cierre Diferenciada (Importación / Amazon vs Entrega al Cliente)
-            const todasGuias = tarea.pedido.guiasEnvio || [tarea.guia];
-            const camposActualizar = {
-                guiasEnvio: todasGuias,
-                ultimaRevisionRastreo: new Date().toISOString()
-            };
-            const fieldPaths = ['guiasEnvio', 'ultimaRevisionRastreo'];
+            const { numCorrelativo, codigoFBP } = obtenerCorrelativoPedidoExt(tarea.pedido, _todosPedidosCacheExt);
 
-            const estadoActualPedido = (tarea.pedido.estado || '').toLowerCase();
+            // 3. Regla de Cierre Diferenciada: Tracking Internacional Privado (trackingInternacionalInterno) vs Entrega Nacional
+            if (tarea.esImportacionPrivada) {
+                const sanRes = sanitizarEventosInternacionales(
+                    resultadoPortal?.historialMovimientos || [],
+                    nombreCarrier,
+                    resultadoPortal?.texto || '',
+                    numGuia,
+                    tarea.pedido.paisOrigenInternacional || 'Origen Internacional'
+                );
+                const prevIntlEv = Array.isArray(tarea.pedido.eventosInternacionales) && tarea.pedido.eventosInternacionales.length > 0
+                    ? tarea.pedido.eventosInternacionales
+                    : (Array.isArray(tarea.pedido.tramoInternacionalEventos) ? tarea.pedido.tramoInternacionalEventos : []);
 
-            // Si la guía es de importación y fue entregada
-            if (tarea.guia.tipoTramo === 'IMPORTACION' && normalizado.estado === ESTADOS_ESTANDAR.ENTREGADO) {
-                tarea.guia.recibidaImportacion = true;
-            }
+                const mergedIntl = [];
+                const seenIntl = new Set();
+                [...prevIntlEv, ...sanRes.eventos].forEach(ev => {
+                    const k = `${String(ev.fecha || '').toUpperCase()}|${String(ev.estatus || '').toUpperCase()}`;
+                    if (!seenIntl.has(k)) {
+                        seenIntl.add(k);
+                        mergedIntl.push({ ...ev, tramo: 'internacional', paso: mergedIntl.length + 1, oficina: 'Logística Internacional F&B Parts' });
+                    }
+                });
 
-            // Separar guías por tramo
-            const guiasImportacion = todasGuias.filter(g => g.tipoTramo === 'IMPORTACION');
-            const guiasEntregaCliente = todasGuias.filter(g => g.tipoTramo !== 'IMPORTACION');
+                const camposIntlUpd = {
+                    numeroPedido: numCorrelativo,
+                    codigoGuiaPublica: codigoFBP,
+                    paisOrigenInternacional: sanRes.paisOrigen || tarea.pedido.paisOrigenInternacional || 'Origen Internacional',
+                    ultimaRevisionRastreo: new Date().toISOString()
+                };
+                const pathsIntl = ['numeroPedido', 'codigoGuiaPublica', 'paisOrigenInternacional', 'ultimaRevisionRastreo'];
 
-            // Regla A: Si tiene guías de Importación y todas las de importación fueron entregadas:
-            // Pasa a "En Casillero / Listo para Despacho" (NUNCA a "Entregado" al cliente)
-            if (guiasImportacion.length > 0) {
-                const todasImportacionesEntregadas = guiasImportacion.every(g => (g.estadoRastreo || '').toUpperCase() === ESTADOS_ESTANDAR.ENTREGADO);
-                if (todasImportacionesEntregadas && !['en casillero / listo para despacho', 'despachado', 'entregado'].includes(estadoActualPedido)) {
-                    camposActualizar.estado = 'En Casillero / Listo para Despacho';
-                    fieldPaths.push('estado');
+                // Si el courier mundial marcó Delivered / Entregado: marcar importacionCompletada y NUNCA cerrar como Entregado
+                if (normalizado.estado === ESTADOS_ESTANDAR.ENTREGADO) {
+                    const hitoFinal = {
+                        paso: mergedIntl.length + 1,
+                        tramo: 'internacional',
+                        fecha: new Date().toLocaleDateString('es-VE'),
+                        hora: '',
+                        ubicacion: 'Caracas, Venezuela',
+                        estatus: 'Recibido en Centro Logístico F&B Parts — Caracas (Listo para despacho nacional)',
+                        oficina: 'Logística Internacional F&B Parts'
+                    };
+                    if (!mergedIntl.some(e => (e.estatus || '').toLowerCase().includes('centro logístico'))) {
+                        mergedIntl.push(hitoFinal);
+                    }
+                    camposIntlUpd.importacionCompletada = true;
+                    pathsIntl.push('importacionCompletada');
+
+                    const estActualLow = (tarea.pedido.estado || '').toLowerCase();
+                    if (!['despachado', 'entregado', 'en casillero / listo para despacho'].includes(estActualLow)) {
+                        camposIntlUpd.estado = 'En Casillero / Listo para Despacho';
+                        pathsIntl.push('estado');
+                    }
 
                     try {
                         chrome.notifications.create({
                             type: 'basic',
                             iconUrl: 'icons/icon-128.png',
-                            title: '📦 ¡Llegó repuesto de Amazon! (UPS/DHL)',
-                            message: `El pedido #${tarea.pedido.id} (${tarea.pedido.cliente || 'Cliente'}) ya fue recibido en casillero y está listo para despacho.`,
+                            title: `📦 Importación recibida para Pedido #${numCorrelativo}`,
+                            message: `📦 Importación recibida para Pedido #${numCorrelativo} — Listo para asignar guía nacional (${tarea.pedido.cliente || 'Cliente'}).`,
                             priority: 2
                         });
                     } catch (eNotif) {}
                 }
-            }
 
-            // Regla B: Solo marcar como 'Entregado' si el 100% de las guías de ENTREGA AL CLIENTE están entregadas
-            // (Si solo tiene guías de importación y ninguna de entrega cliente, NUNCA se marca 'Entregado')
-            if (guiasEntregaCliente.length > 0) {
-                const todasClienteEntregadas = guiasEntregaCliente.every(g => g.entregado === true || (g.estadoRastreo || '').toUpperCase() === ESTADOS_ESTANDAR.ENTREGADO);
-                if (todasClienteEntregadas && estadoActualPedido !== 'entregado') {
-                    camposActualizar.estado = 'Entregado';
-                    camposActualizar.fechaEntrega = new Date().toLocaleDateString('es-VE');
-                    fieldPaths.push('estado', 'fechaEntrega');
-
-                    try {
-                        chrome.notifications.create({
-                            type: 'basic',
-                            iconUrl: 'icons/icon-128.png',
-                            title: '🎉 ¡Pedido Entregado! - Inversiones FB Parts',
-                            message: `El pedido #${tarea.pedido.id} de ${tarea.pedido.cliente || 'Cliente'} (${todasGuias.length} bulto/s) ha sido confirmado como ENTREGADO en destino.`,
-                            priority: 2
-                        });
-                    } catch (eNotif) {}
+                if (mergedIntl.length > 0) {
+                    camposIntlUpd.eventosInternacionales = mergedIntl;
+                    camposIntlUpd.tramoInternacionalEventos = mergedIntl;
+                    pathsIntl.push('eventosInternacionales', 'tramoInternacionalEventos');
                 }
+
+                await actualizarPedidoFirestore(tarea.pedido.id, camposIntlUpd, pathsIntl);
+                Object.assign(tarea.pedido, camposIntlUpd);
+
+                const tieneGuiaNac = Boolean(String(tarea.pedido.tracking || '').trim()) || (Array.isArray(tarea.pedido.guiasEnvio) && tarea.pedido.guiasEnvio.some(g => g.tipoTramo !== 'IMPORTACION'));
+                if (!tieneGuiaNac) {
+                    await sincronizarTrackingPublico({
+                        codigoGuia: codigoFBP,
+                        codigoGuiaPublica: codigoFBP,
+                        numeroPedido: numCorrelativo,
+                        pedido: tarea.pedido,
+                        carrier,
+                        normalizado,
+                        datosEstructurados: {
+                            esImportacionSinGuiaNac: true,
+                            estadoEstandar: normalizado.estado,
+                            historialMovimientos: mergedIntl
+                        }
+                    });
+                }
+            } else {
+                const todasGuias = tarea.pedido.guiasEnvio || [tarea.guia];
+                const camposActualizar = {
+                    numeroPedido: numCorrelativo,
+                    codigoGuiaPublica: codigoFBP,
+                    guiasEnvio: todasGuias,
+                    ultimaRevisionRastreo: new Date().toISOString()
+                };
+                const fieldPaths = ['numeroPedido', 'codigoGuiaPublica', 'guiasEnvio', 'ultimaRevisionRastreo'];
+
+                const estadoActualPedido = (tarea.pedido.estado || '').toLowerCase();
+
+                if (tarea.guia.tipoTramo === 'IMPORTACION' && normalizado.estado === ESTADOS_ESTANDAR.ENTREGADO) {
+                    tarea.guia.recibidaImportacion = true;
+                }
+
+                const guiasImportacion = todasGuias.filter(g => g.tipoTramo === 'IMPORTACION');
+                const guiasEntregaCliente = todasGuias.filter(g => g.tipoTramo !== 'IMPORTACION');
+
+                if (guiasImportacion.length > 0) {
+                    const todasImportacionesEntregadas = guiasImportacion.every(g => (g.estadoRastreo || '').toUpperCase() === ESTADOS_ESTANDAR.ENTREGADO);
+                    if (todasImportacionesEntregadas && !['en casillero / listo para despacho', 'despachado', 'entregado'].includes(estadoActualPedido)) {
+                        camposActualizar.estado = 'En Casillero / Listo para Despacho';
+                        fieldPaths.push('estado');
+
+                        try {
+                            chrome.notifications.create({
+                                type: 'basic',
+                                iconUrl: 'icons/icon-128.png',
+                                title: `📦 Importación recibida para Pedido #${numCorrelativo}`,
+                                message: `📦 Importación recibida para Pedido #${numCorrelativo} — Listo para asignar guía nacional (${tarea.pedido.cliente || 'Cliente'}).`,
+                                priority: 2
+                            });
+                        } catch (eNotif) {}
+                    }
+                }
+
+                // Regla B: Solo marcar como 'Entregado' si el 100% de las guías nacionales están entregadas
+                if (guiasEntregaCliente.length > 0) {
+                    const todasClienteEntregadas = guiasEntregaCliente.every(g => g.entregado === true || (g.estadoRastreo || '').toUpperCase() === ESTADOS_ESTANDAR.ENTREGADO);
+                    if (todasClienteEntregadas && estadoActualPedido !== 'entregado') {
+                        camposActualizar.estado = 'Entregado';
+                        camposActualizar.fechaEntrega = new Date().toLocaleDateString('es-VE');
+                        fieldPaths.push('estado', 'fechaEntrega');
+
+                        try {
+                            chrome.notifications.create({
+                                type: 'basic',
+                                iconUrl: 'icons/icon-128.png',
+                                title: '🎉 ¡Pedido Entregado! - Inversiones FB Parts',
+                                message: `El pedido #${numCorrelativo} de ${tarea.pedido.cliente || 'Cliente'} (${todasGuias.length} bulto/s) ha sido confirmado como ENTREGADO en destino.`,
+                                priority: 2
+                            });
+                        } catch (eNotif) {}
+                    }
+                }
+
+                await actualizarPedidoFirestore(tarea.pedido.id, camposActualizar, fieldPaths);
+
+                await sincronizarTrackingPublico({
+                    codigoGuia: numGuia,
+                    codigoGuiaPublica: codigoFBP,
+                    numeroPedido: numCorrelativo,
+                    pedido: tarea.pedido,
+                    carrier,
+                    normalizado,
+                    datosEstructurados: resultadoPortal?.datosTealca || resultadoPortal?.datosZoom || (resultadoPortal?.historialMovimientos?.length ? { historialMovimientos: resultadoPortal.historialMovimientos } : null)
+                });
             }
-
-            // 4. Guardar en Firestore
-            await actualizarPedidoFirestore(tarea.pedido.id, camposActualizar, fieldPaths);
-
-            // Sincronizar espejo público sanitizado para clientes en tracking_publico/{codigoGuia}
-            await sincronizarTrackingPublico({
-                codigoGuia: numGuia,
-                pedido: tarea.pedido,
-                carrier,
-                normalizado,
-                datosEstructurados: resultadoPortal?.datosTealca || resultadoPortal?.datosZoom
-            });
 
             procesadas++;
 
@@ -1964,7 +2335,10 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
 
     if (request.action === 'ABRIR_ASISTIDO' || request.tipo === 'ABRIR_ASISTIDO') {
         const { guia, agencia, pedidoId, cliente, url } = request;
-        const carrier = detectarCarrier(agencia);
+        const esUrlIntl = /(dhl\.com|ups\.com|usps\.com|fedex\.com|correios\.com\.br|17track\.net)/i.test(String(url || ''));
+        const carrier = (esUrlIntl || /\b(dhl|ups|usps|fedex|correios|17track|importaci)/i.test(String(agencia || '')))
+            ? detectarCarrierInternacional(guia, agencia)
+            : detectarCarrier(agencia);
         const targetUrl = url || construirUrlRastreo(carrier, guia);
 
         chrome.tabs.create({ url: targetUrl, active: true }).then(async (tab) => {
@@ -2007,7 +2381,9 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
             try {
                 const { textoExtraido, datosEstructurados, guia, pedidoId, agencia } = request;
                 const tabId = sender?.tab?.id || request.tabId;
-                const carrier = detectarCarrier(agencia);
+                const carrier = /\b(dhl|ups|usps|fedex|correios|17track|importaci)/i.test(String(agencia || ''))
+                    ? detectarCarrierInternacional(guia, agencia)
+                    : detectarCarrier(agencia);
 
                 // Clasificar estatus: priorizar datos estructurados si vienen de extractor especializado
                 let normalizado;
@@ -2041,113 +2417,160 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
                 let pedidoEnCasillero = false;
 
                 if (ped) {
-                    let guias = Array.isArray(ped.guiasEnvio) && ped.guiasEnvio.length > 0 ? ped.guiasEnvio : [];
-                    const rawTrack = ped.tracking || ped.trackingMotorizado || ped.ultimaGuiaAsignada;
-                    if (rawTrack && guias.length === 0) {
-                        const trackings = rawTrack.split(/[,;/]+/).map(s => s.trim()).filter(Boolean);
-                        guias = trackings.map(num => ({
-                            numero: num,
-                            agencia: ped.agenciaEnvio || ped.envio || carrier.nombre,
-                            estadoRastreo: 'EN_TRANSITO',
-                            destinatario: ped.cliente || '',
-                            tipoTramo: carrier.categoria === 'INTERNACIONAL' ? 'IMPORTACION' : 'ENTREGA_CLIENTE'
-                        }));
-                    }
+                    const { numCorrelativo, codigoFBP } = obtenerCorrelativoPedidoExt(ped, _todosPedidosCacheExt);
+                    const esIntlPrivAsist = (carrier?.categoria === 'INTERNACIONAL') || (ped.trackingInternacionalInterno && String(guia || '').trim().toLowerCase() === String(ped.trackingInternacionalInterno).trim().toLowerCase());
 
-                    let guiaEncontrada = guias.find(g => (g.numero || '').toLowerCase() === (guia || '').toLowerCase());
-                    if (!guiaEncontrada) {
-                        guiaEncontrada = {
-                            numero: guia,
-                            agencia: carrier.nombre,
-                            estadoRastreo: normalizado.estado,
-                            tipoTramo: carrier.categoria === 'INTERNACIONAL' ? 'IMPORTACION' : 'ENTREGA_CLIENTE',
-                            destinatario: ped.cliente || ''
+                    if (esIntlPrivAsist) {
+                        const sanAsist = sanitizarEventosInternacionales(
+                            datosEstructurados?.historialMovimientos || [],
+                            carrier?.nombre || agencia,
+                            textoExtraido || '',
+                            guia,
+                            ped.paisOrigenInternacional || 'Origen Internacional'
+                        );
+                        const prevEv = Array.isArray(ped.eventosInternacionales) && ped.eventosInternacionales.length > 0
+                            ? ped.eventosInternacionales
+                            : (Array.isArray(ped.tramoInternacionalEventos) ? ped.tramoInternacionalEventos : []);
+                        const mergedAsist = [...prevEv];
+                        sanAsist.eventos.forEach(ev => {
+                            if (!mergedAsist.some(x => String(x.estatus || '').toUpperCase() === String(ev.estatus || '').toUpperCase() && String(x.fecha || '') === String(ev.fecha || ''))) {
+                                mergedAsist.push({ ...ev, tramo: 'internacional', paso: mergedAsist.length + 1, oficina: 'Logística Internacional F&B Parts' });
+                            }
+                        });
+
+                        const camposAsist = {
+                            numeroPedido: numCorrelativo,
+                            codigoGuiaPublica: codigoFBP,
+                            paisOrigenInternacional: sanAsist.paisOrigen || ped.paisOrigenInternacional || 'Origen Internacional',
+                            eventosInternacionales: mergedAsist,
+                            tramoInternacionalEventos: mergedAsist,
+                            ultimaRevisionRastreo: new Date().toISOString()
                         };
-                        guias.push(guiaEncontrada);
-                    }
+                        const pathsAsist = ['numeroPedido', 'codigoGuiaPublica', 'paisOrigenInternacional', 'eventosInternacionales', 'tramoInternacionalEventos', 'ultimaRevisionRastreo'];
 
-                    // Actualizar datos de la guía
-                    guiaEncontrada.estadoRastreo = normalizado.estado;
-                    guiaEncontrada.ultimaRevision = new Date().toISOString();
-                    guiaEncontrada.ultimoDetalleRastreo = `[Modo Asistido] ${normalizado.detalle || normalizado.resumen}`;
-                    guiaEncontrada.urlRastreo = construirUrlRastreo(carrier, guia);
-
-                    if (datosEstructurados?.historialMovimientos && datosEstructurados.historialMovimientos.length > 0) {
-                        guiaEncontrada.historialMovimientos = datosEstructurados.historialMovimientos;
-                    }
-                    if (datosEstructurados?.estado) {
-                        guiaEncontrada.estadoCodigo = datosEstructurados.estado;
-                    }
-
-                    if (normalizado.estado === ESTADOS_ESTANDAR.ENTREGADO) {
-                        guiaEncontrada.entregado = true;
-                    }
-
-                    if (guiaEncontrada.tipoTramo === 'IMPORTACION' && normalizado.estado === ESTADOS_ESTANDAR.ENTREGADO) {
-                        guiaEncontrada.recibidaImportacion = true;
-                    }
-
-                    // Regla Multi-Guía
-                    const camposActualizar = {
-                        guiasEnvio: guias,
-                        ultimaRevisionRastreo: new Date().toISOString()
-                    };
-                    const fieldPaths = ['guiasEnvio', 'ultimaRevisionRastreo'];
-
-                    const estadoActualPedido = (ped.estado || '').toLowerCase();
-                    const guiasImportacion = guias.filter(g => g.tipoTramo === 'IMPORTACION');
-                    const guiasEntregaCliente = guias.filter(g => g.tipoTramo !== 'IMPORTACION');
-
-                    // Regla A: Importación
-                    if (guiasImportacion.length > 0) {
-                        const todasImpEntregadas = guiasImportacion.every(g => g.recibidaImportacion === true || (g.estadoRastreo || '').toUpperCase() === ESTADOS_ESTANDAR.ENTREGADO);
-                        if (todasImpEntregadas && !['en casillero / listo para despacho', 'despachado', 'entregado'].includes(estadoActualPedido)) {
-                            camposActualizar.estado = 'En Casillero / Listo para Despacho';
-                            fieldPaths.push('estado');
-                            pedidoEnCasillero = true;
+                        if (normalizado.estado === ESTADOS_ESTANDAR.ENTREGADO) {
+                            camposAsist.importacionCompletada = true;
+                            pathsAsist.push('importacionCompletada');
+                            const estadoActLow = (ped.estado || '').toLowerCase();
+                            if (!['despachado', 'entregado', 'en casillero / listo para despacho'].includes(estadoActLow)) {
+                                camposAsist.estado = 'En Casillero / Listo para Despacho';
+                                pathsAsist.push('estado');
+                                pedidoEnCasillero = true;
+                            }
                             try {
                                 chrome.notifications.create({
                                     type: 'basic',
                                     iconUrl: 'icons/icon-128.png',
-                                    title: '📦 ¡Llegó repuesto de Amazon! (UPS/DHL)',
-                                    message: `El pedido #${ped.id} (${ped.cliente || 'Cliente'}) ya fue recibido en casillero y está listo para despacho.`,
+                                    title: `📦 Importación recibida para Pedido #${numCorrelativo}`,
+                                    message: `📦 Importación recibida para Pedido #${numCorrelativo} — Listo para asignar guía nacional (${ped.cliente || 'Cliente'}).`,
                                     priority: 2
                                 });
                             } catch (eN) {}
                         }
-                    }
 
-                    // Regla B: Entrega al Cliente
-                    // Solo marcar como 'Entregado' si el 100% de las guías de ENTREGA AL CLIENTE están entregadas
-                    if (guiasEntregaCliente.length > 0) {
-                        const todasCliEntregadas = guiasEntregaCliente.every(g => g.entregado === true || (g.estadoRastreo || '').toUpperCase() === ESTADOS_ESTANDAR.ENTREGADO);
-                        if (todasCliEntregadas && estadoActualPedido !== 'entregado') {
-                            camposActualizar.estado = 'Entregado';
-                            camposActualizar.fechaEntrega = new Date().toLocaleDateString('es-VE');
-                            fieldPaths.push('estado', 'fechaEntrega');
-                            pedidoEntregado = true;
-                            try {
-                                chrome.notifications.create({
-                                    type: 'basic',
-                                    iconUrl: 'icons/icon-128.png',
-                                    title: '🎉 ¡Pedido Entregado! - Inversiones FB Parts',
-                                    message: `El pedido #${ped.id} de ${ped.cliente || 'Cliente'} (${guias.length} bulto/s) ha sido confirmado como ENTREGADO en destino.`,
-                                    priority: 2
-                                });
-                            } catch (eN) {}
+                        await actualizarPedidoFirestore(ped.id, camposAsist, pathsAsist);
+                        Object.assign(ped, camposAsist);
+
+                        const tieneNacAsist = Boolean(String(ped.tracking || '').trim()) || (Array.isArray(ped.guiasEnvio) && ped.guiasEnvio.some(g => g.tipoTramo !== 'IMPORTACION'));
+                        if (!tieneNacAsist) {
+                            await sincronizarTrackingPublico({
+                                codigoGuia: codigoFBP,
+                                codigoGuiaPublica: codigoFBP,
+                                numeroPedido: numCorrelativo,
+                                pedido: ped,
+                                carrier,
+                                normalizado,
+                                datosEstructurados: {
+                                    esImportacionSinGuiaNac: true,
+                                    estadoEstandar: normalizado.estado,
+                                    historialMovimientos: mergedAsist
+                                }
+                            });
                         }
+                    } else {
+                        let guias = Array.isArray(ped.guiasEnvio) && ped.guiasEnvio.length > 0 ? ped.guiasEnvio : [];
+                        const rawTrack = ped.tracking || ped.trackingMotorizado || ped.ultimaGuiaAsignada;
+                        if (rawTrack && guias.length === 0) {
+                            const trackings = rawTrack.split(/[,;/]+/).map(s => s.trim()).filter(Boolean);
+                            guias = trackings.map(num => ({
+                                numero: num,
+                                agencia: ped.agenciaEnvio || ped.envio || carrier.nombre,
+                                estadoRastreo: 'EN_TRANSITO',
+                                destinatario: ped.cliente || '',
+                                tipoTramo: 'ENTREGA_CLIENTE'
+                            }));
+                        }
+
+                        let guiaEncontrada = guias.find(g => (g.numero || '').toLowerCase() === (guia || '').toLowerCase());
+                        if (!guiaEncontrada) {
+                            guiaEncontrada = {
+                                numero: guia,
+                                agencia: carrier.nombre,
+                                estadoRastreo: normalizado.estado,
+                                tipoTramo: 'ENTREGA_CLIENTE',
+                                destinatario: ped.cliente || ''
+                            };
+                            guias.push(guiaEncontrada);
+                        }
+
+                        guiaEncontrada.estadoRastreo = normalizado.estado;
+                        guiaEncontrada.ultimaRevision = new Date().toISOString();
+                        guiaEncontrada.ultimoDetalleRastreo = `[Modo Asistido] ${normalizado.detalle || normalizado.resumen}`;
+                        guiaEncontrada.urlRastreo = construirUrlRastreo(carrier, guia);
+
+                        if (datosEstructurados?.historialMovimientos && datosEstructurados.historialMovimientos.length > 0) {
+                            guiaEncontrada.historialMovimientos = datosEstructurados.historialMovimientos;
+                        }
+                        if (datosEstructurados?.estado) {
+                            guiaEncontrada.estadoCodigo = datosEstructurados.estado;
+                        }
+
+                        if (normalizado.estado === ESTADOS_ESTANDAR.ENTREGADO) {
+                            guiaEncontrada.entregado = true;
+                        }
+
+                        const camposActualizar = {
+                            numeroPedido: numCorrelativo,
+                            codigoGuiaPublica: codigoFBP,
+                            guiasEnvio: guias,
+                            ultimaRevisionRastreo: new Date().toISOString()
+                        };
+                        const fieldPaths = ['numeroPedido', 'codigoGuiaPublica', 'guiasEnvio', 'ultimaRevisionRastreo'];
+
+                        const estadoActualPedido = (ped.estado || '').toLowerCase();
+                        const guiasEntregaCliente = guias.filter(g => g.tipoTramo !== 'IMPORTACION');
+
+                        if (guiasEntregaCliente.length > 0) {
+                            const todasCliEntregadas = guiasEntregaCliente.every(g => g.entregado === true || (g.estadoRastreo || '').toUpperCase() === ESTADOS_ESTANDAR.ENTREGADO);
+                            if (todasCliEntregadas && estadoActualPedido !== 'entregado') {
+                                camposActualizar.estado = 'Entregado';
+                                camposActualizar.fechaEntrega = new Date().toLocaleDateString('es-VE');
+                                fieldPaths.push('estado', 'fechaEntrega');
+                                pedidoEntregado = true;
+                                try {
+                                    chrome.notifications.create({
+                                        type: 'basic',
+                                        iconUrl: 'icons/icon-128.png',
+                                        title: '🎉 ¡Pedido Entregado! - Inversiones FB Parts',
+                                        message: `El pedido #${numCorrelativo} de ${ped.cliente || 'Cliente'} (${guias.length} bulto/s) ha sido confirmado como ENTREGADO en destino.`,
+                                        priority: 2
+                                    });
+                                } catch (eN) {}
+                            }
+                        }
+
+                        await actualizarPedidoFirestore(ped.id, camposActualizar, fieldPaths);
+
+                        await sincronizarTrackingPublico({
+                            codigoGuia: guia,
+                            codigoGuiaPublica: codigoFBP,
+                            numeroPedido: numCorrelativo,
+                            pedido: ped,
+                            carrier,
+                            normalizado,
+                            datosEstructurados
+                        });
                     }
-
-                    await actualizarPedidoFirestore(ped.id, camposActualizar, fieldPaths);
-
-                    // Sincronizar espejo público sanitizado para clientes
-                    await sincronizarTrackingPublico({
-                        codigoGuia: guia,
-                        pedido: ped,
-                        carrier,
-                        normalizado,
-                        datosEstructurados
-                    });
                 }
 
                 // 2. Guardar en historial local con deduplicación estricta

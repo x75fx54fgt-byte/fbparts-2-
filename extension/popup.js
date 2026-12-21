@@ -5,7 +5,7 @@
  * =========================================================================
  */
 
-import { CARRIERS_CONFIG, detectarCarrier } from './config/carriers.js';
+import { CARRIERS_CONFIG, detectarCarrier, detectarCarrierInternacional } from './config/carriers.js';
 
 const FIREBASE_CONFIG = {
     apiKey: "AIzaSyC9bOFYHL68yoksRU9G2dwLSxCfMrSW-ew",
@@ -36,7 +36,7 @@ const txtTotalPendientes = document.getElementById('txt-total-pendientes');
 const txtTotalInternacional = document.getElementById('txt-total-internacional');
 const btnForzarReset = document.getElementById('btn-forzar-reset');
 
-// Contadores de agencias (Nacionales e Internacionales)
+// Contadores de agencias (Nacionales e Internacionales Mundiales)
 const countsEl = {
     handling: document.getElementById('count-handling'),
     intercargo: document.getElementById('count-intercargo'),
@@ -45,7 +45,11 @@ const countsEl = {
     tealca: document.getElementById('count-tealca'),
     mrw: document.getElementById('count-mrw'),
     ups: document.getElementById('count-ups'),
-    dhl: document.getElementById('count-dhl')
+    dhl: document.getElementById('count-dhl'),
+    usps: document.getElementById('count-usps'),
+    fedex: document.getElementById('count-fedex'),
+    correios: document.getElementById('count-correios'),
+    universal17track: document.getElementById('count-universal17track')
 };
 
 // =========================================================================
@@ -146,15 +150,33 @@ async function cargarContadoresAgencias() {
             tealca: 0,
             mrw: 0,
             ups: 0,
-            dhl: 0
+            dhl: 0,
+            usps: 0,
+            fedex: 0,
+            correios: 0,
+            universal17track: 0
         };
         let totalNacionales = 0;
         let totalInternacional = 0;
+
+        const internacionalIds = ['ups', 'dhl', 'usps', 'fedex', 'correios', 'universal17track'];
 
         docs.forEach(doc => {
             const fields = doc.fields || {};
             const estadoGlobal = (fields.estado?.stringValue || '').toLowerCase().trim();
             if (['entregado', 'anulado', 'cancelado', 'devuelto'].includes(estadoGlobal)) return;
+
+            const trackPriv = (fields.trackingInternacionalInterno?.stringValue || '').trim();
+            const courierPriv = (fields.courierInternacionalInterno?.stringValue || '').trim();
+            const importCompletada = Boolean(fields.importacionCompletada?.booleanValue);
+
+            if (trackPriv && !importCompletada) {
+                const carrIntl = detectarCarrierInternacional(trackPriv, courierPriv);
+                if (carrIntl && totales[carrIntl.id] !== undefined) {
+                    totales[carrIntl.id]++;
+                    totalInternacional++;
+                }
+            }
 
             // Revisar si tiene array de guiasEnvio
             if (fields.guiasEnvio?.arrayValue?.values && fields.guiasEnvio.arrayValue.values.length > 0) {
@@ -165,12 +187,15 @@ async function cargarContadoresAgencias() {
                     const numGuia = (gFields.numero?.stringValue || '').trim().toUpperCase();
                     const agenciaTexto = gFields.agencia?.stringValue || fields.agenciaEnvio?.stringValue || fields.envio?.stringValue || '';
 
+                    // Evitar doble conteo si la guía ya estaba en trackingInternacionalInterno
+                    if (trackPriv && !importCompletada && numGuia && numGuia === trackPriv.toUpperCase()) return;
+
                     // Excluir entregadas y códigos internos de motorizado (MOTJ/MOT)
                     if (estatusRastreo !== 'ENTREGADO' && numGuia && !numGuia.startsWith('MOTJ') && !numGuia.includes('MOT') && !agenciaTexto.toLowerCase().includes('motorizado')) {
                         const carrier = detectarCarrier(agenciaTexto);
                         if (carrier && totales[carrier.id] !== undefined) {
                             totales[carrier.id]++;
-                            if (['ups', 'dhl'].includes(carrier.id) || gFields.tipoTramo?.stringValue === 'IMPORTACION') {
+                            if (internacionalIds.includes(carrier.id) || gFields.tipoTramo?.stringValue === 'IMPORTACION') {
                                 totalInternacional++;
                             } else {
                                 totalNacionales++;
@@ -184,11 +209,13 @@ async function cargarContadoresAgencias() {
                 const numGuia = (tracking || '').trim().toUpperCase();
                 const envioTxt = (fields.envio?.stringValue || fields.agenciaEnvio?.stringValue || '').toLowerCase().trim();
 
+                if (trackPriv && !importCompletada && numGuia && numGuia === trackPriv.toUpperCase()) return;
+
                 if (numGuia && !numGuia.startsWith('MOTJ') && !numGuia.includes('MOT') && !envioTxt.includes('motorizado') && !envioTxt.includes('retiro') && !envioTxt.includes('local')) {
                     const carrier = detectarCarrier(fields.agenciaEnvio?.stringValue || fields.envio?.stringValue);
                     if (carrier && totales[carrier.id] !== undefined) {
                         totales[carrier.id]++;
-                        if (['ups', 'dhl'].includes(carrier.id)) {
+                        if (internacionalIds.includes(carrier.id)) {
                             totalInternacional++;
                         } else {
                             totalNacionales++;
@@ -343,10 +370,10 @@ function renderizarFeedHistorial() {
         const estadoPillClass = `pill-${item.estadoRastreo || 'VERIFICAR_MANUAL'}`;
         const estadoLabel = item.estadoRastreo ? item.estadoRastreo.replace('_', ' ') : 'VERIFICAR';
         
-        const esImportacion = item.tipoTramo === 'IMPORTACION' || ['UPS', 'DHL'].some(ag => (item.agencia || '').toUpperCase().includes(ag));
+        const esImportacion = item.tipoTramo === 'IMPORTACION' || item.esImportacionPrivada || ['UPS', 'DHL', 'USPS', 'FEDEX', 'CORREIOS', '17TRACK', 'IMPORTACI'].some(ag => (item.agencia || '').toUpperCase().includes(ag));
         const badgeTramo = esImportacion
-            ? `<span style="background: #fef3c7; color: #92400e; font-size: 8.5px; font-weight: 800; padding: 1.5px 5px; border-radius: 4px; border: 1px solid #fde68a;">✈️ IMPORTACIÓN</span>`
-            : `<span style="background: #e2e8f0; color: #475569; font-size: 8.5px; font-weight: 700; padding: 1.5px 5px; border-radius: 4px;">🚚 ENTREGA CLIENTE</span>`;
+            ? `<span style="background: #fef3c7; color: #92400e; font-size: 8.5px; font-weight: 800; padding: 1.5px 5px; border-radius: 4px; border: 1px solid #fde68a;">✈️ Importación</span>`
+            : `<span style="background: #e2e8f0; color: #475569; font-size: 8.5px; font-weight: 700; padding: 1.5px 5px; border-radius: 4px;">🚚 Nacional</span>`;
 
         let botonResolverCaptcha = '';
         if (item.requiereCaptcha || item.estadoRastreo === 'VERIFICAR_MANUAL') {

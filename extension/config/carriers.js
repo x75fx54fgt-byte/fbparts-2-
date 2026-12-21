@@ -12,9 +12,13 @@
  *    4. Grupo Zoom
  *    5. Tealca
  *    6. MRW
- *  Internacionales / Amazon:
+ *  Internacionales / Mundiales (tipoTramo: "IMPORTACION"):
  *    7. UPS (United Parcel Service)
- *    8. DHL Express
+ *    8. DHL Express / eCommerce
+ *    9. USPS (United States Postal Service)
+ *   10. FedEx
+ *   11. Correios Brasil / Postal Internacional
+ *   12. Universal 17TRACK (Respaldo multi-courier global)
  */
 
 export const ESTADOS_ESTANDAR = {
@@ -105,34 +109,135 @@ export const CARRIERS_CONFIG = {
         resultSelector: ".resultado-envio, #detalle-guia, body"
     },
 
-    // --- Agencias Internacionales / Amazon ---
+    liberty: {
+        id: 'liberty',
+        nombre: 'Liberty Express',
+        categoria: 'NACIONAL',
+        tipoTramo: 'ENTREGA_CLIENTE',
+        color: '#0369a1',
+        alias: ['liberty', 'liberty express'],
+        urlTemplate: 'https://www.libertyexpress.com/venezuela/rastreo/?guia={GUIA}',
+        modo: 'tab',
+        waitMs: 2500,
+        inputSelector: "input[name*='guia' i], input#guia, input[type='text']",
+        submitSelector: "button[type='submit'], input[type='submit']",
+        resultSelector: ".tracking-result, #resultado, main, body"
+    },
+
+    // --- Agencias Internacionales / Mundiales ---
     ups: {
         id: 'ups',
         nombre: 'UPS (Internacional / Amazon)',
         categoria: 'INTERNACIONAL',
+        tipoTramo: 'IMPORTACION',
         color: '#351c15',
         alias: ['ups', 'united parcel service', 'ups tracking'],
         urlTemplate: 'https://www.ups.com/track?loc=es_US&tracknum={GUIA}',
         modo: 'tab',
-        waitMs: 3500,
+        waitMs: 3800,
         inputSelector: "input#stApp_trackingNumber, input#trackNums",
         submitSelector: "button#stApp_btnTrack, button#trackBtn",
-        resultSelector: "#stApp_trackingNumber, #st_App_Track_Details, .ups-card, body"
+        resultSelector: "#stApp_trackingNumber, #st_App_Track_Details, .ups-card, main, body"
     },
     dhl: {
         id: 'dhl',
-        nombre: 'DHL Express',
+        nombre: 'DHL Express / eCommerce',
         categoria: 'INTERNACIONAL',
+        tipoTramo: 'IMPORTACION',
         color: '#d40511',
-        alias: ['dhl', 'dhl express', 'dhl tracking'],
+        alias: ['dhl', 'dhl express', 'dhl ecommerce', 'dhl tracking'],
         urlTemplate: 'https://www.dhl.com/es-es/home/seguimiento.html?tracking-id={GUIA}&submit=1',
         modo: 'tab',
-        waitMs: 3500,
-        inputSelector: "input#c-tracking-input",
-        submitSelector: "button.c-tracking-input__btn",
-        resultSelector: ".c-tracking-result, .c-tracking-result--wrapper, body"
+        waitMs: 4000,
+        inputSelector: "input#c-tracking-input, input[name='tracking-id']",
+        submitSelector: "button.c-tracking-input__btn, button[type='submit']",
+        resultSelector: ".c-tracking-result, .c-tracking-result--wrapper, main, body"
+    },
+    usps: {
+        id: 'usps',
+        nombre: 'USPS (USA)',
+        categoria: 'INTERNACIONAL',
+        tipoTramo: 'IMPORTACION',
+        color: '#1d4ed8',
+        alias: ['usps', 'united states postal service', 'postal usa'],
+        urlTemplate: 'https://tools.usps.com/go/TrackConfirmAction?tLabels={GUIA}',
+        modo: 'tab',
+        waitMs: 3800,
+        inputSelector: "#tracking-input, input[name='tLabels']",
+        submitSelector: ".tracking-btn, button[type='submit']",
+        resultSelector: ".tracking_summary, .track-bar-container, #trackingHistory_0, .thPanalAction, main, body"
+    },
+    fedex: {
+        id: 'fedex',
+        nombre: 'FedEx Global',
+        categoria: 'INTERNACIONAL',
+        tipoTramo: 'IMPORTACION',
+        color: '#4d148c',
+        alias: ['fedex', 'federal express', 'fedex tracking'],
+        urlTemplate: 'https://www.fedex.com/fedextrack/?trknbr={GUIA}',
+        modo: 'tab',
+        waitMs: 4200,
+        inputSelector: "input[name='trackingnumber'], input#trackingNumber",
+        submitSelector: "#btnSingleTrack, button[type='submit']",
+        resultSelector: "fdx-tracking-details, .tracking-details, .travel-history, main, body"
+    },
+    correios: {
+        id: 'correios',
+        nombre: 'Correios Brasil / Postal',
+        categoria: 'INTERNACIONAL',
+        tipoTramo: 'IMPORTACION',
+        color: '#ca8a04',
+        alias: ['correios', 'correios brasil', 'correios do brasil', 'sedex', 'pac'],
+        urlTemplate: 'https://rastreamento.correios.com.br/app/index.php?objeto={GUIA}',
+        modo: 'tab',
+        waitMs: 3800,
+        inputSelector: "#objeto, input[name='objeto']",
+        submitSelector: "#b-pesquisar, button[type='submit']",
+        resultSelector: "#ver-mais-timeline, .linha_status, .step, #resultado, main, body"
+    },
+    universal17track: {
+        id: 'universal17track',
+        nombre: 'Global Multi-Courier (17TRACK)',
+        categoria: 'INTERNACIONAL',
+        tipoTramo: 'IMPORTACION',
+        color: '#0f766e',
+        alias: ['17track', 'jadlog', 'cainiao', 'yanwen', 'sf express', 'blue express', 'latam cargo', 'royal mail', 'dpd', 'gls', 'tnt', 'aramex', 'internacional'],
+        urlTemplate: 'https://t.17track.net/es#nums={GUIA}',
+        modo: 'tab',
+        waitMs: 4500,
+        inputSelector: "textarea, input[type='text']",
+        submitSelector: "button[type='submit'], .yqcr-btn",
+        resultSelector: ".yqcr-ps, .yqcr-track-info, .tracklist-item, main, body"
     }
 };
+
+/**
+ * Detección inteligente de courier internacional a partir del número de guía y texto opcional
+ */
+export function detectarCarrierInternacional(guia = '', courierHint = '') {
+    const g = String(guia || '').trim().toUpperCase();
+    const h = String(courierHint || '').toLowerCase().trim();
+
+    if (h.includes('ups') || h.includes('united parcel')) return CARRIERS_CONFIG.ups;
+    if (h.includes('dhl')) return CARRIERS_CONFIG.dhl;
+    if (h.includes('usps') || h.includes('united states postal')) return CARRIERS_CONFIG.usps;
+    if (h.includes('fedex') || h.includes('federal express')) return CARRIERS_CONFIG.fedex;
+    if (h.includes('correios') || h.includes('sedex')) return CARRIERS_CONFIG.correios;
+    if (h && ['jadlog', 'cainiao', 'yanwen', 'sf express', 'dpd', 'gls', 'tnt', 'aramex', 'blue express'].some(k => h.includes(k))) {
+        return CARRIERS_CONFIG.universal17track;
+    }
+
+    // Auto-detección por patrón oficial de guía
+    if (/^1Z[0-9A-Z]{16}$/.test(g)) return CARRIERS_CONFIG.ups;
+    if (/^[A-Z]{2}\d{9}BR$/.test(g)) return CARRIERS_CONFIG.correios;
+    if (/^(EC|EA|EB|ED|EE|EJ|EL|EM|CP|RA|RB|RC|RR|LZ)[A-Z0-9]?\d{8,9}US$/.test(g) || /^[A-Z]{2}\d{9}US$/.test(g)) return CARRIERS_CONFIG.usps;
+    if (/^[A-Z]{2}\d{9}[A-Z]{2}$/.test(g)) return CARRIERS_CONFIG.universal17track;
+    if (/^(94|93|92|95|82)\d{18,22}$/.test(g) || /^\d{20,22}$/.test(g)) return CARRIERS_CONFIG.usps;
+    if (/^(\d{12}|\d{15})$/.test(g)) return CARRIERS_CONFIG.fedex;
+    if (/^\d{10}$/.test(g) || /^(JJD|GM|LX)[A-Z0-9]{6,}$/.test(g)) return CARRIERS_CONFIG.dhl;
+
+    return CARRIERS_CONFIG.universal17track;
+}
 
 /**
  * Detecta qué transportista corresponde a partir del nombre o texto de envío
@@ -148,8 +253,13 @@ export function detectarCarrier(textoAgencia) {
     if (str.includes('tealca')) return CARRIERS_CONFIG.tealca;
     if (str.includes('mrw')) return CARRIERS_CONFIG.mrw;
     if (str.includes('handling')) return CARRIERS_CONFIG.handling;
+    if (str.includes('liberty')) return CARRIERS_CONFIG.liberty;
     if (str.includes('ups') || str === 'united parcel service') return CARRIERS_CONFIG.ups;
     if (str.includes('dhl') || str === 'dhl express') return CARRIERS_CONFIG.dhl;
+    if (str.includes('usps')) return CARRIERS_CONFIG.usps;
+    if (str.includes('fedex')) return CARRIERS_CONFIG.fedex;
+    if (str.includes('correios') || str.includes('sedex')) return CARRIERS_CONFIG.correios;
+    if (str.includes('17track') || str.includes('jadlog') || str.includes('cainiao') || str.includes('yanwen')) return CARRIERS_CONFIG.universal17track;
 
     // 2. Búsqueda en alias configurados
     for (const carrier of Object.values(CARRIERS_CONFIG)) {
@@ -188,28 +298,30 @@ const PATRONES_ESTATUS = {
         // Español: Prioridad máxima de entrega definitiva
         /\b(entregad[oa]\s+al\s+cliente|retirad[oa]\s+por\s+destinatario|entregad[oa]s?|recibid[oa]s?\s+conforme|retirad[oa]s?\s+por|entregado\s+en\s+destino|finalizad[oa]s?|entregado\s+a\s+cliente|despacho\s+finalizado|entrega\s+efectuada|entregada\s+en\s+oficina|entregado\s+en\s+agencia)\b/i,
         /\b(recibido\s+por\s*:\s*[a-zA-Z\s]+|entregada\s+satisfactoriamente|firma\s+digital)\b/i,
-        // Inglés (UPS / DHL / Amazon)
-        /\b(delivered\s+to\s+customer|delivered|signed\s+by|left\s+at\s+dock|left\s+at\s+front\s+door|proof\s+of\s+delivery|delivered\s+to|left\s+with|received\s+by|delivery\s+completed)\b/i
+        // Inglés (UPS / DHL / USPS / FedEx / Amazon)
+        /\b(delivered\s+to\s+customer|delivered|signed\s+by|left\s+at\s+dock|left\s+at\s+front\s+door|proof\s+of\s+delivery|delivered\s+to|left\s+with|received\s+by|delivery\s+completed|your\s+item\s+was\s+delivered)\b/i,
+        // Portugués (Correios Brasil / Jadlog)
+        /\b(objeto\s+entregue\s+ao\s+destinat[aá]rio|entrega\s+efetuada|entregue\s+ao\s+destinat[aá]rio|entregue\b)\b/i
     ],
     NOVEDAD: [
         // Español
         /\b(devuelt[oa]s?|devoluci[oó]n|retenid[oa]s?|direcci[oó]n\s+incorrecta|siniestro|extrav[ií]o|no\s+localizad[oa]|rechazad[oa]|demorado\s+por\s+fuerza\s+mayor|da[ñn]ad[oa]|aver[ií]a|problema\s+con\s+direcci[oó]n)\b/i,
-        // Inglés (UPS / DHL)
-        /\b(exception|delay|action\s+required|on\s+hold|clearance\s+delay|delivery\s+attempted|returned\s+to\s+sender|address\s+correction\s+needed|operational\s+delay|weather\s+delay)\b/i
+        // Inglés / Portugués
+        /\b(exception|delay|action\s+required|on\s+hold|clearance\s+delay|delivery\s+attempted|returned\s+to\s+sender|address\s+correction\s+needed|operational\s+delay|weather\s+delay|objeto\s+devolvido|extraviado)\b/i
     ],
     LISTO_RETIRO: [
         // Español (Solo si NO está entregado ni tiene novedad)
         /\b(disponible\s+para\s+(el\s+)?retiro|en\s+taquilla|en\s+oficina\s+destino|en\s+ciudad\s+destino|esperando\s+por\s+cliente|lista\s+para\s+entrega|disponible\s+en\s+taquilla|por\s+retirar|en\s+agencia\s+destino|en\s+almac[eé]n\s+destino)\b/i,
         /\b(lleg[oó]\s+a\s+destino|arribo\s+a\s+agencia)\b/i,
-        // Inglés
-        /\b(ready\s+for\s+pick-?up|available\s+for\s+pick-?up|held\s+for\s+pick-?up|at\s+customer\s+service\s+point|ready\s+at\s+access\s+point)\b/i
+        // Inglés / Portugués
+        /\b(ready\s+for\s+pick-?up|available\s+for\s+pick-?up|held\s+for\s+pick-?up|at\s+customer\s+service\s+point|ready\s+at\s+access\s+point|aguardando\s+retirada)\b/i
     ],
     EN_TRANSITO: [
         // Español
         /\b(en\s+camino|en\s+tr[aá]nsito|despachad[oa]|centro\s+de\s+distribuci[oó]n|centro\s+de\s+acopio|en\s+viaje|recibid[oa]\s+en\s+origen|embarcad[oa]|traslado\s+entre\s+agencias|recepci[oó]n\s+en\s+oficina|procesando\s+en\s+origen|en\s+aduana|nacionalizaci[oó]n|en\s+ruta|veh[ií]culo\s+en\s+ruta)\b/i,
         /\b(salida\s+de\s+origen)\b/i,
-        // Inglés (UPS / DHL)
-        /\b(in\s+transit|on\s+the\s+way|arrived\s+at\s+facility|departed\s+facility|customs\s+clearance|cleared\s+customs|processing\s+at\s+facility|out\s+for\s+delivery|shipment\s+picked\s+up|order\s+processed)\b/i
+        // Inglés / Portugués
+        /\b(in\s+transit|on\s+the\s+way|arrived\s+at\s+facility|departed\s+facility|customs\s+clearance|cleared\s+customs|processing\s+at\s+facility|out\s+for\s+delivery|shipment\s+picked\s+up|order\s+processed|objeto\s+postado|em\s+tr[aâ]nsito|objeto\s+encaminhado|saiu\s+para\s+entrega|fiscaliza[cç][aã]o\s+aduaneira)\b/i
     ],
     CAPTCHA_O_BLOQUEO: [
         /\b(captcha|recaptcha|hcaptcha|turnstile|cloudflare|akamai|verificaci[oó]n\s+humana|comprobar\s+que\s+eres\s+humano|security\s+check|bot\s+detection)\b/i,
