@@ -410,10 +410,42 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
         };
 
         // ==========================================
-        // 📄 VISOR INTERNO DE DOCUMENTOS PWA Y PDF NATIVO
+        // 📄 VISOR INTERNO DE DOCUMENTOS PWA Y PDF VECTORIAL SÍNCRONO (jsPDF + AutoTable)
         // ==========================================
         window._visorDocumentoActual = null;
+        window._visorDocData = null;
         window._visorUltimaBlobUrl = null;
+        window._logoFBBase64 = window._logoFBBase64 || null;
+        window._logoFBRatio = window._logoFBRatio || (135 / 74);
+
+        window.precargarLogoFBBase64 = function() {
+            if (window._logoFBBase64) return;
+            try {
+                const img = new Image();
+                img.onload = function() {
+                    try {
+                        const w = img.naturalWidth || img.width || 135;
+                        const h = img.naturalHeight || img.height || 74;
+                        if (w <= 0 || h <= 0) return;
+                        const canvas = document.createElement('canvas');
+                        canvas.width = w;
+                        canvas.height = h;
+                        const ctx = canvas.getContext('2d');
+                        if (!ctx) return;
+                        ctx.drawImage(img, 0, 0, w, h);
+                        window._logoFBBase64 = canvas.toDataURL('image/png');
+                        window._logoFBRatio = w / h;
+                    } catch (eCanvas) {}
+                };
+                img.onerror = function() {};
+                img.src = './img/logo-fb-parts.png';
+            } catch (e) {}
+        };
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', () => window.precargarLogoFBBase64());
+        } else {
+            window.precargarLogoFBBase64();
+        }
 
         function esDispositivoPWAiOS() {
             return window.navigator.standalone === true
@@ -427,12 +459,10 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
             }
         }
 
-        function descargarOVerBlobPDF(blobUrl, filename) {
-            if (!blobUrl) return;
-            if (esDispositivoPWAiOS()) {
-                window.open(blobUrl, '_blank');
-                return;
-            }
+        function descargarBlobPDFVisor(blob, filename) {
+            const blobUrl = URL.createObjectURL(blob);
+            limpiarBlobUrlVisorPrevio();
+            window._visorUltimaBlobUrl = blobUrl;
             const a = document.createElement('a');
             a.href = blobUrl;
             a.download = filename;
@@ -465,230 +495,398 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
             }
         }
 
-        async function convertirUrlADataURLSeguro(url) {
-            const leerComoDataURL = (blob) => new Promise((resolve, reject) => {
-                const reader = new FileReader();
-                reader.onload = () => resolve(String(reader.result || ''));
-                reader.onerror = () => reject(new Error('No se pudo leer blob de imagen'));
-                reader.readAsDataURL(blob);
-            });
-            try {
-                const resp = await fetch(url, { mode: 'cors' });
-                if (resp.ok) {
-                    const blob = await resp.blob();
-                    const dataUrl = await leerComoDataURL(blob);
-                    if (dataUrl.startsWith('data:image')) return dataUrl;
-                }
-            } catch (e) {}
-
-            try {
-                const respLocal = await fetch('./img/logo-fb-parts.png');
-                if (respLocal.ok) {
-                    const blobLocal = await respLocal.blob();
-                    return await leerComoDataURL(blobLocal);
-                }
-            } catch (e2) {}
-            return null;
+        function fmt2PDF(val) {
+            const n = parseNumeroSeguroFactura(val);
+            return (Math.abs(n) < 0.005 ? 0 : n).toFixed(2);
         }
 
-        async function prepararImagenesIframePDF(doc) {
-            const imgs = Array.from(doc.querySelectorAll('img'));
-            for (const img of imgs) {
-                const src = img.getAttribute('src') || '';
-                if (!src || src.startsWith('data:')) continue;
-                img.setAttribute('crossOrigin', 'anonymous');
-                const dataUrl = await convertirUrlADataURLSeguro(src);
-                if (dataUrl) {
-                    img.setAttribute('src', dataUrl);
-                }
+        function extraerDocDataDesdeDOMVisor() {
+            const cont = document.getElementById('visor-doc-contenido');
+            const info = window._visorDocumentoActual || {};
+            const textoFull = cont ? (cont.innerText || cont.textContent || '') : '';
+            const tituloTxt = info.titulo || '';
+
+            let tipoDocumento = 'DOCUMENTO';
+            if (/COTIZACI[ÓO]N/i.test(textoFull) || /COTIZACI[ÓO]N/i.test(tituloTxt)) tipoDocumento = 'COTIZACIÓN';
+            else if (/NOTA DE ENTREGA/i.test(textoFull) || /NOTA DE ENTREGA/i.test(tituloTxt)) tipoDocumento = 'NOTA DE ENTREGA';
+            else if (/FACTURA/i.test(textoFull) || /FACTURA/i.test(tituloTxt)) tipoDocumento = 'FACTURA';
+            else if (tituloTxt) tipoDocumento = tituloTxt.toUpperCase();
+
+            const matchCampo = (regex) => {
+                const m = textoFull.match(regex);
+                return m ? String(m[1] || '').trim() : '';
+            };
+
+            const numero = matchCampo(/(?:Ctrl\/Nro|Nro|Ticket\s*#?)\s*:?\s*([^\n\r]+)/i)
+                || (tituloTxt.match(/#([A-Za-z0-9_-]+)/)?.[1] || '');
+            const fecha = matchCampo(/Fecha\s*:\s*([^\n\r]+)/i) || new Date().toLocaleDateString('es-VE');
+            const cliente = matchCampo(/Cliente\s*:\s*([^\n\r]+)/i) || 'Cliente Mostrador';
+            const rif = matchCampo(/RIF(?:\s*o\s*C\.I\.?)?\s*:\s*([^\n\r]+)/i);
+            const direccion = matchCampo(/Direcci[óo]n\s*:\s*([^\n\r]+)/i);
+            const telefono = matchCampo(/Tel[ée]fono\s*:\s*([^\n\r]+)/i);
+            const vehiculo = matchCampo(/Veh[íi]culo\s*:\s*([^\n\r]+)/i);
+            const anio = matchCampo(/A[ñn]o\s*:\s*([^\n\r]+)/i);
+            const disponibilidad = matchCampo(/Disponibilidad\s*:\s*([^\n\r]+)/i)
+                || matchCampo(/Condici[óo]n\s*:\s*([^\n\r]+)/i)
+                || 'ENTREGA INMEDIATA';
+
+            let simbolo = '$';
+            let moneda = 'USD';
+            if (/\bBs\b|VES/i.test(textoFull) && !/Ref:\s*Bs/i.test(textoFull)) {
+                simbolo = 'Bs';
+                moneda = 'VES';
+            } else if (/€/i.test(textoFull)) {
+                simbolo = '€';
+                moneda = 'EUR';
             }
-            await new Promise(resolve => setTimeout(resolve, 60));
+
+            const items = [];
+            if (cont) {
+                cont.querySelectorAll('table tbody tr, table tr').forEach(tr => {
+                    if (tr.querySelector('th')) return;
+                    const tds = Array.from(tr.querySelectorAll('td')).map(td => (td.innerText || td.textContent || '').trim());
+                    if (tds.length === 0) return;
+                    if (tds.length >= 5) {
+                        items.push({
+                            cantidad: parseNumeroSeguroFactura(tds[0]) || 1,
+                            descripcion: tds[1],
+                            precioUnitario: parseNumeroSeguroFactura(tds[2]),
+                            descuento: Math.abs(parseNumeroSeguroFactura(tds[3])),
+                            totalLinea: parseNumeroSeguroFactura(tds[4])
+                        });
+                    } else if (tds.length >= 3) {
+                        const cant = parseNumeroSeguroFactura(tds[0]) || 1;
+                        const tot = parseNumeroSeguroFactura(tds[tds.length - 1]);
+                        items.push({
+                            cantidad: cant,
+                            descripcion: tds.slice(1, tds.length - 1).join(' '),
+                            precioUnitario: cant > 0 ? tot / cant : tot,
+                            descuento: 0,
+                            totalLinea: tot
+                        });
+                    } else if (tds.length === 2) {
+                        items.push({
+                            cantidad: 1,
+                            descripcion: tds[0],
+                            precioUnitario: parseNumeroSeguroFactura(tds[1]),
+                            descuento: 0,
+                            totalLinea: parseNumeroSeguroFactura(tds[1])
+                        });
+                    }
+                });
+            }
+
+            const subtotal = parseNumeroSeguroFactura(matchCampo(/SUB\s*-?\s*TOTAL\s*:\s*([^\n\r]+)/i));
+            const descuento = Math.abs(parseNumeroSeguroFactura(matchCampo(/DESCUENTO\s*:\s*([^\n\r]+)/i)));
+            const iva = parseNumeroSeguroFactura(matchCampo(/16%\s*IVA\s*:\s*([^\n\r]+)/i));
+            const totalMatch = matchCampo(/TOTAL(?:\s*A\s*PAGAR)?\s*:\s*([^\n\r]+)/i);
+            const total = totalMatch
+                ? parseNumeroSeguroFactura(totalMatch)
+                : Math.max(0, subtotal - descuento + iva);
+            const tasa = matchCampo(/Tasa(?:\s+Referencial[^:]*)?\s*:\s*([^\s.(]+)/i);
+            const refMatch = textoFull.match(/\(Ref:\s*([^)]+)\)/i);
+            const referencia = refMatch ? refMatch[1].trim() : '';
+
+            return {
+                tipoDocumento,
+                numero,
+                fecha,
+                cliente,
+                rif,
+                direccion,
+                telefono,
+                vehiculo,
+                anio,
+                disponibilidad,
+                items,
+                subtotal,
+                descuento,
+                iva,
+                total,
+                moneda,
+                simbolo,
+                tasa,
+                referencia,
+                metodosPago: 'Pago Móvil, efectivo en divisas, transferencias bancarias (Banesco, BNC, BVC, Bancamiga) y Binance.',
+                terminos: tipoDocumento === 'COTIZACIÓN'
+                    ? 'Representado en USD. Válida por 7 días. Políticas en www.fybparts.com/politicas-devoluciones.html'
+                    : 'El documento fiscal original se emite por caja registradora. Políticas en www.fybparts.com/politicas-devoluciones.html'
+            };
         }
 
         /**
-         * Genera File PDF y blobUrl en un <iframe> limpio sin Tailwind CDN, Leaflet ni DOM pesado
+         * Generador PDF vectorial nativo 100% SÍNCRONO con jsPDF + AutoTable (cero await / cero iframe)
          */
-        window.generarArchivoPDFVisor = async function(infoOverride = null) {
-            const info = infoOverride || window._visorDocumentoActual;
-            if (!info || !info.htmlContenido) {
-                throw new Error('No hay ningún documento cargado en el visor.');
+        window.generarPDFNativoVisor = function() {
+            if (!window.jspdf || !window.jspdf.jsPDF) {
+                throw new Error('La librería jsPDF aún no ha terminado de cargar. Verifica tu conexión.');
             }
-            if (typeof html2pdf === 'undefined') {
-                throw new Error('La librería html2pdf.js aún no está disponible. Verifica tu conexión a internet.');
-            }
+            const { jsPDF } = window.jspdf;
+            const info = window._visorDocumentoActual || {};
+            const data = window._visorDocData || extraerDocDataDesdeDOMVisor();
 
-            const filename = (info.nombreArchivo || 'Documento_FBParts.pdf').endsWith('.pdf')
-                ? info.nombreArchivo
-                : `${info.nombreArchivo}.pdf`;
+            const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'letter' });
+            const pageW = doc.internal.pageSize.getWidth();
+            const pageH = doc.internal.pageSize.getHeight();
+            const marginL = 14;
+            const marginR = 14;
+            const rightX = pageW - marginR;
+            const usableW = pageW - marginL - marginR;
 
-            const iframe = document.createElement('iframe');
-            iframe.setAttribute('aria-hidden', 'true');
-            iframe.style.position = 'fixed';
-            iframe.style.left = '-99999px';
-            iframe.style.top = '0';
-            iframe.style.width = info.esTicket58 ? '320px' : '794px';
-            iframe.style.height = '1123px';
-            iframe.style.border = '0';
-            iframe.style.visibility = 'hidden';
-            iframe.style.pointerEvents = 'none';
-            iframe.style.background = '#ffffff';
-            document.body.appendChild(iframe);
+            const simbolo = data.simbolo || '$';
+            const pref = prefijoSimboloMoneda(simbolo);
 
-            try {
-                const idoc = iframe.contentDocument || iframe.contentWindow?.document;
-                if (!idoc) throw new Error('No se pudo inicializar el entorno aislado del PDF.');
-
-                idoc.open();
-                idoc.write(`<!DOCTYPE html>
-<html lang="es">
-<head>
-<meta charset="utf-8">
-<style>
-  html, body { margin: 0; padding: 0; background: #ffffff; color: #111111; font-family: Arial, Helvetica, sans-serif; width: ${info.esTicket58 ? '320px' : '794px'}; }
-  *, *::before, *::after { box-sizing: border-box; }
-  img { max-width: 100%; height: auto; }
-  table { border-collapse: collapse; }
-</style>
-</head>
-<body>${info.htmlContenido}</body>
-</html>`);
-                idoc.close();
-
-                await prepararImagenesIframePDF(idoc);
-
-                const opt = {
-                    margin: info.esTicket58 ? 4 : 8,
-                    filename,
-                    image: { type: 'jpeg', quality: 0.92 },
-                    html2canvas: { scale: 1.5, useCORS: true, logging: false, backgroundColor: '#ffffff' },
-                    jsPDF: { unit: 'mm', format: info.esTicket58 ? [58, 210] : 'letter', orientation: 'portrait' }
-                };
-
-                const pdfBlob = await html2pdf().set(opt).from(idoc.body).outputPdf('blob');
-                const pdfFile = new File([pdfBlob], filename, { type: 'application/pdf' });
-                limpiarBlobUrlVisorPrevio();
-                const blobUrl = URL.createObjectURL(pdfBlob);
-                window._visorUltimaBlobUrl = blobUrl;
-
-                return { file: pdfFile, blob: pdfBlob, blobUrl, filename, titulo: info.titulo || filename };
-            } finally {
-                if (iframe.parentNode) {
-                    iframe.parentNode.removeChild(iframe);
+            // 1. Encabezado: Logo (si precargado) + F&B PARTS a la izquierda, Título/Nro/Fecha a la derecha
+            let textStartX = marginL;
+            if (window._logoFBBase64) {
+                try {
+                    const logoH = 13;
+                    const ratio = window._logoFBRatio || (135 / 74);
+                    const logoW = Math.min(28, logoH * ratio);
+                    doc.addImage(window._logoFBBase64, 'PNG', marginL, 11, logoW, logoH);
+                    textStartX = marginL + logoW + 4;
+                } catch (eImg) {
+                    textStartX = marginL;
                 }
             }
-        };
 
-        function mostrarModalPDFListoIOS(preparado) {
-            if (typeof Swal !== 'undefined') {
-                Swal.fire({
-                    icon: 'success',
-                    title: 'PDF listo',
-                    html: `
-                        <p style="font-size:13px; color:#475569; margin:0 0 14px 0;">
-                            Documento <strong>${SecuritySanitizer.escapeHtml(preparado.filename)}</strong> generado correctamente. Toca una opción:
-                        </p>
-                        <div style="display:flex; flex-direction:column; gap:10px;">
-                            <button type="button" id="btn-swal-ios-share-direct" style="width:100%; background:#385723; color:#ffffff; border:none; border-radius:10px; padding:12px 16px; font-weight:700; font-size:14.5px; min-height:46px; cursor:pointer; touch-action:manipulation;">
-                                📤 Abrir WhatsApp / Imprimir (iPhone)
-                            </button>
-                            <button type="button" id="btn-swal-ios-ver-descargar" style="width:100%; background:#1e293b; color:#ffffff; border:none; border-radius:10px; padding:11px 16px; font-weight:700; font-size:14px; min-height:44px; cursor:pointer; touch-action:manipulation;">
-                                📄 Ver / Descargar PDF
-                            </button>
-                        </div>
-                    `,
-                    showConfirmButton: false,
-                    showCancelButton: true,
-                    cancelButtonText: 'Cerrar',
-                    didOpen: () => {
-                        const bShare = document.getElementById('btn-swal-ios-share-direct');
-                        const bVer = document.getElementById('btn-swal-ios-ver-descargar');
-                        if (bShare) {
-                            bShare.onclick = () => {
-                                if (navigator.canShare && navigator.canShare({ files: [preparado.file] }) && typeof navigator.share === 'function') {
-                                    navigator.share({
-                                        files: [preparado.file],
-                                        title: preparado.filename
-                                    }).catch((errShare) => {
-                                        if (errShare && errShare.name === 'AbortError') return;
-                                        if (typeof window.registrarErrorPWA === 'function') {
-                                            window.registrarErrorPWA('share-direct', errShare?.message || String(errShare), 'admin_logic.js', 0);
-                                        }
-                                        descargarOVerBlobPDF(preparado.blobUrl, preparado.filename);
-                                    });
-                                } else {
-                                    descargarOVerBlobPDF(preparado.blobUrl, preparado.filename);
-                                }
-                            };
-                        }
-                        if (bVer) {
-                            bVer.onclick = () => {
-                                descargarOVerBlobPDF(preparado.blobUrl, preparado.filename);
-                            };
-                        }
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(11);
+            doc.setTextColor(56, 87, 35);
+            doc.text('F&B PARTS', textStartX, 15.5);
+
+            doc.setFont('helvetica', 'normal');
+            doc.setFontSize(8.5);
+            doc.setTextColor(85, 85, 85);
+            doc.text('RIF: J-503971118', textStartX, 20);
+            doc.text('fybinversiones.ccs@gmail.com | +584120161036', textStartX, 24);
+
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(15);
+            doc.setTextColor(56, 87, 35);
+            doc.text(String(data.tipoDocumento || 'DOCUMENTO').toUpperCase(), rightX, 15, { align: 'right' });
+
+            doc.setFontSize(10);
+            doc.setTextColor(51, 51, 51);
+            doc.text(`Nro: ${data.numero || 'S/N'}`, rightX, 20.5, { align: 'right' });
+
+            doc.setFont('helvetica', 'normal');
+            doc.setFontSize(8.5);
+            doc.setTextColor(102, 102, 102);
+            doc.text(`Fecha: ${data.fecha || new Date().toLocaleDateString('es-VE')}`, rightX, 25, { align: 'right' });
+
+            // Línea horizontal verde #385723
+            doc.setDrawColor(56, 87, 35);
+            doc.setLineWidth(0.8);
+            doc.line(marginL, 28.5, rightX, 28.5);
+
+            // 2. Recuadro gris suave (#f8fafc) en dos columnas
+            const colLeftX = marginL + 3.5;
+            const colRightX = marginL + (usableW / 2) + 2;
+            const maxColW = (usableW / 2) - 6;
+
+            const leftPairs = [
+                ['Cliente:', data.cliente || 'Cliente Mostrador'],
+                ['RIF / C.I.:', data.rif || 'N/A'],
+                ['Dirección:', data.direccion || 'N/A'],
+                ['Teléfono:', data.telefono || 'N/A']
+            ];
+            const rightPairs = [];
+            if (data.vehiculo || data.anio || data.tipoDocumento === 'COTIZACIÓN') {
+                rightPairs.push(['Vehículo:', data.vehiculo || 'N/A']);
+                rightPairs.push(['Año:', data.anio || 'N/A']);
+                rightPairs.push(['Disponibilidad:', data.disponibilidad || 'ENTREGA INMEDIATA']);
+            } else {
+                rightPairs.push(['Condición:', data.condicion || data.disponibilidad || 'ENTREGA INMEDIATA']);
+                rightPairs.push(['Moneda:', data.moneda || 'USD']);
+                if (data.tasa && Number(data.tasa) > 1) {
+                    rightPairs.push(['Tasa Ref.:', String(data.tasa)]);
+                }
+            }
+
+            const medirColumna = (pairs) => {
+                let h = 0;
+                doc.setFontSize(8.5);
+                pairs.forEach(([lbl, val]) => {
+                    const wrapped = doc.splitTextToSize(`${lbl} ${val}`, maxColW);
+                    h += wrapped.length * 4.2 + 0.8;
+                });
+                return h;
+            };
+            const boxH = Math.max(22, medirColumna(leftPairs), medirColumna(rightPairs)) + 5;
+            const boxY = 32;
+
+            doc.setFillColor(248, 250, 252);
+            doc.setDrawColor(226, 232, 240);
+            doc.setLineWidth(0.3);
+            doc.roundedRect(marginL, boxY, usableW, boxH, 1.5, 1.5, 'FD');
+
+            const pintarColumna = (pairs, startX) => {
+                let curY = boxY + 5.2;
+                doc.setFontSize(8.5);
+                pairs.forEach(([lbl, val], idx) => {
+                    doc.setFont('helvetica', 'bold');
+                    doc.setTextColor(51, 65, 85);
+                    const lblW = doc.getTextWidth(lbl + ' ');
+                    doc.text(lbl, startX, curY);
+
+                    const esResaltado = /Disponibilidad|Condici[óo]n/i.test(lbl);
+                    doc.setFont('helvetica', esResaltado ? 'bold' : 'normal');
+                    doc.setTextColor(esResaltado ? 56 : 30, esResaltado ? 87 : 41, esResaltado ? 35 : 59);
+                    const lines = doc.splitTextToSize(String(val || ''), Math.max(20, maxColW - lblW));
+                    doc.text(lines, startX + lblW, curY);
+                    curY += (lines.length * 4.2) + 0.8;
+                });
+            };
+            pintarColumna(leftPairs, colLeftX);
+            pintarColumna(rightPairs, colRightX);
+
+            // 3. Tabla de ítems con AutoTable
+            const rowsBody = (data.items && data.items.length > 0)
+                ? data.items.map(it => {
+                    const cantNum = parseNumeroSeguroFactura(it.cantidad) || 1;
+                    const puNum = parseNumeroSeguroFactura(it.precioUnitario);
+                    const descNum = Math.max(0, parseNumeroSeguroFactura(it.descuento));
+                    const totLinea = it.totalLinea !== undefined ? parseNumeroSeguroFactura(it.totalLinea) : ((cantNum * puNum) - descNum);
+                    return [
+                        String(cantNum),
+                        String(it.descripcion || 'Repuesto'),
+                        `${pref}${fmt2PDF(puNum)}`,
+                        `${descNum > 0.004 ? '-' : ''}${pref}${fmt2PDF(descNum)}`,
+                        `${pref}${fmt2PDF(totLinea)}`
+                    ];
+                })
+                : [['1', 'Sin ítems detallados', `${pref}0.00`, `${pref}0.00`, `${pref}0.00`]];
+
+            if (typeof doc.autoTable === 'function') {
+                doc.autoTable({
+                    startY: boxY + boxH + 4.5,
+                    head: [['CANT', 'DESCRIPCIÓN', 'PRECIO U.', 'DESC.', 'TOTAL']],
+                    body: rowsBody,
+                    theme: 'grid',
+                    margin: { left: marginL, right: marginR },
+                    styles: {
+                        font: 'helvetica',
+                        fontSize: 8.5,
+                        cellPadding: { top: 2.4, right: 2.5, bottom: 2.4, left: 2.5 },
+                        textColor: [30, 41, 59],
+                        lineColor: [226, 232, 240],
+                        lineWidth: 0.25,
+                        valign: 'middle'
+                    },
+                    headStyles: {
+                        fillColor: [56, 87, 35],
+                        textColor: [255, 255, 255],
+                        fontStyle: 'bold',
+                        fontSize: 8.5
+                    },
+                    columnStyles: {
+                        0: { halign: 'center', cellWidth: 16 },
+                        1: { halign: 'left', cellWidth: 'auto' },
+                        2: { halign: 'right', cellWidth: 28 },
+                        3: { halign: 'right', cellWidth: 24, textColor: [217, 83, 79] },
+                        4: { halign: 'right', cellWidth: 30, fontStyle: 'bold' }
                     }
                 });
             } else {
-                descargarOVerBlobPDF(preparado.blobUrl, preparado.filename);
-            }
-        }
-
-        async function ejecutarFlujoPDFeIOS(btnEl, origHtmlBtn) {
-            const info = window._visorDocumentoActual;
-            if (!info) return;
-
-            if (btnEl) {
-                btnEl.disabled = true;
-                btnEl.innerHTML = '⏳ Generando PDF...';
+                // Respaldo ultra-seguro si autoTable no existiera
+                let ty = boxY + boxH + 8;
+                doc.setFont('helvetica', 'bold');
+                doc.setFontSize(8.5);
+                rowsBody.forEach(r => {
+                    doc.text(`${r[0]}x ${r[1]} — ${r[4]}`, marginL, ty);
+                    ty += 5;
+                });
+                doc.lastAutoTable = { finalY: ty };
             }
 
-            try {
-                const preparado = await window.generarArchivoPDFVisor(info);
-                const puedeCompartir = !!(navigator.canShare && navigator.canShare({ files: [preparado.file] }) && typeof navigator.share === 'function');
+            // 4. Bloque de Totales alineado a la derecha
+            let curY = (doc.lastAutoTable?.finalY || (boxY + boxH + 20)) + 6;
+            if (curY > pageH - 58) {
+                doc.addPage();
+                curY = 18;
+            }
 
-                if (puedeCompartir) {
-                    try {
-                        await navigator.share({
-                            files: [preparado.file],
-                            title: preparado.filename
-                        });
-                        return;
-                    } catch (errShare) {
-                        if (errShare && errShare.name === 'AbortError') {
-                            return;
-                        }
-                        // Bloqueo de gesto (NotAllowedError) u otro error de share post-await -> modal táctil directo
-                        console.warn('[Visor PDF] navigator.share post-await rechazado, mostrando modal táctil:', errShare);
-                        mostrarModalPDFListoIOS(preparado);
-                        return;
-                    }
-                }
+            const totLblX = pageW - marginR - 64;
+            const totValX = rightX;
+            const subtotalNum = parseNumeroSeguroFactura(data.subtotal);
+            const descNum = Math.max(0, parseNumeroSeguroFactura(data.descuento));
+            const ivaNum = parseNumeroSeguroFactura(data.iva);
+            const totalNum = parseNumeroSeguroFactura(data.total);
 
-                // Escritorio o navegador sin File Share
-                descargarOVerBlobPDF(preparado.blobUrl, preparado.filename);
-            } catch (err) {
-                console.error('Error generando/compartiendo PDF:', err);
-                if (typeof window.registrarErrorPWA === 'function') {
-                    window.registrarErrorPWA('pdf-visor', err?.message || String(err), 'admin_logic.js', 0);
-                }
-                if (typeof Swal !== 'undefined') {
-                    Swal.fire({
-                        icon: 'error',
-                        title: 'Error al generar PDF',
-                        text: err?.message || String(err),
-                        confirmButtonColor: '#385723'
-                    });
-                } else {
-                    alert('Error al generar PDF: ' + (err?.message || err));
-                }
-            } finally {
-                if (btnEl) {
-                    btnEl.disabled = false;
-                    btnEl.innerHTML = origHtmlBtn;
+            const dibujarFilaTotal = (label, valStr, opts = {}) => {
+                doc.setFont('helvetica', opts.bold ? 'bold' : 'normal');
+                doc.setFontSize(opts.size || 9);
+                const c = opts.color || [51, 65, 85];
+                doc.setTextColor(c[0], c[1], c[2]);
+                doc.text(label, totLblX, curY);
+                doc.setFont('helvetica', 'bold');
+                doc.text(valStr, totValX, curY, { align: 'right' });
+                curY += opts.step || 5.2;
+            };
+
+            dibujarFilaTotal('SUB TOTAL:', `${pref}${fmt2PDF(subtotalNum)}`);
+            dibujarFilaTotal('DESCUENTO:', `${descNum > 0.004 ? '-' : ''}${pref}${fmt2PDF(descNum)}`, { color: [217, 83, 79] });
+            dibujarFilaTotal('16% IVA:', `${pref}${fmt2PDF(ivaNum)}`);
+
+            doc.setDrawColor(56, 87, 35);
+            doc.setLineWidth(0.6);
+            doc.line(totLblX, curY - 2, totValX, curY - 2);
+            curY += 2.5;
+
+            dibujarFilaTotal('TOTAL:', `${pref}${fmt2PDF(totalNum)}`, {
+                bold: true,
+                size: 11,
+                color: [56, 87, 35],
+                step: 5.5
+            });
+
+            if (data.referencia || (data.tasa && Number(data.tasa) > 1)) {
+                doc.setFont('helvetica', 'normal');
+                doc.setFontSize(8);
+                doc.setTextColor(100, 116, 139);
+                const refPie = [
+                    data.tasa && Number(data.tasa) > 1 ? `Tasa: ${data.tasa}` : '',
+                    data.referencia ? `Ref: ${data.referencia}` : ''
+                ].filter(Boolean).join(' | ');
+                if (refPie) {
+                    doc.text(refPie, totValX, curY, { align: 'right' });
+                    curY += 5;
                 }
             }
-        }
 
-        window.abrirVisorDocumentoPWA = function({ titulo = 'Documento F&B Parts', htmlContenido = '', nombreArchivo = 'Documento_FBParts.pdf', esTicket58 = false } = {}) {
+            // 5. Pie: MÉTODO DE PAGOS y TÉRMINOS
+            const footerY = Math.min(pageH - 28, Math.max(curY + 6, pageH - 36));
+            doc.setDrawColor(203, 213, 225);
+            doc.setLineWidth(0.3);
+            doc.line(marginL, footerY, rightX, footerY);
+
+            const metodosTxt = data.metodosPago || 'Pago Móvil, efectivo en divisas, transferencias bancarias (Banesco, BNC, BVC, Bancamiga) y Binance.';
+            const terminosTxt = data.terminos || 'Políticas de Garantía, Devolución y Envíos en www.fybparts.com/politicas-devoluciones.html';
+
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(8);
+            doc.setTextColor(51, 51, 51);
+            doc.text('MÉTODO DE PAGOS:', marginL, footerY + 4.5);
+            doc.text('TÉRMINOS:', colRightX, footerY + 4.5);
+
+            doc.setFont('helvetica', 'normal');
+            doc.setFontSize(7.5);
+            doc.setTextColor(100, 116, 139);
+            const leftFootLines = doc.splitTextToSize(metodosTxt, maxColW);
+            const rightFootLines = doc.splitTextToSize(terminosTxt, maxColW);
+            doc.text(leftFootLines, marginL, footerY + 8.5);
+            doc.text(rightFootLines, colRightX, footerY + 8.5);
+
+            const rawName = info.nombreArchivo || `${String(data.tipoDocumento || 'Doc').replace(/\s+/g, '_')}_FB_${data.numero || '0000'}.pdf`;
+            const filename = rawName.endsWith('.pdf') ? rawName : `${rawName}.pdf`;
+            const blob = doc.output('blob');
+            const file = new File([blob], filename, { type: 'application/pdf' });
+
+            return { file, blob, filename };
+        };
+
+        window.abrirVisorDocumentoPWA = function({ titulo = 'Documento F&B Parts', htmlContenido = '', nombreArchivo = 'Documento_FBParts.pdf', esTicket58 = false, docData = null } = {}) {
             const modal = document.getElementById('modal-visor-documento');
             const tituloEl = document.getElementById('visor-doc-titulo');
             const scaleWrap = document.getElementById('visor-doc-scale-wrap');
@@ -696,10 +894,12 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
             const scrollEl = document.getElementById('visor-doc-scroll');
             if (!modal || !contEl) return false;
 
-            // Solo pintar HTML del documento (cero pre-generación PDF para que Volver sea instantáneo)
             window._visorDocumentoActual = { titulo, htmlContenido, nombreArchivo, esTicket58 };
             if (tituloEl) tituloEl.textContent = titulo;
             contEl.innerHTML = htmlContenido;
+
+            // Guardar datos estructurados para jsPDF síncrono (o extraer del DOM si vino sin docData)
+            window._visorDocData = docData || extraerDocDataDesdeDOMVisor();
 
             const btnCompartir = document.getElementById('btn-visor-compartir-pdf');
             const btnImprimir = document.getElementById('btn-visor-imprimir');
@@ -712,7 +912,6 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
                 btnImprimir.innerHTML = '<i class="fas fa-print"></i> Imprimir';
             }
 
-            // Ajustar ancho y escala visual legible en iPhone
             if (scaleWrap) {
                 scaleWrap.style.transform = '';
                 scaleWrap.style.transformOrigin = 'top left';
@@ -753,27 +952,110 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
 
         window.compartirPdfDocumentoActual = function() {
             const btn = document.getElementById('btn-visor-compartir-pdf');
-            ejecutarFlujoPDFeIOS(btn, '<i class="fas fa-share-square"></i> Compartir PDF');
-        };
-
-        window.imprimirDocumentoVisorActual = async function() {
-            const modal = document.getElementById('modal-visor-documento');
-            const info = window._visorDocumentoActual;
-            const btn = document.getElementById('btn-visor-imprimir');
-            if (!modal || modal.style.display === 'none' || !info) return;
-
-            if (esDispositivoPWAiOS()) {
-                await ejecutarFlujoPDFeIOS(btn, '<i class="fas fa-print"></i> Imprimir');
-                return;
-            }
-
-            // Escritorio / navegador normal: imprimir desde <iframe> limpio aislado sin conflictos con admin.html
-            const origHtml = btn ? btn.innerHTML : '<i class="fas fa-print"></i> Imprimir';
+            const origHtml = '<i class="fas fa-share-square"></i> Compartir PDF';
             if (btn) {
                 btn.disabled = true;
                 btn.innerHTML = '⏳ Generando PDF...';
             }
 
+            try {
+                const { file, blob, filename } = window.generarPDFNativoVisor();
+                if (navigator.canShare && navigator.canShare({ files: [file] }) && typeof navigator.share === 'function') {
+                    navigator.share({ files: [file], title: filename }).catch((errShare) => {
+                        if (errShare && errShare.name === 'AbortError') return;
+                        console.warn('[Compartir PDF] Error en navigator.share:', errShare);
+                        if (typeof window.registrarErrorPWA === 'function') {
+                            window.registrarErrorPWA('share-pdf', errShare?.message || String(errShare), 'admin_logic.js', 0);
+                        }
+                        descargarBlobPDFVisor(blob, filename);
+                    });
+                } else {
+                    descargarBlobPDFVisor(blob, filename);
+                }
+            } catch (err) {
+                console.error('Error generando PDF nativo:', err);
+                if (typeof window.registrarErrorPWA === 'function') {
+                    window.registrarErrorPWA('jspdf-share', err?.message || String(err), 'admin_logic.js', 0);
+                }
+                if (typeof Swal !== 'undefined') {
+                    Swal.fire({
+                        icon: 'error',
+                        title: 'Error al generar PDF',
+                        text: err?.message || String(err),
+                        confirmButtonColor: '#385723'
+                    });
+                } else {
+                    alert('Error al generar PDF: ' + (err?.message || err));
+                }
+            } finally {
+                if (btn) {
+                    btn.disabled = false;
+                    btn.innerHTML = origHtml;
+                }
+            }
+        };
+
+        window.imprimirDocumentoVisorActual = function() {
+            const modal = document.getElementById('modal-visor-documento');
+            const info = window._visorDocumentoActual;
+            const btn = document.getElementById('btn-visor-imprimir');
+            if (!modal || modal.style.display === 'none' || !info) return;
+
+            const origHtml = '<i class="fas fa-print"></i> Imprimir';
+
+            if (esDispositivoPWAiOS()) {
+                if (btn) {
+                    btn.disabled = true;
+                    btn.innerHTML = '⏳ Generando PDF...';
+                }
+                try {
+                    const { file, blob, filename } = window.generarPDFNativoVisor();
+                    if (navigator.canShare && navigator.canShare({ files: [file] }) && typeof navigator.share === 'function') {
+                        navigator.share({ files: [file], title: filename }).catch((errShare) => {
+                            if (errShare && errShare.name === 'AbortError') return;
+                            if (typeof window.registrarErrorPWA === 'function') {
+                                window.registrarErrorPWA('print-share-ios', errShare?.message || String(errShare), 'admin_logic.js', 0);
+                            }
+                            const blobUrl = URL.createObjectURL(blob);
+                            limpiarBlobUrlVisorPrevio();
+                            window._visorUltimaBlobUrl = blobUrl;
+                            window.open(blobUrl, '_blank');
+                        });
+                    } else {
+                        const blobUrl = URL.createObjectURL(blob);
+                        limpiarBlobUrlVisorPrevio();
+                        window._visorUltimaBlobUrl = blobUrl;
+                        window.open(blobUrl, '_blank');
+                    }
+                } catch (err) {
+                    console.error('Error generando PDF para imprimir en iOS:', err);
+                    if (typeof window.registrarErrorPWA === 'function') {
+                        window.registrarErrorPWA('print-ios', err?.message || String(err), 'admin_logic.js', 0);
+                    }
+                    if (typeof Swal !== 'undefined') {
+                        Swal.fire({
+                            icon: 'error',
+                            title: 'Error al imprimir',
+                            text: err?.message || String(err),
+                            confirmButtonColor: '#385723'
+                        });
+                    } else {
+                        alert('Error al imprimir: ' + (err?.message || err));
+                    }
+                } finally {
+                    if (btn) {
+                        btn.disabled = false;
+                        btn.innerHTML = origHtml;
+                    }
+                }
+                return;
+            }
+
+            // Escritorio / navegador normal: imprimir HTML limpio desde <iframe> temporal
+            if (btn) {
+                btn.disabled = true;
+                btn.innerHTML = '⏳ Preparando...';
+            }
             const iframe = document.createElement('iframe');
             iframe.setAttribute('aria-hidden', 'true');
             iframe.style.position = 'fixed';
@@ -810,12 +1092,16 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
 </html>`);
                 idoc.close();
 
-                await new Promise(resolve => setTimeout(resolve, 180));
-                if (iframe.contentWindow) {
-                    iframe.contentWindow.focus();
-                    iframe.contentWindow.print();
-                }
-                setTimeout(limpiarIframe, 3000);
+                setTimeout(() => {
+                    try {
+                        if (iframe.contentWindow) {
+                            iframe.contentWindow.focus();
+                            iframe.contentWindow.print();
+                        }
+                    } finally {
+                        setTimeout(limpiarIframe, 3000);
+                    }
+                }, 150);
             } catch (err) {
                 limpiarIframe();
                 console.error('Error al imprimir documento:', err);
@@ -6735,6 +7021,81 @@ REGLAS CRÍTICAS:
             }
         };
 
+        function construirDocDataFacturaVisor(fac = null) {
+            const fechaActual = (fac && fac.fecha) ? fac.fecha : new Date().toLocaleDateString('es-VE');
+            let cliente, rif, direccion, telefono, nro, moneda, simbolo, disponibilidad, tasaGuardada, subtotalNum, descuentoNum, ivaNum, totalNum, items;
+            if (fac) {
+                cliente = fac.cliente || 'Cliente Mostrador';
+                rif = fac.rif || '';
+                direccion = fac.direccion || '';
+                telefono = fac.telefono || '';
+                nro = fac.nro || '0000';
+                moneda = fac.moneda || 'USD';
+                simbolo = fac.simbolo || '$';
+                disponibilidad = fac.disponibilidad || 'ENTREGA INMEDIATA';
+                tasaGuardada = fac.tasa || '1';
+                subtotalNum = parseNumeroSeguroFactura(fac.subtotal);
+                descuentoNum = Math.max(0, parseNumeroSeguroFactura(fac.descuento));
+                ivaNum = parseNumeroSeguroFactura(fac.iva);
+                totalNum = parseNumeroSeguroFactura(fac.total);
+                items = (fac.items || []).map(it => {
+                    const cant = parseNumeroSeguroFactura(it.cantidad) || 1;
+                    const pu = parseNumeroSeguroFactura(it.precioUnitario);
+                    const ds = Math.max(0, parseNumeroSeguroFactura(it.descuento));
+                    return { cantidad: cant, descripcion: it.descripcion || '', precioUnitario: pu, descuento: ds, totalLinea: (cant * pu) - ds };
+                });
+            } else {
+                cliente = document.getElementById('fac-cliente')?.value || 'Cliente Mostrador';
+                rif = document.getElementById('fac-rif')?.value || '';
+                direccion = document.getElementById('fac-direccion')?.value || '';
+                telefono = document.getElementById('fac-telefono')?.value || '';
+                nro = document.getElementById('fac-nro')?.value || '0000';
+                const monedaSelect = (document.getElementById('fac-moneda')?.value || 'USD|$').split('|');
+                moneda = monedaSelect[0];
+                simbolo = monedaSelect[1] || '$';
+                disponibilidad = document.getElementById('fac-disponibilidad')?.value || 'ENTREGA INMEDIATA';
+                tasaGuardada = document.getElementById('fac-tasa')?.value || '1';
+                const rawTot = window._totalesFacturaRaw || {};
+                subtotalNum = typeof rawTot.subtotal === 'number' ? rawTot.subtotal : parseNumeroSeguroFactura(document.getElementById('fac-subtotal')?.innerText);
+                descuentoNum = Math.max(0, typeof rawTot.descuento === 'number' ? rawTot.descuento : parseNumeroSeguroFactura(document.getElementById('fac-total-desc')?.innerText));
+                ivaNum = typeof rawTot.iva === 'number' ? rawTot.iva : parseNumeroSeguroFactura(document.getElementById('fac-iva')?.innerText);
+                totalNum = typeof rawTot.total === 'number' ? rawTot.total : parseNumeroSeguroFactura(document.getElementById('fac-total-general')?.innerText);
+                items = Array.from(document.querySelectorAll('.facturacion-item-row')).map(row => {
+                    const cant = parseNumeroSeguroFactura(row.querySelector('.fac-item-cant')?.value) || 1;
+                    const desc = row.querySelector('.fac-item-desc')?.value || '';
+                    const pu = parseNumeroSeguroFactura(row.querySelector('.fac-item-precio')?.value);
+                    const ds = Math.max(0, parseNumeroSeguroFactura(row.querySelector('.fac-item-descval')?.value));
+                    return { cantidad: cant, descripcion: desc, precioUnitario: pu, descuento: ds, totalLinea: (cant * pu) - ds };
+                });
+            }
+            const numTasa = parseFloat(tasaGuardada) || 1;
+            let referencia = '';
+            if (moneda === 'VES' && numTasa > 1) referencia = `$${formatearMontoLegible(totalNum / numTasa)}`;
+            else if (moneda === 'USD' && numTasa > 1) referencia = `Bs ${formatearMontoLegible(totalNum * numTasa)}`;
+            return {
+                tipoDocumento: 'NOTA DE ENTREGA',
+                numero: nro,
+                fecha: fechaActual,
+                cliente,
+                rif,
+                direccion,
+                telefono,
+                disponibilidad,
+                condicion: disponibilidad,
+                items,
+                subtotal: subtotalNum,
+                descuento: descuentoNum,
+                iva: ivaNum,
+                total: totalNum,
+                moneda,
+                simbolo,
+                tasa: tasaGuardada,
+                referencia,
+                metodosPago: 'Pago Móvil, efectivo en divisas, transferencias bancarias (Banesco, BNC, BVC, Bancamiga) y Binance.',
+                terminos: 'El documento fiscal original se emite por caja registradora. Políticas en www.fybparts.com/politicas-devoluciones.html'
+            };
+        }
+
         window.imprimirFacturaCarta = function(fac, ventanaExterna = null) {
             const docHTML = construirHTMLFactura(fac);
             const nroDoc = (fac && fac.nro) ? fac.nro : (document.getElementById('fac-nro')?.value || 'Doc');
@@ -6744,7 +7105,8 @@ REGLAS CRÍTICAS:
                     titulo: `Nota de Entrega #${nroDoc}`,
                     htmlContenido: docHTML,
                     nombreArchivo: `Nota_Entrega_FB_${String(nroDoc).replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf`,
-                    esTicket58: false
+                    esTicket58: false,
+                    docData: construirDocDataFacturaVisor(fac)
                 });
                 return;
             }
@@ -6755,7 +7117,8 @@ REGLAS CRÍTICAS:
                     titulo: `Nota de Entrega #${nroDoc}`,
                     htmlContenido: docHTML,
                     nombreArchivo: `Nota_Entrega_FB_${String(nroDoc).replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf`,
-                    esTicket58: false
+                    esTicket58: false,
+                    docData: construirDocDataFacturaVisor(fac)
                 });
                 return;
             }
@@ -6779,7 +7142,8 @@ REGLAS CRÍTICAS:
                     titulo: `Ticket 58mm #${nroDoc}`,
                     htmlContenido: `<div class="ticket-box" style="width:100%;max-width:300px;margin:0 auto;padding:8px 6px;background:#fff;color:#000;">${ticketHTML}</div>`,
                     nombreArchivo: `Ticket_FB_${String(nroDoc).replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf`,
-                    esTicket58: true
+                    esTicket58: true,
+                    docData: construirDocDataFacturaVisor(fac)
                 });
                 return;
             }
@@ -6790,7 +7154,8 @@ REGLAS CRÍTICAS:
                     titulo: `Ticket 58mm #${nroDoc}`,
                     htmlContenido: `<div class="ticket-box" style="width:100%;max-width:300px;margin:0 auto;padding:8px 6px;background:#fff;color:#000;">${ticketHTML}</div>`,
                     nombreArchivo: `Ticket_FB_${String(nroDoc).replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf`,
-                    esTicket58: true
+                    esTicket58: true,
+                    docData: construirDocDataFacturaVisor(fac)
                 });
                 return;
             }
@@ -7534,13 +7899,43 @@ REGLAS CRÍTICAS:
                     window.cargarBaseClientes();
                 }
 
+                const construirDocDataCotizacionVisor = (c) => ({
+                    tipoDocumento: 'COTIZACIÓN',
+                    numero: c?.nro || '0000',
+                    fecha: c?.fecha || new Date().toLocaleDateString('es-VE'),
+                    cliente: c?.cliente || 'Cliente',
+                    rif: c?.rif || '',
+                    direccion: c?.direccion || '',
+                    telefono: c?.telefono || '',
+                    vehiculo: c?.vehiculo || '',
+                    anio: c?.anio || '',
+                    disponibilidad: c?.disponibilidad || 'ENTREGA INMEDIATA',
+                    items: (c?.items || []).map(it => {
+                        const cant = parseNumeroSeguroFactura(it.cantidad) || 1;
+                        const pu = parseNumeroSeguroFactura(it.precioUnitario);
+                        const ds = Math.max(0, parseNumeroSeguroFactura(it.descuento));
+                        return { cantidad: cant, descripcion: it.descripcion || '', precioUnitario: pu, descuento: ds, totalLinea: (cant * pu) - ds };
+                    }),
+                    subtotal: parseNumeroSeguroFactura(c?.subtotal),
+                    descuento: Math.max(0, parseNumeroSeguroFactura(c?.descuento)),
+                    iva: parseNumeroSeguroFactura(c?.iva),
+                    total: parseNumeroSeguroFactura(c?.total),
+                    moneda: 'USD',
+                    simbolo: '$',
+                    tasa: '',
+                    referencia: '',
+                    metodosPago: 'Pago Móvil, efectivo en divisas, transferencias bancarias (Banesco, BNC, BVC, Bancamiga) y Binance.',
+                    terminos: 'Representado en USD. Válida por 7 días. Políticas en www.fybparts.com/politicas-devoluciones.html'
+                });
+
                 const docHTML = construirHTMLCotizacion(objetoCotizacion);
                 if (usarVisorInterno || !ventanaPDF) {
                     window.abrirVisorDocumentoPWA({
                         titulo: `Cotización #${nroCotizacion}`,
                         htmlContenido: docHTML,
                         nombreArchivo: `Cotizacion_FB_${String(nroCotizacion).replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf`,
-                        esTicket58: false
+                        esTicket58: false,
+                        docData: construirDocDataCotizacionVisor(objetoCotizacion)
                     });
                 } else {
                     const finalStyle = '<style>body{background:white;margin:0;padding:20px;-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important;color-adjust:exact!important;}@media print{@page{margin:0.5cm;}body{padding:0;}.no-print{display:none!important;}*{-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important;color-adjust:exact!important;}}</style>';
@@ -7560,13 +7955,42 @@ REGLAS CRÍTICAS:
         window.abrirVentanaCotizacionExistente = function(cot) {
             const docHTML = construirHTMLCotizacion(cot);
             const nroCot = (cot && cot.nro) ? cot.nro : 'Doc';
+            const docDataCot = {
+                tipoDocumento: 'COTIZACIÓN',
+                numero: nroCot,
+                fecha: cot?.fecha || new Date().toLocaleDateString('es-VE'),
+                cliente: cot?.cliente || 'Cliente',
+                rif: cot?.rif || '',
+                direccion: cot?.direccion || '',
+                telefono: cot?.telefono || '',
+                vehiculo: cot?.vehiculo || '',
+                anio: cot?.anio || '',
+                disponibilidad: cot?.disponibilidad || 'ENTREGA INMEDIATA',
+                items: (cot?.items || []).map(it => {
+                    const cant = parseNumeroSeguroFactura(it.cantidad) || 1;
+                    const pu = parseNumeroSeguroFactura(it.precioUnitario);
+                    const ds = Math.max(0, parseNumeroSeguroFactura(it.descuento));
+                    return { cantidad: cant, descripcion: it.descripcion || '', precioUnitario: pu, descuento: ds, totalLinea: (cant * pu) - ds };
+                }),
+                subtotal: parseNumeroSeguroFactura(cot?.subtotal),
+                descuento: Math.max(0, parseNumeroSeguroFactura(cot?.descuento)),
+                iva: parseNumeroSeguroFactura(cot?.iva),
+                total: parseNumeroSeguroFactura(cot?.total),
+                moneda: 'USD',
+                simbolo: '$',
+                tasa: '',
+                referencia: '',
+                metodosPago: 'Pago Móvil, efectivo en divisas, transferencias bancarias (Banesco, BNC, BVC, Bancamiga) y Binance.',
+                terminos: 'Representado en USD. Válida por 7 días. Políticas en www.fybparts.com/politicas-devoluciones.html'
+            };
 
             if (typeof window.esPWAoMovil === 'function' && window.esPWAoMovil()) {
                 window.abrirVisorDocumentoPWA({
                     titulo: `Cotización #${nroCot}`,
                     htmlContenido: docHTML,
                     nombreArchivo: `Cotizacion_FB_${String(nroCot).replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf`,
-                    esTicket58: false
+                    esTicket58: false,
+                    docData: docDataCot
                 });
                 return;
             }
@@ -7577,7 +8001,8 @@ REGLAS CRÍTICAS:
                     titulo: `Cotización #${nroCot}`,
                     htmlContenido: docHTML,
                     nombreArchivo: `Cotizacion_FB_${String(nroCot).replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf`,
-                    esTicket58: false
+                    esTicket58: false,
+                    docData: docDataCot
                 });
                 return;
             }
