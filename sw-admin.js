@@ -66,8 +66,8 @@ self.addEventListener('notificationclick', (event) => {
 // 📦 GESTIÓN DE CACHÉ PWA Y ESTRATEGIAS OFFLINE
 // =========================================================================
 
-const SW_VERSION = '2026.12.21-v11';
-const CACHE_NAME = 'fbparts-admin-pwa-v11';
+const SW_VERSION = '2026.12.21-v12';
+const CACHE_NAME = 'fbparts-admin-pwa-v12';
 
 // Recursos base del App Shell (solo estáticos)
 const APP_SHELL = [
