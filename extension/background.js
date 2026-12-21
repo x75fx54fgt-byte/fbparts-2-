@@ -351,8 +351,9 @@ async function sincronizarTrackingPublico({ codigoGuia, pedido, carrier, normali
         }));
 
         // Preservar cualquier evento previo de Tramo Internacional (tanto en tracking_publico como en pedido)
-        let eventosInternacionales = Array.isArray(pedido?.tramoInternacionalEventos)
-            ? pedido.tramoInternacionalEventos.map(m => ({ ...m, tramo: 'internacional' }))
+        const rawIntlPedido = pedido?.eventosInternacionales || pedido?.tramoInternacionalEventos;
+        let eventosInternacionales = Array.isArray(rawIntlPedido)
+            ? rawIntlPedido.map(m => ({ ...m, tramo: 'internacional' }))
             : [];
 
         try {

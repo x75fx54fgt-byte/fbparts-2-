@@ -3129,6 +3129,9 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
 
                     let tieneGuiaAsignada = false;
                     let trackingHtml = '';
+                    const evIntlPed = (Array.isArray(ped.eventosInternacionales) && ped.eventosInternacionales.length > 0)
+                        ? ped.eventosInternacionales
+                        : (Array.isArray(ped.tramoInternacionalEventos) ? ped.tramoInternacionalEventos : []);
                     if (ped.envio && ped.envio.includes('Motorizado')) {
                         let guiaReal = ped.trackingMotorizado || ped.tracking || 'Pendiente';
                         if (guiaReal && guiaReal !== 'Pendiente') tieneGuiaAsignada = true;
@@ -3136,23 +3139,23 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
                     } else if (ped.envio && ped.envio.includes('Encomienda')) {
                         const agenciaNombre = ped.agenciaEnvio || 'Tealca/Zoom';
                         if (ped.trackingMotorizado) trackingHtml += `<span style="font-size:11px; color:#1d6fa5;">🏍️ Traslado Agencia: <b>${ped.trackingMotorizado}</b></span><br>`;
-                        if (Array.isArray(ped.tramoInternacionalEventos) && ped.tramoInternacionalEventos.length > 0) {
+                        if (evIntlPed.length > 0) {
                             const paisIntlEsc = SecuritySanitizer.escapeHtml(ped.paisOrigenInternacional || 'Importación');
-                            trackingHtml += `<span style="font-size:10.5px; color:#0369a1; background:#e0f2fe; padding:1px 6px; border-radius:4px; font-weight:700; display:inline-block; margin-bottom:2px;">✈️ ${paisIntlEsc} (${ped.tramoInternacionalEventos.length} hitos)</span><br>`;
+                            trackingHtml += `<span style="font-size:10.5px; color:#0369a1; background:#e0f2fe; padding:1px 6px; border-radius:4px; font-weight:700; display:inline-block; margin-bottom:2px;">✈️ ${paisIntlEsc} (${evIntlPed.length} hitos)</span><br>`;
                         }
                         if (ped.tracking) {
                             tieneGuiaAsignada = true;
                             trackingHtml += `<span style="font-size:11px; color:#d35400;">📦 Guía ${agenciaNombre}: <b>${ped.tracking}</b></span><br>`;
-                        } else if (Array.isArray(ped.tramoInternacionalEventos) && ped.tramoInternacionalEventos.length > 0) {
+                        } else if (evIntlPed.length > 0) {
                             trackingHtml += `<span style="font-size:10.5px; color:#64748b;">Esperando guía nacional</span><br>`;
                         }
-                        if (!ped.tracking && !ped.trackingMotorizado && !(Array.isArray(ped.tramoInternacionalEventos) && ped.tramoInternacionalEventos.length > 0)) {
+                        if (!ped.tracking && !ped.trackingMotorizado && evIntlPed.length === 0) {
                             trackingHtml += `<span style="font-size:11px; color:#999;">Sin guías asignadas</span><br>`;
                         }
                     } else {
-                        if (Array.isArray(ped.tramoInternacionalEventos) && ped.tramoInternacionalEventos.length > 0) {
+                        if (evIntlPed.length > 0) {
                             const paisIntlEsc = SecuritySanitizer.escapeHtml(ped.paisOrigenInternacional || 'Importación');
-                            trackingHtml += `<span style="font-size:10.5px; color:#0369a1; background:#e0f2fe; padding:1px 6px; border-radius:4px; font-weight:700; display:inline-block; margin-bottom:2px;">✈️ ${paisIntlEsc} (${ped.tramoInternacionalEventos.length} hitos)</span><br>`;
+                            trackingHtml += `<span style="font-size:10.5px; color:#0369a1; background:#e0f2fe; padding:1px 6px; border-radius:4px; font-weight:700; display:inline-block; margin-bottom:2px;">✈️ ${paisIntlEsc} (${evIntlPed.length} hitos)</span><br>`;
                         } else {
                             trackingHtml = `<span style="font-size:11px; color:#999;">Sin guía (Retiro en Local)</span><br>`;
                         }
@@ -3161,7 +3164,7 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
                     // Botón de acción de Guía (WhatsApp si ya tiene / Asignar si no tiene)
                     let btnGuiaAccion = '';
                     const esRetiroLocal = ped.envio && ped.envio.toLowerCase().includes('retiro');
-                    const tieneSoloIntl = !tieneGuiaAsignada && Array.isArray(ped.tramoInternacionalEventos) && ped.tramoInternacionalEventos.length > 0;
+                    const tieneSoloIntl = !tieneGuiaAsignada && evIntlPed.length > 0;
                     if (tieneGuiaAsignada) {
                         btnGuiaAccion = `
                             <button type="button" onclick="window.copiarMensajeGuiaPedido('${docId}')" style="background:#25D366; color:white; border:none; padding:8px 12px; border-radius:4px; cursor:pointer;" title="📲 Copiar Mensaje de Guía para WhatsApp"><i class="fab fa-whatsapp"></i></button>
@@ -4937,6 +4940,7 @@ REGLAS CRÍTICAS:
                 if (intlData.tieneCambios || (Array.isArray(intlData.eventos) && intlData.eventos.length > 0) || intlData.guiaPrivada) {
                     updateData.trackingInternacionalInterno = intlData.guiaPrivada;
                     updateData.paisOrigenInternacional = intlData.paisOrigen;
+                    updateData.eventosInternacionales = intlData.eventos;
                     updateData.tramoInternacionalEventos = intlData.eventos;
                 }
             }
@@ -5193,8 +5197,11 @@ REGLAS CRÍTICAS:
             }
 
             const guias = Array.from(guiasSet);
+            const evIntlPed = (Array.isArray(ped.eventosInternacionales) && ped.eventosInternacionales.length > 0)
+                ? ped.eventosInternacionales
+                : (Array.isArray(ped.tramoInternacionalEventos) ? ped.tramoInternacionalEventos : []);
             if (guias.length === 0) {
-                if (Array.isArray(ped.tramoInternacionalEventos) && ped.tramoInternacionalEventos.length > 0) {
+                if (evIntlPed.length > 0) {
                     const idFinal = docId || ped.id || '';
                     if (idFinal) {
                         return {
@@ -5209,7 +5216,7 @@ REGLAS CRÍTICAS:
                 return null;
             }
 
-            const tieneTramoIntl = Array.isArray(ped.tramoInternacionalEventos) && ped.tramoInternacionalEventos.length > 0;
+            const tieneTramoIntl = evIntlPed.length > 0;
             const idFinal = docId || ped.id || '';
 
             if (guias.length === 1 && !tieneTramoIntl) {
@@ -23780,39 +23787,64 @@ window.renderizarHistorialLiquidaciones = function() {
 // =========================================================================
 window._tramoInternacionalEventosTemp = [];
 
-window.toggleOtroPaisTramoIntl = function() {
-    const sel = document.getElementById('modal-guia-intl-pais');
-    const otro = document.getElementById('modal-guia-intl-pais-otro');
+window._getModalTramoIntl = function(triggerEl = null) {
+    if (triggerEl && typeof triggerEl.closest === 'function') {
+        const closestModal = triggerEl.closest('.modal-overlay, [role="dialog"]');
+        if (closestModal) return closestModal;
+    }
+    return document.getElementById('modal-aclaracion-guia') || document;
+};
+
+window._avisarTramoIntl = function(icon = 'info', title = 'Aviso', text = '') {
+    if (typeof Swal !== 'undefined') {
+        return Swal.fire({
+            icon,
+            title,
+            text,
+            confirmButtonColor: '#385723'
+        });
+    }
+    alert(`${title}: ${text}`);
+    return Promise.resolve();
+};
+
+window.toggleOtroPaisTramoIntl = function(triggerEl = null) {
+    const modal = window._getModalTramoIntl(triggerEl);
+    const sel = modal.querySelector('#modal-guia-intl-pais');
+    const otro = modal.querySelector('#modal-guia-intl-pais-otro');
     if (sel && otro) {
         otro.style.display = sel.value === 'Otro' ? 'block' : 'none';
     }
 };
 
-window.obtenerPaisOrigenModalIntl = function() {
-    const sel = document.getElementById('modal-guia-intl-pais')?.value || 'Estados Unidos';
+window.obtenerPaisOrigenModalIntl = function(triggerEl = null) {
+    const modal = window._getModalTramoIntl(triggerEl);
+    const sel = modal.querySelector('#modal-guia-intl-pais')?.value || 'Estados Unidos';
     if (sel === 'Otro') {
-        const custom = SecuritySanitizer.cleanText(document.getElementById('modal-guia-intl-pais-otro')?.value || '', 60);
+        const custom = SecuritySanitizer.cleanText(modal.querySelector('#modal-guia-intl-pais-otro')?.value || '', 60);
         return custom || 'Origen Internacional';
     }
     return sel;
 };
 
 window.formatearFechaInputVE = function(iso) {
-    if (!iso || !String(iso).includes('-')) return '';
-    const p = String(iso).split('-');
-    if (p.length !== 3) return iso;
-    return `${p[2]}/${p[1]}/${p[0]}`;
+    const raw = String(iso || '').trim();
+    if (!raw || !raw.includes('-')) return '';
+    const p = raw.split('-');
+    if (p.length !== 3 || !p[0] || !p[1] || !p[2]) return '';
+    return `${p[2].padStart(2, '0')}/${p[1].padStart(2, '0')}/${p[0]}`;
 };
 
-window.cargarTramoInternacionalEnModal = function(docId) {
+window.cargarTramoInternacionalEnModal = function(docId, triggerEl = null) {
+    const modal = window._getModalTramoIntl(triggerEl);
     const ped = (docId && window.pedidosDBLocal) ? window.pedidosDBLocal[docId] : null;
-    const privInput = document.getElementById('modal-guia-intl-privada');
-    const selPais = document.getElementById('modal-guia-intl-pais');
-    const otroPais = document.getElementById('modal-guia-intl-pais-otro');
-    const detBox = document.getElementById('detalles-tramo-internacional');
+    const privInput = modal.querySelector('#modal-guia-intl-privada');
+    const selPais = modal.querySelector('#modal-guia-intl-pais');
+    const otroPais = modal.querySelector('#modal-guia-intl-pais-otro');
+    const detBox = modal.querySelector('#detalles-tramo-internacional');
 
-    ['modal-guia-intl-fecha-despacho', 'modal-guia-intl-fecha-maiquetia', 'modal-guia-intl-fecha-ccs', 'modal-guia-intl-raw'].forEach(id => {
-        const el = document.getElementById(id);
+    ['#modal-guia-intl-fecha-despacho', '#modal-guia-intl-fecha-maiquetia', '#modal-guia-intl-fecha-ccs', '#modal-guia-intl-raw'].forEach(sel => {
+        const el = modal.querySelector(sel);
         if (el) el.value = '';
     });
 
@@ -23828,22 +23860,25 @@ window.cargarTramoInternacionalEnModal = function(docId) {
             selPais.value = 'Otro';
             if (otroPais) otroPais.value = paisGuardado;
         }
-        window.toggleOtroPaisTramoIntl();
+        window.toggleOtroPaisTramoIntl(modal);
     }
 
-    window._tramoInternacionalEventosTemp = Array.isArray(ped?.tramoInternacionalEventos)
-        ? ped.tramoInternacionalEventos.map(ev => ({ ...ev, tramo: 'internacional' }))
-        : [];
+    const eventosGuardados = Array.isArray(ped?.eventosInternacionales) && ped.eventosInternacionales.length > 0
+        ? ped.eventosInternacionales
+        : (Array.isArray(ped?.tramoInternacionalEventos) ? ped.tramoInternacionalEventos : []);
+
+    window._tramoInternacionalEventosTemp = eventosGuardados.map(ev => ({ ...ev, tramo: 'internacional' }));
 
     if (detBox && (window._tramoInternacionalEventosTemp.length > 0 || (ped && ped.trackingInternacionalInterno))) {
         detBox.open = true;
     }
-    window.renderizarPreviewTramoIntl();
+    window.renderizarPreviewTramoIntl(modal);
 };
 
-window.recopilarDatosTramoInternacionalModal = function(pedOriginal = null) {
-    const guiaPrivada = SecuritySanitizer.cleanText(document.getElementById('modal-guia-intl-privada')?.value || '', 160);
-    const paisOrigen = window.obtenerPaisOrigenModalIntl();
+window.recopilarDatosTramoInternacionalModal = function(pedOriginal = null, triggerEl = null) {
+    const modal = window._getModalTramoIntl(triggerEl);
+    const guiaPrivada = SecuritySanitizer.cleanText(modal.querySelector('#modal-guia-intl-privada')?.value || '', 160);
+    const paisOrigen = window.obtenerPaisOrigenModalIntl(modal);
     const eventos = Array.isArray(window._tramoInternacionalEventosTemp)
         ? window._tramoInternacionalEventosTemp.map((ev, i) => ({
             paso: i + 1,
@@ -23855,14 +23890,17 @@ window.recopilarDatosTramoInternacionalModal = function(pedOriginal = null) {
             oficina: 'Logística Internacional F&B Parts'
         }))
         : [];
-    const prevLen = Array.isArray(pedOriginal?.tramoInternacionalEventos) ? pedOriginal.tramoInternacionalEventos.length : 0;
-    const tieneCambios = (eventos.length > 0 || prevLen > 0 || guiaPrivada !== (pedOriginal?.trackingInternacionalInterno || ''));
+    const prevRaw = Array.isArray(pedOriginal?.eventosInternacionales) && pedOriginal.eventosInternacionales.length > 0
+        ? pedOriginal.eventosInternacionales
+        : (Array.isArray(pedOriginal?.tramoInternacionalEventos) ? pedOriginal.tramoInternacionalEventos : []);
+    const tieneCambios = (eventos.length > 0 || prevRaw.length > 0 || guiaPrivada !== (pedOriginal?.trackingInternacionalInterno || ''));
     return { guiaPrivada, paisOrigen, eventos, tieneCambios };
 };
 
-window.renderizarPreviewTramoIntl = function() {
-    const cont = document.getElementById('modal-guia-intl-preview');
-    const badge = document.getElementById('badge-tramo-intl-resumen');
+window.renderizarPreviewTramoIntl = function(triggerEl = null) {
+    const modal = window._getModalTramoIntl(triggerEl);
+    const cont = modal.querySelector('#modal-guia-intl-preview');
+    const badge = modal.querySelector('#badge-tramo-intl-resumen');
     const lista = window._tramoInternacionalEventosTemp || [];
     if (badge) badge.textContent = `${lista.length} evento${lista.length === 1 ? '' : 's'}`;
     if (!cont) return;
@@ -23880,29 +23918,39 @@ window.renderizarPreviewTramoIntl = function() {
                     📍 ${SecuritySanitizer.escapeHtml(ev.ubicacion || 'Internacional')} • 📅 ${SecuritySanitizer.escapeHtml([ev.fecha, ev.hora].filter(Boolean).join(' '))}
                 </div>
             </div>
-            <button type="button" onclick="window.eliminarHitoInternacional(${idx})" style="background:none; border:none; color:#dc2626; cursor:pointer; font-size:13px;" title="Eliminar evento">&times;</button>
+            <button type="button" onclick="window.eliminarHitoInternacional(${idx}, this)" style="background:none; border:none; color:#dc2626; cursor:pointer; font-size:13px;" title="Eliminar evento">&times;</button>
         </div>
     `).join('');
 };
 
-window.eliminarHitoInternacional = function(idx) {
+window.eliminarHitoInternacional = function(idx, triggerEl = null) {
     window._tramoInternacionalEventosTemp.splice(idx, 1);
-    window.renderizarPreviewTramoIntl();
+    window.renderizarPreviewTramoIntl(triggerEl);
 };
 
-window.limpiarHitosInternacionales = function() {
+window.limpiarHitosInternacionales = function(triggerEl = null) {
+    const modal = window._getModalTramoIntl(triggerEl);
     window._tramoInternacionalEventosTemp = [];
-    window.renderizarPreviewTramoIntl();
+    ['#modal-guia-intl-fecha-despacho', '#modal-guia-intl-fecha-maiquetia', '#modal-guia-intl-fecha-ccs', '#modal-guia-intl-raw'].forEach(sel => {
+        const el = modal.querySelector(sel);
+        if (el) el.value = '';
+    });
+    window.renderizarPreviewTramoIntl(modal);
 };
 
-window.generarHitosInternacionalesRapidos = function() {
-    const pais = window.obtenerPaisOrigenModalIntl();
-    const fDespacho = window.formatearFechaInputVE(document.getElementById('modal-guia-intl-fecha-despacho')?.value);
-    const fMaiquetia = window.formatearFechaInputVE(document.getElementById('modal-guia-intl-fecha-maiquetia')?.value);
-    const fCcs = window.formatearFechaInputVE(document.getElementById('modal-guia-intl-fecha-ccs')?.value);
+window.generarHitosInternacionalesRapidos = function(triggerEl = null) {
+    const modal = window._getModalTramoIntl(triggerEl);
+    const pais = window.obtenerPaisOrigenModalIntl(modal);
+    const valDespacho = modal.querySelector('#modal-guia-intl-fecha-despacho')?.value || '';
+    const valMaiquetia = modal.querySelector('#modal-guia-intl-fecha-maiquetia')?.value || '';
+    const valCcs = modal.querySelector('#modal-guia-intl-fecha-ccs')?.value || '';
+
+    const fDespacho = window.formatearFechaInputVE(valDespacho);
+    const fMaiquetia = window.formatearFechaInputVE(valMaiquetia);
+    const fCcs = window.formatearFechaInputVE(valCcs);
 
     if (!fDespacho && !fMaiquetia && !fCcs) {
-        alert('Ingresa al menos una fecha para generar los hitos internacionales.');
+        window._avisarTramoIntl('warning', 'Faltan fechas', 'Ingresa al menos una fecha para generar los hitos internacionales.');
         return;
     }
 
@@ -23913,15 +23961,7 @@ window.generarHitosInternacionalesRapidos = function() {
             fecha: fDespacho,
             hora: '',
             ubicacion: pais,
-            estatus: `Pedido recibido en centro logístico internacional (${pais})`,
-            oficina: 'Logística Internacional F&B Parts'
-        });
-        eventos.push({
-            tramo: 'internacional',
-            fecha: fDespacho,
-            hora: '',
-            ubicacion: pais,
-            estatus: 'En tránsito aéreo internacional hacia Venezuela',
+            estatus: `Despacho internacional desde ${pais} — En tránsito aéreo hacia Venezuela`,
             oficina: 'Logística Internacional F&B Parts'
         });
     }
@@ -23947,7 +23987,9 @@ window.generarHitosInternacionalesRapidos = function() {
     }
 
     window._tramoInternacionalEventosTemp = eventos;
-    window.renderizarPreviewTramoIntl();
+    const detBox = modal.querySelector('#detalles-tramo-internacional');
+    if (detBox) detBox.open = true;
+    window.renderizarPreviewTramoIntl(modal);
 };
 
 window.sanitizarTextoInternacionalLocal = function(texto, paisFallback = 'Origen Internacional') {
@@ -24030,21 +24072,22 @@ window.sanitizarEventosInternacionalesLocal = function(rawText, paisFallback = '
     return { paisOrigen: detectedCountry, eventos };
 };
 
-window.procesarHistorialInternacionalIA = async function() {
-    const rawText = (document.getElementById('modal-guia-intl-raw')?.value || '').trim();
+window.procesarHistorialInternacionalIA = async function(triggerEl = null) {
+    const modal = window._getModalTramoIntl(triggerEl);
+    const rawText = (modal.querySelector('#modal-guia-intl-raw')?.value || '').trim();
     if (!rawText) {
-        alert('Pega primero el historial crudo del courier internacional.');
+        window._avisarTramoIntl('warning', 'Falta el historial', 'Pega primero el historial crudo del courier internacional.');
         return;
     }
 
-    const btn = document.getElementById('btn-anonimizar-intl-ia');
+    const btn = modal.querySelector('#btn-anonimizar-intl-ia');
     const oldHtml = btn ? btn.innerHTML : '';
     if (btn) {
         btn.disabled = true;
         btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Anonimizando con IA...';
     }
 
-    const paisFallback = window.obtenerPaisOrigenModalIntl();
+    const paisFallback = window.obtenerPaisOrigenModalIntl(modal);
     const promptSys = `Eres un sanitizador logístico corporativo de Inversiones FB Parts (Venezuela).
 Recibirás el historial crudo de rastreo copiado de couriers internacionales (DHL, UPS, USPS, FedEx, Correios de Brasil, etc.) en español, inglés, portugués u otro idioma.
 REGLAS ESTRICTAS:
@@ -24125,8 +24168,8 @@ Responde ÚNICAMENTE con un JSON válido con esta estructura exacta:
     }
 
     // Actualizar selector de país
-    const selPais = document.getElementById('modal-guia-intl-pais');
-    const otroPais = document.getElementById('modal-guia-intl-pais-otro');
+    const selPais = modal.querySelector('#modal-guia-intl-pais');
+    const otroPais = modal.querySelector('#modal-guia-intl-pais-otro');
     if (selPais && paisDetectado) {
         const matchOpt = Array.from(selPais.options).find(o => o.value.toLowerCase() === paisDetectado.toLowerCase());
         if (matchOpt) selPais.value = matchOpt.value;
@@ -24134,11 +24177,11 @@ Responde ÚNICAMENTE con un JSON válido con esta estructura exacta:
             selPais.value = 'Otro';
             if (otroPais) otroPais.value = paisDetectado;
         }
-        window.toggleOtroPaisTramoIntl();
+        window.toggleOtroPaisTramoIntl(modal);
     }
 
     window._tramoInternacionalEventosTemp = eventosFinales;
-    window.renderizarPreviewTramoIntl();
+    window.renderizarPreviewTramoIntl(modal);
 
     if (btn) {
         btn.disabled = false;
@@ -24146,7 +24189,7 @@ Responde ÚNICAMENTE con un JSON válido con esta estructura exacta:
     }
 
     if (eventosFinales.length === 0) {
-        alert('No se pudieron extraer eventos válidos del texto pegado. Prueba con el Generador Rápido por Hitos.');
+        window._avisarTramoIntl('warning', 'Sin eventos detectados', 'No se pudieron extraer eventos válidos del texto pegado. Prueba con el Generador Rápido por Hitos.');
     }
 };
 
@@ -24186,7 +24229,27 @@ window.unificarEventosInternacionalNacional = function(eventosIntl = [], eventos
 window.sincronizarPedidoTrackingPublico = async function(docId, ped) {
     if (!docId || !ped) return;
     try {
-        const eventosIntl = Array.isArray(ped.tramoInternacionalEventos) ? ped.tramoInternacionalEventos : [];
+        const eventosIntlRaw = (Array.isArray(ped.eventosInternacionales) && ped.eventosInternacionales.length > 0)
+            ? ped.eventosInternacionales
+            : (Array.isArray(ped.tramoInternacionalEventos) ? ped.tramoInternacionalEventos : []);
+        const guiaPrivada = String(ped.trackingInternacionalInterno || '').trim();
+        const limpiarPrivada = (txt) => {
+            let s = String(txt || '');
+            if (guiaPrivada && guiaPrivada.length >= 4) {
+                const escaped = guiaPrivada.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+                s = s.replace(new RegExp(escaped, 'gi'), '');
+                guiaPrivada.split(/[\s,;/]+/).filter(t => t.length >= 5).forEach(tok => {
+                    s = s.replace(new RegExp(tok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), '');
+                });
+            }
+            return s.replace(/\s{2,}/g, ' ').trim();
+        };
+        const eventosIntl = eventosIntlRaw.map(ev => ({
+            ...ev,
+            tramo: 'internacional',
+            estatus: limpiarPrivada(ev.estatus),
+            ubicacion: limpiarPrivada(ev.ubicacion)
+        }));
         const paisOrigen = ped.paisOrigenInternacional || 'Origen Internacional';
 
         let clienteSanitizado = 'Cliente F&B';
@@ -24308,21 +24371,35 @@ window.sincronizarPedidoTrackingPublico = async function(docId, ped) {
     }
 };
 
-window.guardarSoloTramoInternacional = async function() {
-    const docId = window._guiaPedidoSeleccionadoId || document.getElementById('modal-guia-selector-manual-pedido')?.value;
+window.guardarSoloTramoInternacional = async function(triggerEl = null) {
+    const modal = window._getModalTramoIntl(triggerEl);
+    const docId = window._guiaPedidoSeleccionadoId || modal.querySelector('#modal-guia-selector-manual-pedido')?.value;
     if (!docId) {
-        alert('Selecciona primero el pedido en la columna derecha.');
+        window._avisarTramoIntl('warning', 'Pedido no seleccionado', 'Selecciona primero el pedido en la columna derecha.');
         return;
     }
+
+    // Si el usuario llenó fechas en el Generador Rápido pero olvidó pulsar "Generar Hitos", los generamos automáticamente
+    if (!Array.isArray(window._tramoInternacionalEventosTemp) || window._tramoInternacionalEventosTemp.length === 0) {
+        const hasAnyDate = [
+            modal.querySelector('#modal-guia-intl-fecha-despacho')?.value,
+            modal.querySelector('#modal-guia-intl-fecha-maiquetia')?.value,
+            modal.querySelector('#modal-guia-intl-fecha-ccs')?.value
+        ].some(v => String(v || '').trim() !== '');
+        if (hasAnyDate) {
+            window.generarHitosInternacionalesRapidos(modal);
+        }
+    }
+
     const pedOriginal = (window.pedidosDBLocal && window.pedidosDBLocal[docId]) || {};
-    const intlData = window.recopilarDatosTramoInternacionalModal(pedOriginal);
+    const intlData = window.recopilarDatosTramoInternacionalModal(pedOriginal, modal);
 
     if ((!intlData.eventos || intlData.eventos.length === 0) && !intlData.guiaPrivada) {
-        alert('Genera al menos 1 evento internacional (con el Generador Rápido o Pegar Historial IA) antes de guardar.');
+        window._avisarTramoIntl('warning', 'Sin eventos internacionales', 'Genera al menos 1 evento internacional (con el Generador Rápido o Pegar Historial IA) antes de guardar.');
         return;
     }
 
-    const btn = document.getElementById('btn-guardar-solo-intl');
+    const btn = modal.querySelector('#btn-guardar-solo-intl');
     const oldTxt = btn ? btn.innerHTML : '';
     if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Guardando...'; }
 
@@ -24333,6 +24410,7 @@ window.guardarSoloTramoInternacional = async function() {
         const upd = {
             trackingInternacionalInterno: intlData.guiaPrivada,
             paisOrigenInternacional: intlData.paisOrigen,
+            eventosInternacionales: intlData.eventos,
             tramoInternacionalEventos: intlData.eventos,
             fechaActualizacionGuia: new Date().toISOString()
         };
@@ -24346,18 +24424,22 @@ window.guardarSoloTramoInternacional = async function() {
         if (window.pedidosDBLocal && window.pedidosDBLocal[docId]) {
             Object.assign(window.pedidosDBLocal[docId], upd);
         }
-        await window.sincronizarPedidoTrackingPublico(docId, window.pedidosDBLocal[docId] || { ...pedOriginal, ...upd });
+        if (window._pedidosTodosCache) {
+            const idxCache = window._pedidosTodosCache.findIndex(p => p.id === docId);
+            if (idxCache !== -1) Object.assign(window._pedidosTodosCache[idxCache], upd);
+        }
+        await window.sincronizarPedidoTrackingPublico(docId, window.pedidosDBLocal?.[docId] || { ...pedOriginal, ...upd });
 
         if (window.cargarPedidos) window.cargarPedidos();
 
         const linkCliente = `https://www.fybparts.com/rastreo.html?pedido=${encodeURIComponent(docId)}`;
-        window.cerrarModalAclaracionGuia();
+        if (window.cerrarModalAclaracionGuia) window.cerrarModalAclaracionGuia();
 
         if (typeof Swal !== 'undefined') {
             Swal.fire({
                 icon: 'success',
                 title: '✈️ Tramo Internacional Guardado',
-                html: `<p style="font-size:13px;">El cliente ya puede seguir su importación desde <b>${SecuritySanitizer.escapeHtml(intlData.paisOrigen)}</b> sin ver datos confidenciales en el enlace único:</p><code style="font-size:11px; background:#f1f5f9; padding:6px 8px; border-radius:6px; display:block; margin-top:8px; word-break:break-all;">${linkCliente}</code>`,
+                html: `<p style="font-size:13px;">Se guardaron <b>${intlData.eventos.length} evento(s)</b> sanitizados desde <b>${SecuritySanitizer.escapeHtml(intlData.paisOrigen)}</b> en <code>pedidos/${SecuritySanitizer.escapeHtml(docId)}</code> y se sincronizó <code>tracking_publico/${SecuritySanitizer.escapeHtml(docId)}</code> (guía privada protegida).</p><code style="font-size:11px; background:#f1f5f9; padding:6px 8px; border-radius:6px; display:block; margin-top:8px; word-break:break-all;">${linkCliente}</code>`,
                 confirmButtonText: '🔗 Copiar Link del Cliente',
                 confirmButtonColor: '#0369a1',
                 showCancelButton: true,
@@ -24365,12 +24447,10 @@ window.guardarSoloTramoInternacional = async function() {
             }).then(res => {
                 if (res.isConfirmed && window.copiarTextoSeguro) window.copiarTextoSeguro(linkCliente);
             });
-        } else {
-            alert(`✅ Tramo internacional guardado. Enlace del cliente:\n${linkCliente}`);
         }
     } catch (e) {
         console.error('Error guardando tramo internacional:', e);
-        alert('❌ Error al guardar tramo internacional: ' + e.message);
+        window._avisarTramoIntl('error', 'Error al guardar', 'No se pudo guardar el tramo internacional: ' + (e?.message || e));
     } finally {
         if (btn) { btn.disabled = false; btn.innerHTML = oldTxt; }
     }

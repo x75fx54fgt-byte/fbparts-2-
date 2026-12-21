@@ -512,8 +512,9 @@
 
         function fusionarTramoInternacionalEnDoc(docData, pedidoContexto) {
             if (!docData) return docData;
-            const intlPed = Array.isArray(pedidoContexto?.tramoInternacionalEventos)
-                ? pedidoContexto.tramoInternacionalEventos.map(ev => ({ ...ev, tramo: 'internacional' }))
+            const intlPedRaw = pedidoContexto?.eventosInternacionales || pedidoContexto?.tramoInternacionalEventos;
+            const intlPed = Array.isArray(intlPedRaw)
+                ? intlPedRaw.map(ev => ({ ...ev, tramo: 'internacional' }))
                 : [];
             if (intlPed.length === 0) return docData;
 
@@ -618,11 +619,12 @@
                             if (listaNumeros.length > 0) {
                                 const promesas = listaNumeros.map(num => obtenerDetalleGuiaIndividual(num, pedDoc, mapaItems[num] || null));
                                 resultados = (await Promise.all(promesas)).filter(Boolean);
-                            } else if (Array.isArray(pedDoc.tramoInternacionalEventos) && pedDoc.tramoInternacionalEventos.length > 0) {
+                            } else if (Array.isArray(pedDoc.eventosInternacionales || pedDoc.tramoInternacionalEventos) && (pedDoc.eventosInternacionales || pedDoc.tramoInternacionalEventos).length > 0) {
                                 // Pedido en Tramo Internacional aún sin guía nacional
                                 let docIntl = await obtenerDetalleGuiaIndividual(pedidoIdParam, null, null);
                                 if (!docIntl) {
-                                    const evIntl = pedDoc.tramoInternacionalEventos.map(ev => ({ ...ev, tramo: 'internacional' }));
+                                    const evIntlRaw = pedDoc.eventosInternacionales || pedDoc.tramoInternacionalEventos;
+                                    const evIntl = evIntlRaw.map(ev => ({ ...ev, tramo: 'internacional' }));
                                     const lastEv = evIntl[evIntl.length - 1] || {};
                                     const lastLow = normalizarTextoRastreo(`${lastEv.estatus || ''} ${pedDoc.estado || ''}`);
                                     const enCentro = lastLow.includes('centro logistico') || lastLow.includes('casillero') || lastLow.includes('listo para despacho');
