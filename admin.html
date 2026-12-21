@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
     <script>
-        window.FB_PWA_VERSION = '2026.12.21-v16';
+        window.FB_PWA_VERSION = '2026.12.21-v17';
         window._pwaErroresLog = window._pwaErroresLog || [];
         window.registrarErrorPWA = function(tipo, mensaje, archivo, linea) {
             try {
@@ -179,8 +179,8 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js" crossorigin="anonymous"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js" crossorigin="anonymous"></script>
 
-    <link rel="stylesheet" href="styles.css?v=20261221_v16">
-    <link rel="stylesheet" href="styles-mobile-admin.css?v=20261221_v16">
+    <link rel="stylesheet" href="styles.css?v=20261221_v17">
+    <link rel="stylesheet" href="styles-mobile-admin.css?v=20261221_v17">
 
     <style>
 
@@ -1489,7 +1489,7 @@
                     </button>
                 </div>
                 <div id="sidebar-pwa-version-box" class="text-center text-[10px] text-gray-400 font-mono">
-                    PWA v<span id="sidebar-pwa-version">2026.12.21-v16</span>
+                    PWA v<span id="sidebar-pwa-version">2026.12.21-v17</span>
                 </div>
             </div>
         </aside>
@@ -2129,11 +2129,19 @@
                                     <select id="ped-zona-tarifa" class="select-zona-tarifa-dinamico" onchange="window.aplicarZonaTarifaForm('ped')" style="padding: 8px; border: 1px solid #ccc; border-radius: 4px; font-size: 12px; background: white;">
                                         <option value="">-- Zona / Tarifario --</option>
                                     </select>
-                                    <input type="number" step="0.01" min="0" id="ped-tarifa-mot" placeholder="Tarifa ($)" style="padding: 8px; border: 1px solid #28a745; border-radius: 4px; font-size: 13px; font-weight: bold; background: #fff;">
+                                    <input type="number" step="0.50" min="0" id="ped-tarifa-mot" value="6.00" placeholder="6.00" oninput="window.sincronizarBotonesTarifaDinamica('ped')" style="padding: 8px; border: 1px solid #28a745; border-radius: 4px; font-size: 13px; font-weight: bold; background: #fff;">
+                                </div>
+                                <div id="ped-quick-tarifas" style="display:flex; flex-wrap:wrap; gap:6px; margin-top:8px;">
+                                    <button type="button" data-monto="6" onclick="window.seleccionarTarifaRapida('ped', 6)" class="btn-tarifa-rapida" style="padding:5px 10px; border-radius:999px; font-size:12px; font-weight:800; border:1.5px solid #385723; background:#385723; color:#fff; cursor:pointer;">$6</button>
+                                    <button type="button" data-monto="7" onclick="window.seleccionarTarifaRapida('ped', 7)" class="btn-tarifa-rapida" style="padding:5px 10px; border-radius:999px; font-size:12px; font-weight:700; border:1px solid #cbd5e1; background:#fff; color:#1e293b; cursor:pointer;">$7</button>
+                                    <button type="button" data-monto="8" onclick="window.seleccionarTarifaRapida('ped', 8)" class="btn-tarifa-rapida" style="padding:5px 10px; border-radius:999px; font-size:12px; font-weight:700; border:1px solid #cbd5e1; background:#fff; color:#1e293b; cursor:pointer;">$8</button>
+                                    <button type="button" data-monto="10" onclick="window.seleccionarTarifaRapida('ped', 10)" class="btn-tarifa-rapida" style="padding:5px 10px; border-radius:999px; font-size:12px; font-weight:700; border:1px solid #cbd5e1; background:#fff; color:#1e293b; cursor:pointer;">$10</button>
+                                    <button type="button" data-monto="12" onclick="window.seleccionarTarifaRapida('ped', 12)" class="btn-tarifa-rapida" style="padding:5px 10px; border-radius:999px; font-size:12px; font-weight:700; border:1px solid #cbd5e1; background:#fff; color:#1e293b; cursor:pointer;">$12</button>
+                                    <button type="button" data-monto="15" onclick="window.seleccionarTarifaRapida('ped', 15)" class="btn-tarifa-rapida" style="padding:5px 10px; border-radius:999px; font-size:12px; font-weight:700; border:1px solid #cbd5e1; background:#fff; color:#1e293b; cursor:pointer;">$15</button>
                                 </div>
                                 <div style="display: flex; flex-wrap: wrap; gap: 10px; margin-top: 8px; align-items: center; font-size: 11px;">
                                     <label style="display:inline-flex; align-items:center; gap:4px; cursor:pointer; font-weight:600; color:#166534;">
-                                        <input type="checkbox" id="ped-parada-extra" onchange="window.toggleParadaExtraForm('ped')"> + Parada adicional (+$1.50)
+                                        <input type="checkbox" id="ped-parada-extra" onchange="window.toggleParadaExtraForm('ped')"> + Parada adicional (+$2.50)
                                     </label>
                                     <label style="display:inline-flex; align-items:center; gap:4px; cursor:pointer; font-weight:600; color:#92400e;">
                                         <input type="checkbox" id="ped-cobrar-efectivo" onchange="window.toggleOpcionesCobroFleteForm('ped')"> Cobrar efectivo al cliente
@@ -3557,10 +3565,10 @@
                             </div>
                         </div>
 
-                        <div class="form-group" style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 8px;">
+                        <div class="form-group" style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 6px;">
                             <div>
                                 <label style="color:#166534; font-weight:bold;">Tarifa Motorizado (USD)</label>
-                                <input type="number" id="ruta-tarifa-motorizado" placeholder="Ej: 4.00" step="0.01" min="0" style="font-size: 13px; font-weight: bold; background: #e2f0d9; border: 1.5px solid #385723; color: #166534;">
+                                <input type="number" id="ruta-tarifa-motorizado" value="6.00" placeholder="6.00" step="0.50" min="0" oninput="window.sincronizarBotonesTarifaDinamica('ruta')" style="font-size: 14px; font-weight: bold; background: #e2f0d9; border: 1.5px solid #385723; color: #166534;">
                             </div>
                             <div>
                                 <label>Efectivo en Paradas ($)</label>
@@ -3568,9 +3576,22 @@
                             </div>
                         </div>
 
+                        <!-- Botones rápidos de tarifa dinámica ($6 a $15) -->
+                        <div style="margin-bottom: 10px;">
+                            <div style="font-size:10.5px; color:#475569; font-weight:700; margin-bottom:5px;">⚡ Tarifa rápida acordada (mín. $6.00 – máx. habitual $15.00):</div>
+                            <div id="ruta-quick-tarifas" style="display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px;">
+                                <button type="button" data-monto="6" onclick="window.seleccionarTarifaRapida('ruta', 6)" class="btn-tarifa-rapida" style="min-height:36px; border-radius:8px; font-size:13px; font-weight:800; border:1.5px solid #385723; background:#385723; color:#fff; cursor:pointer; touch-action:manipulation;">$6</button>
+                                <button type="button" data-monto="7" onclick="window.seleccionarTarifaRapida('ruta', 7)" class="btn-tarifa-rapida" style="min-height:36px; border-radius:8px; font-size:13px; font-weight:700; border:1px solid #cbd5e1; background:#fff; color:#1e293b; cursor:pointer; touch-action:manipulation;">$7</button>
+                                <button type="button" data-monto="8" onclick="window.seleccionarTarifaRapida('ruta', 8)" class="btn-tarifa-rapida" style="min-height:36px; border-radius:8px; font-size:13px; font-weight:700; border:1px solid #cbd5e1; background:#fff; color:#1e293b; cursor:pointer; touch-action:manipulation;">$8</button>
+                                <button type="button" data-monto="10" onclick="window.seleccionarTarifaRapida('ruta', 10)" class="btn-tarifa-rapida" style="min-height:36px; border-radius:8px; font-size:13px; font-weight:700; border:1px solid #cbd5e1; background:#fff; color:#1e293b; cursor:pointer; touch-action:manipulation;">$10</button>
+                                <button type="button" data-monto="12" onclick="window.seleccionarTarifaRapida('ruta', 12)" class="btn-tarifa-rapida" style="min-height:36px; border-radius:8px; font-size:13px; font-weight:700; border:1px solid #cbd5e1; background:#fff; color:#1e293b; cursor:pointer; touch-action:manipulation;">$12</button>
+                                <button type="button" data-monto="15" onclick="window.seleccionarTarifaRapida('ruta', 15)" class="btn-tarifa-rapida" style="min-height:36px; border-radius:8px; font-size:13px; font-weight:700; border:1px solid #cbd5e1; background:#fff; color:#1e293b; cursor:pointer; touch-action:manipulation;">$15</button>
+                            </div>
+                        </div>
+
                         <div style="display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; font-size: 11.5px; background:#f8fafc; padding:10px; border-radius:8px; border:1px solid #e2e8f0;">
                             <label style="display:inline-flex; align-items:center; gap:6px; cursor:pointer; font-weight:600; color:#166534;">
-                                <input type="checkbox" id="ruta-parada-extra" onchange="window.toggleParadaExtraForm('ruta')"> + Parada adicional en misma ruta (+$1.50)
+                                <input type="checkbox" id="ruta-parada-extra" onchange="window.toggleParadaExtraForm('ruta')"> + Parada adicional en misma ruta (+$2.50)
                             </label>
                             <div style="display:flex; flex-wrap:wrap; align-items:center; gap:6px;">
                                 <label style="display:inline-flex; align-items:center; gap:6px; cursor:pointer; font-weight:700; color:#92400e;">
@@ -4878,11 +4899,19 @@
                     <select id="edit-pedido-zona-tarifa" class="select-zona-tarifa-dinamico" onchange="window.aplicarZonaTarifaForm('edit')" style="padding: 8px; border: 1px solid #ccc; border-radius: 4px; font-size: 12px; background: white;">
                         <option value="">-- Zona / Tarifario --</option>
                     </select>
-                    <input type="number" step="0.01" min="0" id="edit-pedido-tarifa" placeholder="Tarifa ($)" style="padding: 8px; border: 1px solid #28a745; border-radius: 4px; font-size: 13px; font-weight:bold;">
+                    <input type="number" step="0.50" min="0" id="edit-pedido-tarifa" placeholder="6.00" oninput="window.sincronizarBotonesTarifaDinamica('edit')" style="padding: 8px; border: 1px solid #28a745; border-radius: 4px; font-size: 13px; font-weight:bold;">
+                </div>
+                <div id="edit-quick-tarifas" style="display:flex; flex-wrap:wrap; gap:6px; margin-top:8px;">
+                    <button type="button" data-monto="6" onclick="window.seleccionarTarifaRapida('edit', 6)" class="btn-tarifa-rapida" style="padding:4px 9px; border-radius:999px; font-size:11.5px; font-weight:700; border:1px solid #cbd5e1; background:#fff; color:#1e293b; cursor:pointer;">$6</button>
+                    <button type="button" data-monto="7" onclick="window.seleccionarTarifaRapida('edit', 7)" class="btn-tarifa-rapida" style="padding:4px 9px; border-radius:999px; font-size:11.5px; font-weight:700; border:1px solid #cbd5e1; background:#fff; color:#1e293b; cursor:pointer;">$7</button>
+                    <button type="button" data-monto="8" onclick="window.seleccionarTarifaRapida('edit', 8)" class="btn-tarifa-rapida" style="padding:4px 9px; border-radius:999px; font-size:11.5px; font-weight:700; border:1px solid #cbd5e1; background:#fff; color:#1e293b; cursor:pointer;">$8</button>
+                    <button type="button" data-monto="10" onclick="window.seleccionarTarifaRapida('edit', 10)" class="btn-tarifa-rapida" style="padding:4px 9px; border-radius:999px; font-size:11.5px; font-weight:700; border:1px solid #cbd5e1; background:#fff; color:#1e293b; cursor:pointer;">$10</button>
+                    <button type="button" data-monto="12" onclick="window.seleccionarTarifaRapida('edit', 12)" class="btn-tarifa-rapida" style="padding:4px 9px; border-radius:999px; font-size:11.5px; font-weight:700; border:1px solid #cbd5e1; background:#fff; color:#1e293b; cursor:pointer;">$12</button>
+                    <button type="button" data-monto="15" onclick="window.seleccionarTarifaRapida('edit', 15)" class="btn-tarifa-rapida" style="padding:4px 9px; border-radius:999px; font-size:11.5px; font-weight:700; border:1px solid #cbd5e1; background:#fff; color:#1e293b; cursor:pointer;">$15</button>
                 </div>
                 <div style="display: flex; flex-wrap: wrap; gap: 10px; margin-top: 8px; align-items: center; font-size: 11px;">
                     <label style="display:inline-flex; align-items:center; gap:4px; cursor:pointer; font-weight:600; color:#166534;">
-                        <input type="checkbox" id="edit-pedido-parada-extra" onchange="window.toggleParadaExtraForm('edit')"> + Parada adicional (+$1.50)
+                        <input type="checkbox" id="edit-pedido-parada-extra" onchange="window.toggleParadaExtraForm('edit')"> + Parada adicional (+$2.50)
                     </label>
                     <label style="display:inline-flex; align-items:center; gap:4px; cursor:pointer; font-weight:600; color:#92400e;">
                         <input type="checkbox" id="edit-pedido-cobrar-efectivo" onchange="window.toggleOpcionesCobroFleteForm('edit')"> Cobrar efectivo al cliente
@@ -5121,7 +5150,7 @@
                     </div>
                     <div>
                         <label style="font-size:11px; font-weight:bold;">Tarifa Base ($)</label>
-                        <input type="number" step="0.01" min="0" id="mot-crud-tarifa" placeholder="Ej: 3.50" style="width:100%; padding:7px; border:1px solid #ccc; border-radius:5px; font-size:13px;">
+                        <input type="number" step="0.50" min="0" id="mot-crud-tarifa" value="6.00" placeholder="6.00" style="width:100%; padding:7px; border:1px solid #ccc; border-radius:5px; font-size:13px;">
                     </div>
                 </div>
                 <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap:10px; margin-bottom:10px;">
@@ -5155,9 +5184,14 @@
     <!-- 🗺️ MODAL: TARIFARIO RÁPIDO DE ZONAS -->
     <div id="modal-tarifario-zonas" class="modal-overlay">
         <div class="modal-content" style="max-width: 680px; width: 95%;">
-            <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:2px solid #0e7490; padding-bottom:10px; margin-bottom:14px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:2px solid #0e7490; padding-bottom:10px; margin-bottom:14px; flex-wrap:wrap; gap:8px;">
                 <h3 style="margin:0; color:#0e7490;"><i class="fas fa-map-signs"></i> Tarifario Rápido de Zonas y Diligencias</h3>
-                <button type="button" onclick="document.getElementById('modal-tarifario-zonas').style.display='none';" style="background:#f1f5f9; border:none; width:32px; height:32px; border-radius:50%; cursor:pointer; font-size:16px;">&times;</button>
+                <div style="display:flex; align-items:center; gap:8px;">
+                    <button type="button" onclick="window.restaurarTarifarioEscalaReal(false)" style="background:#f0fdf4; color:#166534; border:1px solid #86efac; padding:6px 10px; border-radius:6px; font-size:11px; font-weight:700; cursor:pointer;">
+                        🔄 Restaurar tarifas $6–$15
+                    </button>
+                    <button type="button" onclick="document.getElementById('modal-tarifario-zonas').style.display='none';" style="background:#f1f5f9; border:none; width:32px; height:32px; border-radius:50%; cursor:pointer; font-size:16px;">&times;</button>
+                </div>
             </div>
 
             <form id="form-tarifa-zona" onsubmit="window.guardarZonaTarifaCRUD(event)" style="display:grid; grid-template-columns: 2fr 1fr 1fr auto; gap:8px; align-items:end; background:#f8fafc; padding:10px; border-radius:8px; border:1px solid #cbd5e1; margin-bottom:12px;">
@@ -6533,7 +6567,7 @@
             }
         }, 8000);
     </script>
-    <script type="module" src="admin_logic.js?v=20261221_v16"></script>
+    <script type="module" src="admin_logic.js?v=20261221_v17"></script>
 
 
     <!-- MODAL AUDITORIA INTERNA -->
@@ -7474,7 +7508,7 @@
             </button>
         </div>
         <div style="text-align: center; font-size: 10px; color: #94a3b8; padding: 4px 12px calc(6px + env(safe-area-inset-bottom, 0px)) 12px; font-family: monospace; background: #fafafa;">
-            F&B Parts Admin PWA v2026.12.21-v16
+            F&B Parts Admin PWA v2026.12.21-v17
         </div>
     </div>
 

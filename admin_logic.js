@@ -2333,6 +2333,9 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
                 if (window.toggleOpcionesCobroFleteForm) window.toggleOpcionesCobroFleteForm('ped');
             } else {
                 zonaMot.style.display = 'block';
+                const inTar = document.getElementById('ped-tarifa-mot');
+                if (inTar && (!inTar.value || parseFloat(inTar.value) === 0)) inTar.value = '6.00';
+                if (window.sincronizarBotonesTarifaDinamica) window.sincronizarBotonesTarifaDinamica('ped');
             }
         };
 
@@ -5322,7 +5325,8 @@ REGLAS CRÍTICAS:
             document.getElementById('edit-pedido-estado').value = ped.estado || 'Pendiente';
             
             document.getElementById('edit-pedido-motorizado').value = ped.motorizado || '';
-            document.getElementById('edit-pedido-tarifa').value = ped.tarifaMotorizado || '';
+            document.getElementById('edit-pedido-tarifa').value = (ped.tarifaMotorizado && parseFloat(ped.tarifaMotorizado) > 0) ? parseFloat(ped.tarifaMotorizado).toFixed(2) : '6.00';
+            if (window.sincronizarBotonesTarifaDinamica) window.sincronizarBotonesTarifaDinamica('edit');
             document.getElementById('edit-pedido-ruta').value = ped.rutasMotorizado || '';
             if (document.getElementById('edit-pedido-zona-tarifa')) document.getElementById('edit-pedido-zona-tarifa').value = ped.zonaTarifaId || '';
             if (document.getElementById('edit-pedido-parada-extra')) document.getElementById('edit-pedido-parada-extra').checked = false;
@@ -13155,7 +13159,8 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
             
             // Cargar datos del motorizado si existen
             document.getElementById('edit-pedido-motorizado').value = ped.motorizado || '';
-            document.getElementById('edit-pedido-tarifa').value = ped.tarifaMotorizado || '';
+            document.getElementById('edit-pedido-tarifa').value = (ped.tarifaMotorizado && parseFloat(ped.tarifaMotorizado) > 0) ? parseFloat(ped.tarifaMotorizado).toFixed(2) : '6.00';
+            if (window.sincronizarBotonesTarifaDinamica) window.sincronizarBotonesTarifaDinamica('edit');
             
             window.mostrarOpcionesMotorizado();
             document.getElementById('modal-pedido').style.display = 'flex';
@@ -13470,7 +13475,8 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
             document.getElementById('edit-pedido-estado').value = ped.estado || 'Pendiente';
             
             document.getElementById('edit-pedido-motorizado').value = ped.motorizado || '';
-            document.getElementById('edit-pedido-tarifa').value = ped.tarifaMotorizado || '';
+            document.getElementById('edit-pedido-tarifa').value = (ped.tarifaMotorizado && parseFloat(ped.tarifaMotorizado) > 0) ? parseFloat(ped.tarifaMotorizado).toFixed(2) : '6.00';
+            if (window.sincronizarBotonesTarifaDinamica) window.sincronizarBotonesTarifaDinamica('edit');
             document.getElementById('edit-pedido-ruta').value = ped.rutasMotorizado || '';
             if (document.getElementById('edit-pedido-zona-tarifa')) document.getElementById('edit-pedido-zona-tarifa').value = ped.zonaTarifaId || '';
             if (document.getElementById('edit-pedido-parada-extra')) document.getElementById('edit-pedido-parada-extra').checked = false;
@@ -14195,7 +14201,10 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
             }
             if (ped.tarifaMotorizado && parseFloat(ped.tarifaMotorizado) > 0 && inputTarifaMot) {
                 inputTarifaMot.value = parseFloat(ped.tarifaMotorizado).toFixed(2);
+            } else if (inputTarifaMot && (!inputTarifaMot.value || parseFloat(inputTarifaMot.value) === 0)) {
+                inputTarifaMot.value = '6.00';
             }
+            if (window.sincronizarBotonesTarifaDinamica) window.sincronizarBotonesTarifaDinamica('ruta');
             if (document.getElementById('ruta-cobrar-efectivo')) document.getElementById('ruta-cobrar-efectivo').checked = !!ped.cobrarEfectivoCliente;
             if (document.getElementById('ruta-monto-cobrar')) document.getElementById('ruta-monto-cobrar').value = ped.montoCobrarCliente || '';
             if (document.getElementById('ruta-pagar-flete')) document.getElementById('ruta-pagar-flete').checked = !!ped.pagarFleteOrigen;
@@ -14210,9 +14219,10 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
             window.actualizarListaRutaUI();
             document.getElementById('edit-ruta-id').value = '';
             document.getElementById('ruta-pago').value = '';
-            if (document.getElementById('ruta-tarifa-motorizado')) document.getElementById('ruta-tarifa-motorizado').value = '';
+            if (document.getElementById('ruta-tarifa-motorizado')) document.getElementById('ruta-tarifa-motorizado').value = '6.00';
             if (document.getElementById('ruta-zona-tarifa')) document.getElementById('ruta-zona-tarifa').value = '';
             if (document.getElementById('ruta-parada-extra')) document.getElementById('ruta-parada-extra').checked = false;
+            if (window.sincronizarBotonesTarifaDinamica) window.sincronizarBotonesTarifaDinamica('ruta');
             if (document.getElementById('ruta-cobrar-efectivo')) document.getElementById('ruta-cobrar-efectivo').checked = false;
             if (document.getElementById('ruta-monto-cobrar')) document.getElementById('ruta-monto-cobrar').value = '';
             if (document.getElementById('ruta-moneda-cobrar')) document.getElementById('ruta-moneda-cobrar').value = 'USD';
@@ -14299,7 +14309,7 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
 
             const tarifaMotInput = SecuritySanitizer.sanitizeAmount(document.getElementById('ruta-tarifa-motorizado')?.value);
             const pagoParadasTotal = SecuritySanitizer.sanitizeAmount(document.getElementById('ruta-pago')?.value);
-            const tarifaFinalMotorizado = tarifaMotInput > 0 ? tarifaMotInput : pagoParadasTotal;
+            const tarifaFinalMotorizado = tarifaMotInput > 0 ? tarifaMotInput : (pagoParadasTotal > 0 ? pagoParadasTotal : 6.00);
 
             const elZonaRuta = document.getElementById('ruta-zona-tarifa');
             const zonaTarifaId = elZonaRuta ? elZonaRuta.value : '';
@@ -22286,14 +22296,42 @@ window.poblarSelectoresMotorizadosYZonas = function() {
     });
 };
 
+window.ESCALA_TARIFAS_REALES = [
+    { nombre: 'Tarifa Mínima / Corta / Agencia MRW-Tealca', zona: 'Mínima / Agencia', tarifa: 6.00, tipo: 'Zona', esAdicional: false, orden: 1, activo: true },
+    { nombre: 'Caracas Zona Media / Este - Oeste', zona: 'Caracas Media', tarifa: 8.00, tipo: 'Zona', esAdicional: false, orden: 2, activo: true },
+    { nombre: 'Zona Extendida / Baruta - El Hatillo', zona: 'Extendida', tarifa: 10.00, tipo: 'Zona', esAdicional: false, orden: 3, activo: true },
+    { nombre: 'Pieza Voluminosa / Parachoques / Ruta Larga', zona: 'Voluminosa / Larga', tarifa: 12.00, tipo: 'Zona', esAdicional: false, orden: 4, activo: true },
+    { nombre: 'Tarifa Máxima / Guarenas - Guatire - La Guaira', zona: 'Máxima / Foránea', tarifa: 15.00, tipo: 'Zona', esAdicional: false, orden: 5, activo: true },
+    { nombre: 'Parada adicional en misma ruta', zona: 'Extra', tarifa: 2.50, tipo: 'Extra', esAdicional: true, orden: 6, activo: true }
+];
+
+window.restaurarTarifarioEscalaReal = async function(silencioso = false) {
+    if (!silencioso && !confirm('¿Restaurar las zonas del tarifario a la escala $6.00 – $15.00 (y parada adicional +$2.50)?')) return;
+    try {
+        const snapActual = await getDocs(collection(db, 'tarifario_zonas'));
+        await Promise.all(snapActual.docs.map(d => deleteDoc(d.ref)));
+        for (const dz of window.ESCALA_TARIFAS_REALES) {
+            await addDoc(collection(db, 'tarifario_zonas'), dz);
+        }
+        if (!silencioso) {
+            await window.cargarMotorizadosYTarifario();
+            window.renderizarListaZonasCRUD();
+            alert('✅ Tarifario actualizado a la escala $6.00 – $15.00.');
+        }
+    } catch (e) {
+        console.error('Error restaurando tarifario:', e);
+        if (!silencioso) alert('Error restaurando tarifario: ' + e.message);
+    }
+};
+
 window.cargarMotorizadosYTarifario = async function() {
     try {
         // 1. Motorizados
         const snapMot = await getDocs(collection(db, 'motorizados'));
         if (snapMot.empty && auth.currentUser) {
             const defaultsMot = [
-                { nombre: 'Jhon', telefono: '', tipo: 'Fijo', tarifaBase: 3, placa: '', color: '#1d6fa5', tokenAcceso: window.generarTokenMotorizado('Jhon'), activo: true, notas: 'Coord. Logística' },
-                { nombre: 'Bryan', telefono: '584120161036', tipo: 'Fijo', tarifaBase: 3, placa: '', color: '#28a745', tokenAcceso: window.generarTokenMotorizado('Bryan'), activo: true, notas: 'Ventas / Despacho' }
+                { nombre: 'Jhon', telefono: '', tipo: 'Fijo', tarifaBase: 6, placa: '', color: '#1d6fa5', tokenAcceso: window.generarTokenMotorizado('Jhon'), activo: true, notas: 'Coord. Logística' },
+                { nombre: 'Bryan', telefono: '584120161036', tipo: 'Fijo', tarifaBase: 6, placa: '', color: '#28a745', tokenAcceso: window.generarTokenMotorizado('Bryan'), activo: true, notas: 'Ventas / Despacho' }
             ];
             for (const dm of defaultsMot) {
                 await addDoc(collection(db, 'motorizados'), dm);
@@ -22321,21 +22359,19 @@ window.cargarMotorizadosYTarifario = async function() {
             } catch (ePriv) { console.warn('Aviso motorizados_privado:', ePriv); }
         }
 
-        // 2. Tarifario de Zonas
+        // 2. Tarifario de Zonas (escala real $6.00 – $15.00 + migración única desde seed antiguo $3/$4)
         const snapZonas = await getDocs(collection(db, 'tarifario_zonas'));
-        if (snapZonas.empty && auth.currentUser) {
-            const defaultsZonas = [
-                { nombre: 'Caracas Centro', zona: 'Caracas Centro', tarifa: 3.00, tipo: 'Zona', esAdicional: false, orden: 1, activo: true },
-                { nombre: 'Este / Chacao / Altamira', zona: 'Este', tarifa: 4.00, tipo: 'Zona', esAdicional: false, orden: 2, activo: true },
-                { nombre: 'Oeste / Catia', zona: 'Oeste', tarifa: 4.00, tipo: 'Zona', esAdicional: false, orden: 3, activo: true },
-                { nombre: 'Baruta / El Hatillo', zona: 'Baruta/Hatillo', tarifa: 5.00, tipo: 'Zona', esAdicional: false, orden: 4, activo: true },
-                { nombre: 'Guarenas / Guatire', zona: 'Guarenas/Guatire', tarifa: 8.00, tipo: 'Zona', esAdicional: false, orden: 5, activo: true },
-                { nombre: 'Despacho en agencia MRW / Tealca / Zoom', zona: 'Agencias', tarifa: 3.00, tipo: 'Agencia', esAdicional: false, orden: 6, activo: true },
-                { nombre: 'Parada adicional en misma ruta', zona: 'Extra', tarifa: 1.50, tipo: 'Extra', esAdicional: true, orden: 7, activo: true }
-            ];
-            for (const dz of defaultsZonas) {
-                await addDoc(collection(db, 'tarifario_zonas'), dz);
+        let necesitaSeed = snapZonas.empty;
+        if (!necesitaSeed && auth.currentUser) {
+            const viejasNombres = new Set(['Caracas Centro', 'Este / Chacao / Altamira', 'Oeste / Catia', 'Baruta / El Hatillo', 'Guarenas / Guatire', 'Despacho en agencia MRW / Tealca / Zoom', 'Parada adicional en misma ruta']);
+            const docsZ = snapZonas.docs.map(d => d.data());
+            const sonTodasViejasSinEditar = docsZ.length === 7 && docsZ.every(z => viejasNombres.has(z.nombre) && Number(z.tarifa) <= 8);
+            if (sonTodasViejasSinEditar) {
+                necesitaSeed = true;
             }
+        }
+        if (necesitaSeed && auth.currentUser) {
+            await window.restaurarTarifarioEscalaReal(true);
         }
         const snapZonas2 = await getDocs(collection(db, 'tarifario_zonas'));
         window.tarifarioZonasLocal = [];
@@ -22343,15 +22379,46 @@ window.cargarMotorizadosYTarifario = async function() {
         window.tarifarioZonasLocal.sort((a, b) => (a.orden || 99) - (b.orden || 99));
 
         window.poblarSelectoresMotorizadosYZonas();
+        window.sincronizarBotonesTarifaDinamica('ruta');
+        window.sincronizarBotonesTarifaDinamica('ped');
+        window.sincronizarBotonesTarifaDinamica('edit');
     } catch (e) {
         console.error('Error cargando motorizados y tarifario:', e);
     }
 };
 
 window.obtenerIdsFormMoto = function(prefix) {
-    if (prefix === 'ped') return { mot: 'ped-motorizado', zona: 'ped-zona-tarifa', tarifa: 'ped-tarifa-mot', extra: 'ped-parada-extra', cobrar: 'ped-cobrar-efectivo', montoCobrar: 'ped-monto-cobrar', flete: 'ped-pagar-flete', montoFlete: 'ped-monto-flete', alertaFlete: 'alerta-flete-ped' };
-    if (prefix === 'edit') return { mot: 'edit-pedido-motorizado', zona: 'edit-pedido-zona-tarifa', tarifa: 'edit-pedido-tarifa', extra: 'edit-pedido-parada-extra', cobrar: 'edit-pedido-cobrar-efectivo', montoCobrar: 'edit-pedido-monto-cobrar', flete: 'edit-pedido-pagar-flete', montoFlete: 'edit-pedido-monto-flete', alertaFlete: 'alerta-flete-edit' };
-    return { mot: 'ruta-chofer', zona: 'ruta-zona-tarifa', tarifa: 'ruta-tarifa-motorizado', extra: 'ruta-parada-extra', cobrar: 'ruta-cobrar-efectivo', montoCobrar: 'ruta-monto-cobrar', flete: 'ruta-pagar-flete', montoFlete: 'ruta-monto-flete', alertaFlete: 'alerta-flete-ruta' };
+    if (prefix === 'ped') return { mot: 'ped-motorizado', zona: 'ped-zona-tarifa', tarifa: 'ped-tarifa-mot', quick: 'ped-quick-tarifas', extra: 'ped-parada-extra', cobrar: 'ped-cobrar-efectivo', montoCobrar: 'ped-monto-cobrar', flete: 'ped-pagar-flete', montoFlete: 'ped-monto-flete', alertaFlete: 'alerta-flete-ped' };
+    if (prefix === 'edit') return { mot: 'edit-pedido-motorizado', zona: 'edit-pedido-zona-tarifa', tarifa: 'edit-pedido-tarifa', quick: 'edit-quick-tarifas', extra: 'edit-pedido-parada-extra', cobrar: 'edit-pedido-cobrar-efectivo', montoCobrar: 'edit-pedido-monto-cobrar', flete: 'edit-pedido-pagar-flete', montoFlete: 'edit-pedido-monto-flete', alertaFlete: 'alerta-flete-edit' };
+    return { mot: 'ruta-chofer', zona: 'ruta-zona-tarifa', tarifa: 'ruta-tarifa-motorizado', quick: 'ruta-quick-tarifas', extra: 'ruta-parada-extra', cobrar: 'ruta-cobrar-efectivo', montoCobrar: 'ruta-monto-cobrar', flete: 'ruta-pagar-flete', montoFlete: 'ruta-monto-flete', alertaFlete: 'alerta-flete-ruta' };
+};
+
+window.sincronizarBotonesTarifaDinamica = function(prefix) {
+    const ids = window.obtenerIdsFormMoto(prefix);
+    const inputTarifa = document.getElementById(ids.tarifa);
+    const contQuick = document.getElementById(ids.quick);
+    if (!inputTarifa || !contQuick) return;
+    const val = parseFloat(inputTarifa.value);
+    contQuick.querySelectorAll('.btn-tarifa-rapida').forEach(btn => {
+        const monto = parseFloat(btn.getAttribute('data-monto'));
+        const activo = !isNaN(val) && Math.abs(val - monto) < 0.01;
+        btn.style.background = activo ? '#385723' : '#ffffff';
+        btn.style.color = activo ? '#ffffff' : '#1e293b';
+        btn.style.borderColor = activo ? '#385723' : '#cbd5e1';
+        btn.style.borderWidth = activo ? '1.5px' : '1px';
+        btn.style.fontWeight = activo ? '800' : '700';
+    });
+};
+
+window.seleccionarTarifaRapida = function(prefix, montoBase) {
+    const ids = window.obtenerIdsFormMoto(prefix);
+    const inputTarifa = document.getElementById(ids.tarifa);
+    const chkExtra = document.getElementById(ids.extra);
+    if (!inputTarifa) return;
+    const extraObj = window.tarifarioZonasLocal.find(x => x.esAdicional || x.tipo === 'Extra');
+    const montoExtra = (chkExtra && chkExtra.checked) ? (parseFloat(extraObj?.tarifa) || 2.50) : 0;
+    inputTarifa.value = (Number(montoBase) + montoExtra).toFixed(2);
+    window.sincronizarBotonesTarifaDinamica(prefix);
 };
 
 window.alCambiarMotorizadoForm = function(prefix) {
@@ -22360,9 +22427,14 @@ window.alCambiarMotorizadoForm = function(prefix) {
     const mot = window.obtenerMotorizadoPorNombre(nombre);
     const inputTarifa = document.getElementById(ids.tarifa);
     const selZona = document.getElementById(ids.zona);
-    if (mot && inputTarifa && (!selZona || !selZona.value) && (!inputTarifa.value || parseFloat(inputTarifa.value) === 0)) {
-        if (parseFloat(mot.tarifaBase) > 0) inputTarifa.value = parseFloat(mot.tarifaBase).toFixed(2);
+    if (mot && inputTarifa && (!selZona || !selZona.value)) {
+        const actual = parseFloat(inputTarifa.value) || 0;
+        const base = parseFloat(mot.tarifaBase) || 6.00;
+        if (actual === 0 || Math.abs(actual - 6) < 0.01) {
+            inputTarifa.value = (base > 0 ? base : 6.00).toFixed(2);
+        }
     }
+    window.sincronizarBotonesTarifaDinamica(prefix);
 };
 
 window.aplicarZonaTarifaForm = function(prefix) {
@@ -22374,8 +22446,9 @@ window.aplicarZonaTarifaForm = function(prefix) {
     const z = window.tarifarioZonasLocal.find(x => x.id === selZona.value);
     if (!z) return;
     const extraObj = window.tarifarioZonasLocal.find(x => x.esAdicional || x.tipo === 'Extra');
-    const montoExtra = (chkExtra && chkExtra.checked) ? (parseFloat(extraObj?.tarifa) || 1.50) : 0;
+    const montoExtra = (chkExtra && chkExtra.checked) ? (parseFloat(extraObj?.tarifa) || 2.50) : 0;
     inputTarifa.value = (parseFloat(z.tarifa || 0) + montoExtra).toFixed(2);
+    window.sincronizarBotonesTarifaDinamica(prefix);
 };
 
 window.toggleParadaExtraForm = function(prefix) {
@@ -22384,9 +22457,10 @@ window.toggleParadaExtraForm = function(prefix) {
     const inputTarifa = document.getElementById(ids.tarifa);
     if (!chkExtra || !inputTarifa) return;
     const extraObj = window.tarifarioZonasLocal.find(x => x.esAdicional || x.tipo === 'Extra');
-    const montoExtra = parseFloat(extraObj?.tarifa) || 1.50;
-    const actual = parseFloat(inputTarifa.value) || 0;
+    const montoExtra = parseFloat(extraObj?.tarifa) || 2.50;
+    const actual = parseFloat(inputTarifa.value) || 6.00;
     inputTarifa.value = Math.max(0, chkExtra.checked ? (actual + montoExtra) : (actual - montoExtra)).toFixed(2);
+    window.sincronizarBotonesTarifaDinamica(prefix);
 };
 
 window.toggleOpcionesCobroFleteForm = function(prefix) {
@@ -22415,7 +22489,7 @@ window.limpiarFormMotorizado = function() {
     document.getElementById('mot-crud-nombre').value = '';
     document.getElementById('mot-crud-telefono').value = '';
     document.getElementById('mot-crud-tipo').value = 'Externo';
-    document.getElementById('mot-crud-tarifa').value = '';
+    document.getElementById('mot-crud-tarifa').value = '6.00';
     document.getElementById('mot-crud-pm-banco').value = '';
     document.getElementById('mot-crud-pm-cedula').value = '';
     document.getElementById('mot-crud-pm-tlf').value = '';
@@ -22430,7 +22504,7 @@ window.editarMotorizadoCRUD = function(id) {
     document.getElementById('mot-crud-nombre').value = m.nombre || '';
     document.getElementById('mot-crud-telefono').value = m.telefono || '';
     document.getElementById('mot-crud-tipo').value = m.tipo || 'Externo';
-    document.getElementById('mot-crud-tarifa').value = m.tarifaBase || '';
+    document.getElementById('mot-crud-tarifa').value = (m.tarifaBase && Number(m.tarifaBase) > 0) ? Number(m.tarifaBase).toFixed(2) : '6.00';
     document.getElementById('mot-crud-pm-banco').value = priv.banco || '';
     document.getElementById('mot-crud-pm-cedula').value = priv.cedula || '';
     document.getElementById('mot-crud-pm-tlf').value = priv.telefono || '';
@@ -22444,12 +22518,14 @@ window.guardarMotorizadoCRUD = async function(e) {
     if (!nombre) return;
     const existente = id ? window.motorizadosDirectorio.find(x => x.id === id) : null;
     const tokenAcceso = (existente && existente.tokenAcceso) ? existente.tokenAcceso : window.generarTokenMotorizado(nombre);
+    const tarifaRaw = document.getElementById('mot-crud-tarifa').value;
+    const tarifaBase = (tarifaRaw === '' || parseFloat(tarifaRaw) <= 0) ? 6.00 : SecuritySanitizer.sanitizeAmount(tarifaRaw);
 
     const payloadPublico = {
         nombre,
         telefono: SecuritySanitizer.cleanPhone(document.getElementById('mot-crud-telefono').value),
         tipo: SecuritySanitizer.cleanText(document.getElementById('mot-crud-tipo').value, 30) || 'Externo',
-        tarifaBase: SecuritySanitizer.sanitizeAmount(document.getElementById('mot-crud-tarifa').value),
+        tarifaBase,
         placa: SecuritySanitizer.cleanText(document.getElementById('mot-crud-placa').value, 25),
         tokenAcceso,
         activo: existente ? (existente.activo !== false) : true
@@ -23151,7 +23227,7 @@ window.abrirLiquidacionMotorizados = async function(recargarBD = true, preselecc
             fotoEntregaUrl: p.fotoEntregaUrl || '',
             sinGps: !!p.sinGps,
             tieneGps: !!(p.gpsEntrega && p.gpsEntrega.lat),
-            tarifa: parseFloat(p.tarifaMotorizado) || 0,
+            tarifa: parseFloat(p.tarifaMotorizadoUSD || p.tarifaMotorizado) || 0,
             reembolso: parseFloat(p.reembolsoMotorizado) || 0,
             efectivo: parseFloat(p.efectivoCobradoMotorizado) || 0
         });
@@ -23192,7 +23268,7 @@ window.abrirLiquidacionMotorizados = async function(recargarBD = true, preselecc
                 fotoEntregaUrl: f.fotoEntregaUrl || '',
                 sinGps: !!f.sinGps,
                 tieneGps: !!(f.gpsEntrega && f.gpsEntrega.lat),
-                tarifa: parseFloat(f.tarifaMotorizado || f.rutaPagoTotal) || arr.reduce((a, b) => a + (parseFloat(b.pagoDinero) || 0), 0),
+                tarifa: parseFloat(f.tarifaMotorizadoUSD || f.tarifaMotorizado || f.rutaPagoTotal) || arr.reduce((a, b) => a + (parseFloat(b.pagoDinero) || 0), 0),
                 reembolso: parseFloat(f.reembolsoMotorizado) || 0,
                 efectivo: parseFloat(f.efectivoCobradoMotorizado) || 0
             });
@@ -23475,6 +23551,7 @@ window.registrarLiquidacionMotorizado = async function(nombreChofer) {
                 liquidacionId: docLiqRef.id,
                 pagoMotorizadoEstatus: 'Pagado',
                 tarifaMotorizado: item.tarifa,
+                tarifaMotorizadoUSD: item.tarifa,
                 reembolsoMotorizado: item.reembolso,
                 efectivoCobradoMotorizado: item.efectivo
             };
