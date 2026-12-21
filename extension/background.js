@@ -341,9 +341,42 @@ async function sincronizarTrackingPublico({ codigoGuia, pedido, carrier, normali
             estadoClave = 'en_transito';
         }
 
-        const movimientos = (datosEstructurados?.historialMovimientos && datosEstructurados.historialMovimientos.length > 0)
+        const movimientosCrudos = (datosEstructurados?.historialMovimientos && datosEstructurados.historialMovimientos.length > 0)
             ? datosEstructurados.historialMovimientos
             : (normalizado?.historialMovimientos || []);
+
+        const movimientosNacionales = movimientosCrudos.map(m => ({
+            ...m,
+            tramo: m.tramo || 'nacional'
+        }));
+
+        // Preservar cualquier evento previo de Tramo Internacional (tanto en tracking_publico como en pedido)
+        let eventosInternacionales = Array.isArray(pedido?.tramoInternacionalEventos)
+            ? pedido.tramoInternacionalEventos.map(m => ({ ...m, tramo: 'internacional' }))
+            : [];
+
+        try {
+            const respPrev = await fetch(url);
+            if (respPrev.ok) {
+                const docPrev = parseFirestoreDoc(await respPrev.json());
+                const intlPrev = Array.isArray(docPrev?.historialMovimientos)
+                    ? docPrev.historialMovimientos.filter(m => m && m.tramo === 'internacional')
+                    : [];
+                if (intlPrev.length > 0 && eventosInternacionales.length === 0) {
+                    eventosInternacionales = intlPrev;
+                }
+            }
+        } catch (ePrev) {}
+
+        const vistosMov = new Set();
+        const movimientos = [];
+        [...movimientosNacionales, ...eventosInternacionales].forEach(ev => {
+            const key = `${ev.tramo || 'nacional'}|${String(ev.fecha || '').toUpperCase()}|${String(ev.estatus || '').toUpperCase()}`;
+            if (!vistosMov.has(key)) {
+                vistosMov.add(key);
+                movimientos.push(ev);
+            }
+        });
 
         const docPublico = {
             codigoGuia: String(codigoGuia).trim(),
@@ -352,6 +385,7 @@ async function sincronizarTrackingPublico({ codigoGuia, pedido, carrier, normali
             courier: courierTipo,
             agencia: carrierNombre,
             cliente: clienteSanitizado,
+            paisOrigenInternacional: pedido?.paisOrigenInternacional || '',
             estadoActual: estadoClave,
             estadoTexto: datosEstructurados?.resumen || normalizado?.resumen || normalizado?.detalle || 'En tránsito hacia destino',
             fechaEmision: pedido?.fecha || new Date().toLocaleDateString('es-VE'),

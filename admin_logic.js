@@ -3136,22 +3136,41 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
                     } else if (ped.envio && ped.envio.includes('Encomienda')) {
                         const agenciaNombre = ped.agenciaEnvio || 'Tealca/Zoom';
                         if (ped.trackingMotorizado) trackingHtml += `<span style="font-size:11px; color:#1d6fa5;">🏍️ Traslado Agencia: <b>${ped.trackingMotorizado}</b></span><br>`;
+                        if (Array.isArray(ped.tramoInternacionalEventos) && ped.tramoInternacionalEventos.length > 0) {
+                            const paisIntlEsc = SecuritySanitizer.escapeHtml(ped.paisOrigenInternacional || 'Importación');
+                            trackingHtml += `<span style="font-size:10.5px; color:#0369a1; background:#e0f2fe; padding:1px 6px; border-radius:4px; font-weight:700; display:inline-block; margin-bottom:2px;">✈️ ${paisIntlEsc} (${ped.tramoInternacionalEventos.length} hitos)</span><br>`;
+                        }
                         if (ped.tracking) {
                             tieneGuiaAsignada = true;
                             trackingHtml += `<span style="font-size:11px; color:#d35400;">📦 Guía ${agenciaNombre}: <b>${ped.tracking}</b></span><br>`;
+                        } else if (Array.isArray(ped.tramoInternacionalEventos) && ped.tramoInternacionalEventos.length > 0) {
+                            trackingHtml += `<span style="font-size:10.5px; color:#64748b;">Esperando guía nacional</span><br>`;
                         }
-                        if (!ped.tracking && !ped.trackingMotorizado) trackingHtml += `<span style="font-size:11px; color:#999;">Sin guías asignadas</span><br>`;
+                        if (!ped.tracking && !ped.trackingMotorizado && !(Array.isArray(ped.tramoInternacionalEventos) && ped.tramoInternacionalEventos.length > 0)) {
+                            trackingHtml += `<span style="font-size:11px; color:#999;">Sin guías asignadas</span><br>`;
+                        }
                     } else {
-                        trackingHtml = `<span style="font-size:11px; color:#999;">Sin guía (Retiro en Local)</span><br>`;
+                        if (Array.isArray(ped.tramoInternacionalEventos) && ped.tramoInternacionalEventos.length > 0) {
+                            const paisIntlEsc = SecuritySanitizer.escapeHtml(ped.paisOrigenInternacional || 'Importación');
+                            trackingHtml += `<span style="font-size:10.5px; color:#0369a1; background:#e0f2fe; padding:1px 6px; border-radius:4px; font-weight:700; display:inline-block; margin-bottom:2px;">✈️ ${paisIntlEsc} (${ped.tramoInternacionalEventos.length} hitos)</span><br>`;
+                        } else {
+                            trackingHtml = `<span style="font-size:11px; color:#999;">Sin guía (Retiro en Local)</span><br>`;
+                        }
                     }
 
                     // Botón de acción de Guía (WhatsApp si ya tiene / Asignar si no tiene)
                     let btnGuiaAccion = '';
                     const esRetiroLocal = ped.envio && ped.envio.toLowerCase().includes('retiro');
+                    const tieneSoloIntl = !tieneGuiaAsignada && Array.isArray(ped.tramoInternacionalEventos) && ped.tramoInternacionalEventos.length > 0;
                     if (tieneGuiaAsignada) {
                         btnGuiaAccion = `
                             <button type="button" onclick="window.copiarMensajeGuiaPedido('${docId}')" style="background:#25D366; color:white; border:none; padding:8px 12px; border-radius:4px; cursor:pointer;" title="📲 Copiar Mensaje de Guía para WhatsApp"><i class="fab fa-whatsapp"></i></button>
                             <button type="button" onclick="window.copiarLinkRastreoPedido('${docId}', this)" style="background:#385723; color:white; border:none; padding:8px 12px; border-radius:4px; cursor:pointer;" title="🔗 Copiar Link de Rastreo F&B Parts"><i class="fas fa-link"></i></button>
+                        `;
+                    } else if (tieneSoloIntl) {
+                        btnGuiaAccion = `
+                            <button type="button" onclick="window.copiarLinkRastreoPedido('${docId}', this)" style="background:#0369a1; color:white; border:none; padding:8px 10px; border-radius:4px; cursor:pointer;" title="🔗 Copiar Link de Rastreo Internacional"><i class="fas fa-link"></i></button>
+                            <button type="button" onclick="window.abrirAsignadorGuiaParaPedido('${docId}')" style="background:#d97706; color:white; border:none; padding:8px 10px; border-radius:4px; cursor:pointer;" title="📦 Gestionar Importación / Asignar Guía Nacional"><i class="fas fa-barcode"></i></button>
                         `;
                     } else if (!esRetiroLocal) {
                         btnGuiaAccion = `<button type="button" onclick="window.abrirAsignadorGuiaParaPedido('${docId}')" style="background:#d97706; color:white; border:none; padding:8px 12px; border-radius:4px; cursor:pointer;" title="📦 Asignar Guía con Foto o Manual"><i class="fas fa-barcode"></i></button>`;
@@ -4676,6 +4695,11 @@ REGLAS CRÍTICAS:
             // Renderizar candidatos filtrados y selector manual
             window.renderizarCandidatosYSelectorGuia(candidatos, preselectedDocId, false);
 
+            // Cargar Tramo Internacional Previo si el pedido preseleccionado ya lo tiene
+            if (window.cargarTramoInternacionalEnModal) {
+                window.cargarTramoInternacionalEnModal(preselectedDocId || '');
+            }
+
             // Actualizar estado del botón de confirmación de forma ligera
             window._actualizarEstadoGuiaInputsLigero();
 
@@ -4765,7 +4789,10 @@ REGLAS CRÍTICAS:
             const btnCopiar = document.getElementById('btn-copiar-msg-modal-guia');
             if (btnCopiar) btnCopiar.style.display = docId ? 'inline-flex' : 'none';
 
-            // Comprobar alertas de duplicado con el pedido recién elegido
+            // Comprobar alertas de duplicado con el pedido recién elegido y cargar tramo internacional
+            if (window.cargarTramoInternacionalEnModal) {
+                window.cargarTramoInternacionalEnModal(docId);
+            }
             window._actualizarEstadoGuiaInputsLigero();
         };
 
@@ -4786,6 +4813,9 @@ REGLAS CRÍTICAS:
             const btnCopiar = document.getElementById('btn-copiar-msg-modal-guia');
             if (btnCopiar) btnCopiar.style.display = docId ? 'inline-flex' : 'none';
 
+            if (window.cargarTramoInternacionalEnModal) {
+                window.cargarTramoInternacionalEnModal(docId);
+            }
             // Comprobar alertas de duplicado con el pedido recién elegido
             window._actualizarEstadoGuiaInputsLigero();
         };
@@ -4896,8 +4926,18 @@ REGLAS CRÍTICAS:
                 }
             } else {
                 // Si es ENTREGA_CLIENTE, si estaba en Pendiente, Procesando o En Casillero, pasa a Despachado
-                if (!pedOriginal.estado || pedOriginal.estado === 'Pendiente' || pedOriginal.estado === 'Procesando' || pedOriginal.estado === 'En Casillero / Listo para Despacho') {
+                if (!pedOriginal.estado || pedOriginal.estado === 'Pendiente' || pedOriginal.estado === 'Procesando' || pedOriginal.estado === 'En Casillero / Listo para Despacho' || pedOriginal.estado === 'En Importación') {
                     updateData.estado = 'Despachado';
+                }
+            }
+
+            // Incluir datos de Tramo Internacional Previo si están cargados en el modal
+            if (window.recopilarDatosTramoInternacionalModal) {
+                const intlData = window.recopilarDatosTramoInternacionalModal(pedOriginal);
+                if (intlData.tieneCambios || (Array.isArray(intlData.eventos) && intlData.eventos.length > 0) || intlData.guiaPrivada) {
+                    updateData.trackingInternacionalInterno = intlData.guiaPrivada;
+                    updateData.paisOrigenInternacional = intlData.paisOrigen;
+                    updateData.tramoInternacionalEventos = intlData.eventos;
                 }
             }
 
@@ -4911,6 +4951,11 @@ REGLAS CRÍTICAS:
                 if (window._pedidosTodosCache) {
                     const idx = window._pedidosTodosCache.findIndex(p => p.id === docId);
                     if (idx !== -1) Object.assign(window._pedidosTodosCache[idx], updateData);
+                }
+
+                // Sincronizar en tracking_publico unificando Tramo Internacional + Tramo Nacional
+                if (window.sincronizarPedidoTrackingPublico) {
+                    await window.sincronizarPedidoTrackingPublico(docId, window.pedidosDBLocal[docId] || { ...pedOriginal, ...updateData });
                 }
 
                 // Recargar tabla de pedidos en segundo plano para que la UI refleje el nuevo bulto/guía
@@ -5148,9 +5193,26 @@ REGLAS CRÍTICAS:
             }
 
             const guias = Array.from(guiasSet);
-            if (guias.length === 0) return null;
+            if (guias.length === 0) {
+                if (Array.isArray(ped.tramoInternacionalEventos) && ped.tramoInternacionalEventos.length > 0) {
+                    const idFinal = docId || ped.id || '';
+                    if (idFinal) {
+                        return {
+                            url: `https://www.fybparts.com/rastreo.html?pedido=${encodeURIComponent(idFinal)}`,
+                            esMulti: false,
+                            soloInternacional: true,
+                            totalGuias: 1,
+                            guias: [idFinal]
+                        };
+                    }
+                }
+                return null;
+            }
 
-            if (guias.length === 1) {
+            const tieneTramoIntl = Array.isArray(ped.tramoInternacionalEventos) && ped.tramoInternacionalEventos.length > 0;
+            const idFinal = docId || ped.id || '';
+
+            if (guias.length === 1 && !tieneTramoIntl) {
                 return {
                     url: `https://www.fybparts.com/rastreo.html?guia=${encodeURIComponent(guias[0])}`,
                     esMulti: false,
@@ -5159,15 +5221,15 @@ REGLAS CRÍTICAS:
                 };
             }
 
-            // Si tiene múltiples guías, usa ?pedido=docId (y respalda con ?guias=...)
-            const idFinal = docId || ped.id || '';
+            // Si tiene múltiples guías o tramo internacional previo, unificar bajo ?pedido=docId
             const urlMulti = idFinal
                 ? `https://www.fybparts.com/rastreo.html?pedido=${encodeURIComponent(idFinal)}`
                 : `https://www.fybparts.com/rastreo.html?guias=${encodeURIComponent(guias.join(','))}`;
 
             return {
                 url: urlMulti,
-                esMulti: true,
+                esMulti: guias.length > 1,
+                tieneTramoIntl,
                 totalGuias: guias.length,
                 guias
             };
@@ -5422,6 +5484,13 @@ REGLAS CRÍTICAS:
 
             try {
                 await updateDoc(doc(db, "pedidos", docId), datosActualizados);
+
+                if (window.pedidosDBLocal && window.pedidosDBLocal[docId]) {
+                    Object.assign(window.pedidosDBLocal[docId], datosActualizados);
+                }
+                if (window.sincronizarPedidoTrackingPublico) {
+                    await window.sincronizarPedidoTrackingPublico(docId, window.pedidosDBLocal[docId] || { ...pedOriginal, ...datosActualizados });
+                }
                 window.cerrarModalPedido();
                 window._pedidosTodosCache = null; if(document.getElementById('pedidos-mes-filtro')) document.getElementById('pedidos-mes-filtro').innerHTML = ''; window.cargarPedidos();
             } catch (error) { 
@@ -13201,6 +13270,13 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
 
             try {
                 await updateDoc(doc(db, "pedidos", docId), datosActualizados);
+
+                if (window.pedidosDBLocal && window.pedidosDBLocal[docId]) {
+                    Object.assign(window.pedidosDBLocal[docId], datosActualizados);
+                }
+                if (window.sincronizarPedidoTrackingPublico) {
+                    await window.sincronizarPedidoTrackingPublico(docId, window.pedidosDBLocal[docId] || { ...pedOriginal, ...datosActualizados });
+                }
                 window.cerrarModalPedido();
                 window._pedidosTodosCache = null; if(document.getElementById('pedidos-mes-filtro')) document.getElementById('pedidos-mes-filtro').innerHTML = ''; window.cargarPedidos();
             } catch (error) {
@@ -13621,6 +13697,13 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
                 }
                 
                 await updateDoc(doc(db, "pedidos", docId), datosActualizados);
+
+                if (window.pedidosDBLocal && window.pedidosDBLocal[docId]) {
+                    Object.assign(window.pedidosDBLocal[docId], datosActualizados);
+                }
+                if (window.sincronizarPedidoTrackingPublico) {
+                    await window.sincronizarPedidoTrackingPublico(docId, window.pedidosDBLocal[docId] || { ...pedOriginal, ...datosActualizados });
+                }
                 
                 if (window.registrarAuditoria) {
                     window.registrarAuditoria("EDITAR DETALLE DE PEDIDO", "Se modificó logística/producto del pedido: " + datosActualizados.cliente);
@@ -23690,6 +23773,607 @@ window.renderizarHistorialLiquidaciones = function() {
             </div>
         `;
     }).join('');
+};
+
+// =========================================================================
+// ✈️ TRAMO INTERNACIONAL PREVIO (MULTI-COURIER + SANITIZADOR IA + TRACKING UNIFICADO)
+// =========================================================================
+window._tramoInternacionalEventosTemp = [];
+
+window.toggleOtroPaisTramoIntl = function() {
+    const sel = document.getElementById('modal-guia-intl-pais');
+    const otro = document.getElementById('modal-guia-intl-pais-otro');
+    if (sel && otro) {
+        otro.style.display = sel.value === 'Otro' ? 'block' : 'none';
+    }
+};
+
+window.obtenerPaisOrigenModalIntl = function() {
+    const sel = document.getElementById('modal-guia-intl-pais')?.value || 'Estados Unidos';
+    if (sel === 'Otro') {
+        const custom = SecuritySanitizer.cleanText(document.getElementById('modal-guia-intl-pais-otro')?.value || '', 60);
+        return custom || 'Origen Internacional';
+    }
+    return sel;
+};
+
+window.formatearFechaInputVE = function(iso) {
+    if (!iso || !String(iso).includes('-')) return '';
+    const p = String(iso).split('-');
+    if (p.length !== 3) return iso;
+    return `${p[2]}/${p[1]}/${p[0]}`;
+};
+
+window.cargarTramoInternacionalEnModal = function(docId) {
+    const ped = (docId && window.pedidosDBLocal) ? window.pedidosDBLocal[docId] : null;
+    const privInput = document.getElementById('modal-guia-intl-privada');
+    const selPais = document.getElementById('modal-guia-intl-pais');
+    const otroPais = document.getElementById('modal-guia-intl-pais-otro');
+    const detBox = document.getElementById('detalles-tramo-internacional');
+
+    ['modal-guia-intl-fecha-despacho', 'modal-guia-intl-fecha-maiquetia', 'modal-guia-intl-fecha-ccs', 'modal-guia-intl-raw'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.value = '';
+    });
+
+    if (privInput) privInput.value = ped?.trackingInternacionalInterno || '';
+
+    const paisGuardado = ped?.paisOrigenInternacional || 'Estados Unidos';
+    if (selPais) {
+        const hasOpt = Array.from(selPais.options).some(o => o.value === paisGuardado);
+        if (hasOpt) {
+            selPais.value = paisGuardado;
+            if (otroPais) otroPais.value = '';
+        } else {
+            selPais.value = 'Otro';
+            if (otroPais) otroPais.value = paisGuardado;
+        }
+        window.toggleOtroPaisTramoIntl();
+    }
+
+    window._tramoInternacionalEventosTemp = Array.isArray(ped?.tramoInternacionalEventos)
+        ? ped.tramoInternacionalEventos.map(ev => ({ ...ev, tramo: 'internacional' }))
+        : [];
+
+    if (detBox && (window._tramoInternacionalEventosTemp.length > 0 || (ped && ped.trackingInternacionalInterno))) {
+        detBox.open = true;
+    }
+    window.renderizarPreviewTramoIntl();
+};
+
+window.recopilarDatosTramoInternacionalModal = function(pedOriginal = null) {
+    const guiaPrivada = SecuritySanitizer.cleanText(document.getElementById('modal-guia-intl-privada')?.value || '', 160);
+    const paisOrigen = window.obtenerPaisOrigenModalIntl();
+    const eventos = Array.isArray(window._tramoInternacionalEventosTemp)
+        ? window._tramoInternacionalEventosTemp.map((ev, i) => ({
+            paso: i + 1,
+            tramo: 'internacional',
+            fecha: SecuritySanitizer.cleanText(ev.fecha || '', 30),
+            hora: SecuritySanitizer.cleanText(ev.hora || '', 20),
+            ubicacion: SecuritySanitizer.cleanText(ev.ubicacion || paisOrigen, 100),
+            estatus: SecuritySanitizer.cleanText(ev.estatus || '', 220),
+            oficina: 'Logística Internacional F&B Parts'
+        }))
+        : [];
+    const prevLen = Array.isArray(pedOriginal?.tramoInternacionalEventos) ? pedOriginal.tramoInternacionalEventos.length : 0;
+    const tieneCambios = (eventos.length > 0 || prevLen > 0 || guiaPrivada !== (pedOriginal?.trackingInternacionalInterno || ''));
+    return { guiaPrivada, paisOrigen, eventos, tieneCambios };
+};
+
+window.renderizarPreviewTramoIntl = function() {
+    const cont = document.getElementById('modal-guia-intl-preview');
+    const badge = document.getElementById('badge-tramo-intl-resumen');
+    const lista = window._tramoInternacionalEventosTemp || [];
+    if (badge) badge.textContent = `${lista.length} evento${lista.length === 1 ? '' : 's'}`;
+    if (!cont) return;
+
+    if (lista.length === 0) {
+        cont.innerHTML = '<span style="color: #94a3b8;">Aún no has cargado eventos del tramo internacional para este pedido.</span>';
+        return;
+    }
+
+    cont.innerHTML = lista.map((ev, idx) => `
+        <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px; padding:6px 8px; border-bottom:1px dashed #e2e8f0; background:${idx === 0 ? '#f0f9ff' : '#fff'}; border-radius:4px;">
+            <div>
+                <div style="font-weight:700; color:#0f172a;">✈️ ${SecuritySanitizer.escapeHtml(ev.estatus)}</div>
+                <div style="font-size:10.5px; color:#64748b;">
+                    📍 ${SecuritySanitizer.escapeHtml(ev.ubicacion || 'Internacional')} • 📅 ${SecuritySanitizer.escapeHtml([ev.fecha, ev.hora].filter(Boolean).join(' '))}
+                </div>
+            </div>
+            <button type="button" onclick="window.eliminarHitoInternacional(${idx})" style="background:none; border:none; color:#dc2626; cursor:pointer; font-size:13px;" title="Eliminar evento">&times;</button>
+        </div>
+    `).join('');
+};
+
+window.eliminarHitoInternacional = function(idx) {
+    window._tramoInternacionalEventosTemp.splice(idx, 1);
+    window.renderizarPreviewTramoIntl();
+};
+
+window.limpiarHitosInternacionales = function() {
+    window._tramoInternacionalEventosTemp = [];
+    window.renderizarPreviewTramoIntl();
+};
+
+window.generarHitosInternacionalesRapidos = function() {
+    const pais = window.obtenerPaisOrigenModalIntl();
+    const fDespacho = window.formatearFechaInputVE(document.getElementById('modal-guia-intl-fecha-despacho')?.value);
+    const fMaiquetia = window.formatearFechaInputVE(document.getElementById('modal-guia-intl-fecha-maiquetia')?.value);
+    const fCcs = window.formatearFechaInputVE(document.getElementById('modal-guia-intl-fecha-ccs')?.value);
+
+    if (!fDespacho && !fMaiquetia && !fCcs) {
+        alert('Ingresa al menos una fecha para generar los hitos internacionales.');
+        return;
+    }
+
+    const eventos = [];
+    if (fDespacho) {
+        eventos.push({
+            tramo: 'internacional',
+            fecha: fDespacho,
+            hora: '',
+            ubicacion: pais,
+            estatus: `Pedido recibido en centro logístico internacional (${pais})`,
+            oficina: 'Logística Internacional F&B Parts'
+        });
+        eventos.push({
+            tramo: 'internacional',
+            fecha: fDespacho,
+            hora: '',
+            ubicacion: pais,
+            estatus: 'En tránsito aéreo internacional hacia Venezuela',
+            oficina: 'Logística Internacional F&B Parts'
+        });
+    }
+    if (fMaiquetia) {
+        eventos.push({
+            tramo: 'internacional',
+            fecha: fMaiquetia,
+            hora: '',
+            ubicacion: 'Maiquetía, Venezuela',
+            estatus: 'Arribo a Venezuela — Maiquetía / Proceso aduanal',
+            oficina: 'Logística Internacional F&B Parts'
+        });
+    }
+    if (fCcs) {
+        eventos.push({
+            tramo: 'internacional',
+            fecha: fCcs,
+            hora: '',
+            ubicacion: 'Caracas, Venezuela',
+            estatus: 'Recibido en Centro Logístico F&B Parts — Caracas (Listo para despacho nacional)',
+            oficina: 'Centro Logístico F&B Parts'
+        });
+    }
+
+    window._tramoInternacionalEventosTemp = eventos;
+    window.renderizarPreviewTramoIntl();
+};
+
+window.sanitizarTextoInternacionalLocal = function(texto, paisFallback = 'Origen Internacional') {
+    let t = String(texto || '').trim();
+    // Eliminar códigos de guía extranjeros, AWBs y nombres de couriers/proveedores
+    t = t
+        .replace(/\b1Z[0-9A-Z]{10,20}\b/gi, '')
+        .replace(/\b[A-Z]{2}\d{9}[A-Z]{2}\b/gi, '')
+        .replace(/\b(?:AWB|MAWB|HAWB|TRACKING|GUIA|GUÍA)[:#\s-]*[A-Z0-9-]{6,25}\b/gi, '')
+        .replace(/\b\d{10,22}\b/g, '')
+        .replace(/\b(DHL(\s+Express)?|UPS|USPS|FedEx|Correios(\s+do\s+Brasil)?|Jadlog|LATAM\s+Cargo|Amazon(\s+Logistics)?|Yanwen|Cainiao|SF\s+Express|Royal\s+Mail|DPD|GLS|TNT|Aramex|Blue\s+Express)\b/gi, 'Operador Logístico')
+        .replace(/\b(Miami|Doral|Hialeah|Medley|Fort\s+Lauderdale|Orlando|Houston|Memphis|Louisville|Ontario|Curitiba|Sao\s+Paulo|São\s+Paulo|Guarulhos|Campinas|Rio\s+de\s+Janeiro|Shenzhen|Guangzhou|Hong\s+Kong|Shanghai|Panama\s+City|Ciudad\s+de\s+Panama|Colon|Madrid|Barcelona)\b(,?\s*[A-Z]{2})?/gi, paisFallback)
+        .replace(/\s{2,}/g, ' ')
+        .trim();
+    return t;
+};
+
+window.sanitizarEventosInternacionalesLocal = function(rawText, paisFallback = 'Origen Internacional') {
+    const lines = String(rawText || '').split(/\r?\n/).map(l => l.trim()).filter(l => l.length > 4);
+    const detectedCountry = (() => {
+        const low = String(rawText || '').toLowerCase();
+        if (low.includes('brasil') || low.includes('brazil') || low.includes('correios') || low.includes('curitiba') || low.includes('sao paulo') || low.includes('são paulo') || low.includes('objeto postado') || low.includes('recebido pelos correios')) return 'Brasil';
+        if (low.includes('miami') || low.includes('doral') || low.includes('united states') || low.includes('usa') || low.includes('usps') || low.includes('fl ')) return 'Estados Unidos';
+        if (low.includes('china') || low.includes('shenzhen') || low.includes('guangzhou') || low.includes('hong kong')) return 'China';
+        if (low.includes('panama') || low.includes('panamá') || low.includes('colon')) return 'Panamá';
+        if (low.includes('españa') || low.includes('spain') || low.includes('germany') || low.includes('alemania') || low.includes('europa')) return 'Europa';
+        return paisFallback;
+    })();
+
+    const eventos = [];
+    let ultimaFecha = new Date().toLocaleDateString('es-VE');
+
+    lines.forEach(line => {
+        const mDate = line.match(/(\d{1,4}[\/\-]\d{1,2}[\/\-]\d{2,4})/);
+        if (mDate) {
+            const parts = mDate[1].split(/[\/\-]/);
+            if (parts[0].length === 4) ultimaFecha = `${parts[2].padStart(2,'0')}/${parts[1].padStart(2,'0')}/${parts[0]}`;
+            else ultimaFecha = `${parts[0].padStart(2,'0')}/${parts[1].padStart(2,'0')}/${parts[2].length === 2 ? '20'+parts[2] : parts[2]}`;
+        }
+        const mTime = line.match(/(\d{1,2}:\d{2}(?:\s*(?:AM|PM))?)/i);
+        const hora = mTime ? mTime[1] : '';
+
+        const low = line.toLowerCase();
+        let estatus = '';
+        let ubicacion = detectedCountry;
+
+        if (low.includes('caracas') || low.includes('centro logistico') || low.includes('listo para despacho')) {
+            estatus = 'Recibido en Centro Logístico F&B Parts — Caracas (Listo para despacho nacional)';
+            ubicacion = 'Caracas, Venezuela';
+        } else if (low.includes('maiquetia') || low.includes('venezuela') || low.includes('aduan') || low.includes('customs cleared') || low.includes('liberacion') || low.includes('liberação')) {
+            if (low.includes('cleared') || low.includes('libera') || low.includes('desaduan')) {
+                estatus = 'Liberación aduanal completada';
+            } else {
+                estatus = 'Arribo a Venezuela — Maiquetía';
+            }
+            ubicacion = 'Maiquetía, Venezuela';
+        } else if (low.includes('departed') || low.includes('encaminhado') || low.includes('in transit') || low.includes('en transito') || low.includes('enviado para o') || low.includes('outbound') || low.includes('flight')) {
+            estatus = 'En tránsito aéreo internacional hacia Venezuela';
+        } else if (low.includes('picked up') || low.includes('received') || low.includes('postado') || low.includes('origin') || low.includes('arrived at facility') || low.includes('label created') || low.includes('recibido')) {
+            estatus = `Pedido recibido en centro logístico internacional (${detectedCountry})`;
+        } else if (low.includes('delivered') || low.includes('entregado') || low.includes('entregue')) {
+            estatus = `Recepción completada en plataforma logística (${detectedCountry})`;
+        } else {
+            const limpia = window.sanitizarTextoInternacionalLocal(line.replace(mDate ? mDate[0] : '', '').replace(mTime ? mTime[0] : '', ''), detectedCountry);
+            if (limpia.length >= 6) estatus = `Actualización logística (${detectedCountry}): ${limpia.slice(0, 90)}`;
+        }
+
+        if (estatus && !eventos.some(e => e.estatus === estatus && e.fecha === ultimaFecha)) {
+            eventos.push({
+                tramo: 'internacional',
+                fecha: ultimaFecha,
+                hora,
+                ubicacion,
+                estatus,
+                oficina: 'Logística Internacional F&B Parts'
+            });
+        }
+    });
+
+    return { paisOrigen: detectedCountry, eventos };
+};
+
+window.procesarHistorialInternacionalIA = async function() {
+    const rawText = (document.getElementById('modal-guia-intl-raw')?.value || '').trim();
+    if (!rawText) {
+        alert('Pega primero el historial crudo del courier internacional.');
+        return;
+    }
+
+    const btn = document.getElementById('btn-anonimizar-intl-ia');
+    const oldHtml = btn ? btn.innerHTML : '';
+    if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Anonimizando con IA...';
+    }
+
+    const paisFallback = window.obtenerPaisOrigenModalIntl();
+    const promptSys = `Eres un sanitizador logístico corporativo de Inversiones FB Parts (Venezuela).
+Recibirás el historial crudo de rastreo copiado de couriers internacionales (DHL, UPS, USPS, FedEx, Correios de Brasil, etc.) en español, inglés, portugués u otro idioma.
+REGLAS ESTRICTAS:
+1. ELIMINA por completo números de tracking/guía extranjeros, códigos de vuelo o manifiesto, nombres de couriers (DHL, UPS, USPS, FedEx, Correios, Jadlog, Amazon, etc.) y nombres de remitentes, casilleros o almacenes privados.
+2. Traduce todo al español corporativo de F&B Parts.
+3. Cualquier ciudad, estado o centro logístico fuera de Venezuela (ej. Miami, Doral, São Paulo, Curitiba, Shenzhen, Ciudad de Panamá) DEBE generalizarse ÚNICAMENTE al nombre del país (ej. "Estados Unidos", "Brasil", "China", "Panamá").
+4. Usa descripciones limpias como "Pedido recibido en centro logístico internacional (<País>)", "En tránsito aéreo internacional hacia Venezuela", "Arribo a Venezuela — Maiquetía", "Liberación aduanal completada" o "Recibido en Centro Logístico F&B Parts — Caracas (Listo para despacho nacional)".
+Responde ÚNICAMENTE con un JSON válido con esta estructura exacta:
+{
+  "pais_origen": "Estados Unidos | Brasil | China | Panamá | Europa | Internacional",
+  "eventos": [
+    {
+      "fecha": "DD/MM/YYYY",
+      "hora": "HH:MM AM/PM o vacío",
+      "ubicacion": "Solo País de origen, Maiquetía, Venezuela o Caracas, Venezuela",
+      "estatus": "Descripción logística limpia sin datos confidenciales"
+    }
+  ]
+}`;
+
+    let parsed = null;
+    const limpiarJSON = (raw) => {
+        try {
+            let txt = typeof raw === 'string' ? raw : (raw?.message?.content || raw?.text || JSON.stringify(raw));
+            if (Array.isArray(txt)) txt = txt.map(p => p?.text || '').join('\n');
+            const m = String(txt).match(/\{[\s\S]*\}/);
+            return m ? JSON.parse(m[0]) : null;
+        } catch(e) { return null; }
+    };
+
+    try {
+        if (typeof puter !== 'undefined' && puter.ai && typeof puter.ai.chat === 'function') {
+            try {
+                const respP = await puter.ai.chat(`${promptSys}\n\nHISTORIAL CRUDO:\n${rawText}`, { model: 'gemini-2.0-flash' });
+                parsed = limpiarJSON(respP);
+            } catch(eP) { console.warn('Puter IA fallback intl:', eP); }
+        }
+        if (!parsed && window.obtenerApiKeyGemini) {
+            const gKey = window.obtenerApiKeyGemini(false);
+            if (gKey) {
+                const rG = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${gKey}`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        systemInstruction: { parts: [{ text: promptSys }] },
+                        contents: [{ parts: [{ text: `HISTORIAL CRUDO:\n${rawText}` }] }],
+                        generationConfig: { temperature: 0.1, responseMimeType: 'application/json' }
+                    })
+                });
+                if (rG.ok) {
+                    const gJ = await rG.json();
+                    parsed = limpiarJSON(gJ?.candidates?.[0]?.content?.parts?.[0]?.text || '');
+                }
+            }
+        }
+    } catch (err) {
+        console.warn('Error consultando IA en sanitizador internacional:', err);
+    }
+
+    let paisDetectado = paisFallback;
+    let eventosFinales = [];
+
+    if (parsed && Array.isArray(parsed.eventos) && parsed.eventos.length > 0) {
+        paisDetectado = SecuritySanitizer.cleanText(parsed.pais_origen || paisFallback, 60) || paisFallback;
+        eventosFinales = parsed.eventos.map(ev => ({
+            tramo: 'internacional',
+            fecha: SecuritySanitizer.cleanText(ev.fecha || '', 25),
+            hora: SecuritySanitizer.cleanText(ev.hora || '', 20),
+            ubicacion: window.sanitizarTextoInternacionalLocal(ev.ubicacion || paisDetectado, paisDetectado) || paisDetectado,
+            estatus: window.sanitizarTextoInternacionalLocal(ev.estatus || 'Actualización logística internacional', paisDetectado),
+            oficina: 'Logística Internacional F&B Parts'
+        }));
+    } else {
+        // Respaldo regex local obligatorio si la IA no respondió
+        const resLocal = window.sanitizarEventosInternacionalesLocal(rawText, paisFallback);
+        paisDetectado = resLocal.paisOrigen;
+        eventosFinales = resLocal.eventos;
+    }
+
+    // Actualizar selector de país
+    const selPais = document.getElementById('modal-guia-intl-pais');
+    const otroPais = document.getElementById('modal-guia-intl-pais-otro');
+    if (selPais && paisDetectado) {
+        const matchOpt = Array.from(selPais.options).find(o => o.value.toLowerCase() === paisDetectado.toLowerCase());
+        if (matchOpt) selPais.value = matchOpt.value;
+        else {
+            selPais.value = 'Otro';
+            if (otroPais) otroPais.value = paisDetectado;
+        }
+        window.toggleOtroPaisTramoIntl();
+    }
+
+    window._tramoInternacionalEventosTemp = eventosFinales;
+    window.renderizarPreviewTramoIntl();
+
+    if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = oldHtml;
+    }
+
+    if (eventosFinales.length === 0) {
+        alert('No se pudieron extraer eventos válidos del texto pegado. Prueba con el Generador Rápido por Hitos.');
+    }
+};
+
+window.unificarEventosInternacionalNacional = function(eventosIntl = [], eventosNac = [], agenciaNac = '') {
+    const mapIntl = (Array.isArray(eventosIntl) ? eventosIntl : []).map((ev, i) => ({
+        paso: ev.paso || (i + 1),
+        tramo: 'internacional',
+        fecha: String(ev.fecha || '').trim(),
+        hora: String(ev.hora || '').trim(),
+        ubicacion: String(ev.ubicacion || 'Internacional').trim(),
+        estatus: String(ev.estatus || 'Movimiento internacional').trim(),
+        oficina: 'Logística Internacional F&B Parts'
+    }));
+
+    const mapNac = (Array.isArray(eventosNac) ? eventosNac : []).map((ev, i) => ({
+        paso: ev.paso || (i + 1),
+        tramo: ev.tramo || 'nacional',
+        fecha: String(ev.fecha || '').trim(),
+        hora: String(ev.hora || '').trim(),
+        ubicacion: String(ev.ubicacion || 'Venezuela').trim(),
+        estatus: String(ev.estatus || 'Actualización de despacho').trim(),
+        oficina: String(ev.oficina || agenciaNac || 'Encomienda Nacional').trim()
+    }));
+
+    const vistos = new Set();
+    const out = [];
+    [...mapNac, ...mapIntl].forEach(ev => {
+        const key = `${ev.tramo}|${ev.fecha.toUpperCase()}|${ev.estatus.toUpperCase()}`;
+        if (!vistos.has(key)) {
+            vistos.add(key);
+            out.push(ev);
+        }
+    });
+    return out;
+};
+
+window.sincronizarPedidoTrackingPublico = async function(docId, ped) {
+    if (!docId || !ped) return;
+    try {
+        const eventosIntl = Array.isArray(ped.tramoInternacionalEventos) ? ped.tramoInternacionalEventos : [];
+        const paisOrigen = ped.paisOrigenInternacional || 'Origen Internacional';
+
+        let clienteSanitizado = 'Cliente F&B';
+        if (ped.cliente) {
+            const pts = String(ped.cliente).trim().split(/\s+/);
+            clienteSanitizado = pts.length >= 2 ? `${pts[0]} ${pts[1][0]}.` : pts[0];
+        }
+
+        // Recoger guías nacionales (excluyendo cualquier código que pudiera venir de tramo internacional privado)
+        const guiasNacionales = [];
+        const invalidos = ['pendiente', 's/n', 'n/a', '-', '0', ''];
+        if (Array.isArray(ped.guiasEnvio)) {
+            ped.guiasEnvio.forEach(g => {
+                const n = String(g.numero || '').trim();
+                const esNac = g.tipoTramo !== 'IMPORTACION';
+                if (esNac && n && !invalidos.includes(n.toLowerCase()) && !guiasNacionales.some(x => x.numero === n)) {
+                    guiasNacionales.push({ numero: n, agencia: g.agencia || ped.agenciaEnvio || ped.envio || 'Encomienda' });
+                }
+            });
+        }
+        if (guiasNacionales.length === 0 && ped.tracking) {
+            String(ped.tracking).split(/[,;/]+/).forEach(part => {
+                const n = part.trim();
+                if (n && !invalidos.includes(n.toLowerCase()) && !guiasNacionales.some(x => x.numero === n)) {
+                    guiasNacionales.push({ numero: n, agencia: ped.agenciaEnvio || ped.envio || 'Encomienda' });
+                }
+            });
+        }
+
+        const estLow = String(ped.estado || '').toLowerCase();
+        const lastIntlTxt = eventosIntl.length > 0 ? String(eventosIntl[eventosIntl.length - 1].estatus || '').toLowerCase() : '';
+
+        // CASO A: Solo Tramo Internacional (aún sin guía nacional en Venezuela)
+        if (guiasNacionales.length === 0 && eventosIntl.length > 0) {
+            const enCentroLogistico = estLow.includes('casillero') || estLow.includes('sucursal') || lastIntlTxt.includes('centro logistico') || lastIntlTxt.includes('centro logístico') || lastIntlTxt.includes('listo para despacho');
+            const estadoActual = enCentroLogistico ? 'en_sucursal' : 'en_transito';
+            const estadoTexto = enCentroLogistico
+                ? 'Recibido en Centro Logístico Caracas — Preparando envío nacional'
+                : 'En tránsito internacional hacia Venezuela';
+
+            const movs = window.unificarEventosInternacionalNacional(eventosIntl, [], '');
+            await setDoc(doc(db, 'tracking_publico', docId), {
+                codigoGuia: `FBP-${String(docId).slice(0, 6).toUpperCase()}`,
+                pedidoId: docId,
+                ordenId: docId,
+                agencia: 'Logística Internacional F&B Parts',
+                courier: 'LOGISTICA INTERNACIONAL',
+                cliente: clienteSanitizado,
+                paisOrigenInternacional: paisOrigen,
+                estadoActual,
+                estadoTexto,
+                ciudadDestino: 'Venezuela',
+                fechaEmision: ped.fecha || new Date().toLocaleDateString('es-VE'),
+                fechaActualizacion: new Date().toISOString(),
+                historialMovimientos: movs
+            }, { merge: true });
+            return;
+        }
+
+        // CASO B: Tiene Guía(s) Nacional(es) — Fusionar tramo internacional + tramo nacional sin perder eventos de extensión
+        for (const gObj of guiasNacionales) {
+            let movsExistentesNac = [];
+            let prevDoc = null;
+            try {
+                const snapPrev = await getDoc(doc(db, 'tracking_publico', gObj.numero));
+                if (snapPrev.exists()) {
+                    prevDoc = snapPrev.data();
+                    if (Array.isArray(prevDoc.historialMovimientos)) {
+                        movsExistentesNac = prevDoc.historialMovimientos.filter(m => m.tramo !== 'internacional');
+                    }
+                }
+            } catch(ePrev) {}
+
+            if (movsExistentesNac.length === 0) {
+                movsExistentesNac.push({
+                    paso: 1,
+                    tramo: 'nacional',
+                    fecha: ped.fechaGuia || new Date().toLocaleDateString('es-VE'),
+                    hora: '',
+                    estatus: estLow.includes('entregad')
+                        ? 'Entregado al cliente (Confirmado por F&B Parts)'
+                        : `Despacho nacional registrado vía ${gObj.agencia}`,
+                    ubicacion: ped.rutasMotorizado ? ped.rutasMotorizado.toUpperCase() : 'Caracas, Venezuela',
+                    oficina: gObj.agencia
+                });
+            }
+
+            const movsUnificados = window.unificarEventosInternacionalNacional(eventosIntl, movsExistentesNac, gObj.agencia);
+
+            let estadoClaveSync = prevDoc?.estadoActual || 'en_transito';
+            if (estLow.includes('entregad')) estadoClaveSync = 'entregado';
+            else if (estLow.includes('retiro') || estLow.includes('sucursal') || estLow.includes('casillero')) estadoClaveSync = 'en_sucursal';
+            else if (estLow.includes('pendiente')) estadoClaveSync = 'en_origen';
+
+            const payloadNac = {
+                codigoGuia: gObj.numero,
+                pedidoId: docId,
+                ordenId: docId,
+                agencia: gObj.agencia,
+                courier: String(gObj.agencia || 'ENCOMIENDA').toUpperCase(),
+                cliente: clienteSanitizado,
+                paisOrigenInternacional: paisOrigen,
+                estadoActual: estadoClaveSync,
+                estadoTexto: prevDoc?.estadoTexto || (estadoClaveSync === 'entregado' ? 'Entregado al cliente (Confirmado por F&B Parts)' : `Despacho en tránsito vía ${gObj.agencia}`),
+                fechaEmision: prevDoc?.fechaEmision || ped.fechaGuia || ped.fecha || new Date().toLocaleDateString('es-VE'),
+                fechaActualizacion: new Date().toISOString(),
+                ciudadDestino: ped.rutasMotorizado ? ped.rutasMotorizado.toUpperCase() : (prevDoc?.ciudadDestino || 'Venezuela'),
+                historialMovimientos: movsUnificados
+            };
+
+            await setDoc(doc(db, 'tracking_publico', gObj.numero), payloadNac, { merge: true });
+            // Mantener también sincronizado bajo el ID del pedido si es el enlace compartido único
+            if (gObj === guiasNacionales[0]) {
+                await setDoc(doc(db, 'tracking_publico', docId), payloadNac, { merge: true });
+            }
+        }
+    } catch (e) {
+        console.warn('Error sincronizando tracking_publico unificado:', e);
+    }
+};
+
+window.guardarSoloTramoInternacional = async function() {
+    const docId = window._guiaPedidoSeleccionadoId || document.getElementById('modal-guia-selector-manual-pedido')?.value;
+    if (!docId) {
+        alert('Selecciona primero el pedido en la columna derecha.');
+        return;
+    }
+    const pedOriginal = (window.pedidosDBLocal && window.pedidosDBLocal[docId]) || {};
+    const intlData = window.recopilarDatosTramoInternacionalModal(pedOriginal);
+
+    if ((!intlData.eventos || intlData.eventos.length === 0) && !intlData.guiaPrivada) {
+        alert('Genera al menos 1 evento internacional (con el Generador Rápido o Pegar Historial IA) antes de guardar.');
+        return;
+    }
+
+    const btn = document.getElementById('btn-guardar-solo-intl');
+    const oldTxt = btn ? btn.innerHTML : '';
+    if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Guardando...'; }
+
+    try {
+        const lastTxt = intlData.eventos.length > 0 ? String(intlData.eventos[intlData.eventos.length - 1].estatus || '').toLowerCase() : '';
+        const enCaracas = lastTxt.includes('centro logistico') || lastTxt.includes('centro logístico') || lastTxt.includes('listo para despacho');
+
+        const upd = {
+            trackingInternacionalInterno: intlData.guiaPrivada,
+            paisOrigenInternacional: intlData.paisOrigen,
+            tramoInternacionalEventos: intlData.eventos,
+            fechaActualizacionGuia: new Date().toISOString()
+        };
+
+        if (!pedOriginal.tracking && (!pedOriginal.estado || ['Pendiente', 'Procesando', 'En Importación', 'En Importación / Amazon'].includes(pedOriginal.estado))) {
+            upd.estado = enCaracas ? 'En Casillero / Listo para Despacho' : 'En Importación';
+        }
+
+        await updateDoc(doc(db, 'pedidos', docId), upd);
+
+        if (window.pedidosDBLocal && window.pedidosDBLocal[docId]) {
+            Object.assign(window.pedidosDBLocal[docId], upd);
+        }
+        await window.sincronizarPedidoTrackingPublico(docId, window.pedidosDBLocal[docId] || { ...pedOriginal, ...upd });
+
+        if (window.cargarPedidos) window.cargarPedidos();
+
+        const linkCliente = `https://www.fybparts.com/rastreo.html?pedido=${encodeURIComponent(docId)}`;
+        window.cerrarModalAclaracionGuia();
+
+        if (typeof Swal !== 'undefined') {
+            Swal.fire({
+                icon: 'success',
+                title: '✈️ Tramo Internacional Guardado',
+                html: `<p style="font-size:13px;">El cliente ya puede seguir su importación desde <b>${SecuritySanitizer.escapeHtml(intlData.paisOrigen)}</b> sin ver datos confidenciales en el enlace único:</p><code style="font-size:11px; background:#f1f5f9; padding:6px 8px; border-radius:6px; display:block; margin-top:8px; word-break:break-all;">${linkCliente}</code>`,
+                confirmButtonText: '🔗 Copiar Link del Cliente',
+                confirmButtonColor: '#0369a1',
+                showCancelButton: true,
+                cancelButtonText: 'Cerrar'
+            }).then(res => {
+                if (res.isConfirmed && window.copiarTextoSeguro) window.copiarTextoSeguro(linkCliente);
+            });
+        } else {
+            alert(`✅ Tramo internacional guardado. Enlace del cliente:\n${linkCliente}`);
+        }
+    } catch (e) {
+        console.error('Error guardando tramo internacional:', e);
+        alert('❌ Error al guardar tramo internacional: ' + e.message);
+    } finally {
+        if (btn) { btn.disabled = false; btn.innerHTML = oldTxt; }
+    }
 };
 
 window.moduleLoaded = true;
