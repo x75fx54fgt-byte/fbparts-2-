@@ -413,24 +413,32 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
         // 📄 VISOR INTERNO DE DOCUMENTOS PWA Y PDF NATIVO
         // ==========================================
         window._visorDocumentoActual = null;
-        window._pdfVisorPreparado = null;
-        window._pdfVisorPromesa = null;
-        window._visorRenderSeq = 0;
+        window._visorUltimaBlobUrl = null;
 
         function esDispositivoPWAiOS() {
             return window.navigator.standalone === true
                 || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches && /iPhone|iPad|iPod/i.test(navigator.userAgent));
         }
 
-        function descargarBlobPDFVisor(blob, filename) {
-            const blobUrl = URL.createObjectURL(blob);
+        function limpiarBlobUrlVisorPrevio() {
+            if (window._visorUltimaBlobUrl) {
+                try { URL.revokeObjectURL(window._visorUltimaBlobUrl); } catch (e) {}
+                window._visorUltimaBlobUrl = null;
+            }
+        }
+
+        function descargarOVerBlobPDF(blobUrl, filename) {
+            if (!blobUrl) return;
+            if (esDispositivoPWAiOS()) {
+                window.open(blobUrl, '_blank');
+                return;
+            }
             const a = document.createElement('a');
             a.href = blobUrl;
             a.download = filename;
             document.body.appendChild(a);
             a.click();
             document.body.removeChild(a);
-            setTimeout(() => URL.revokeObjectURL(blobUrl), 8000);
         }
 
         function enlazarBotonesVisorDocumentoPWA() {
@@ -457,139 +465,226 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
             }
         }
 
+        async function convertirUrlADataURLSeguro(url) {
+            const leerComoDataURL = (blob) => new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onload = () => resolve(String(reader.result || ''));
+                reader.onerror = () => reject(new Error('No se pudo leer blob de imagen'));
+                reader.readAsDataURL(blob);
+            });
+            try {
+                const resp = await fetch(url, { mode: 'cors' });
+                if (resp.ok) {
+                    const blob = await resp.blob();
+                    const dataUrl = await leerComoDataURL(blob);
+                    if (dataUrl.startsWith('data:image')) return dataUrl;
+                }
+            } catch (e) {}
+
+            try {
+                const respLocal = await fetch('./img/logo-fb-parts.png');
+                if (respLocal.ok) {
+                    const blobLocal = await respLocal.blob();
+                    return await leerComoDataURL(blobLocal);
+                }
+            } catch (e2) {}
+            return null;
+        }
+
+        async function prepararImagenesIframePDF(doc) {
+            const imgs = Array.from(doc.querySelectorAll('img'));
+            for (const img of imgs) {
+                const src = img.getAttribute('src') || '';
+                if (!src || src.startsWith('data:')) continue;
+                img.setAttribute('crossOrigin', 'anonymous');
+                const dataUrl = await convertirUrlADataURLSeguro(src);
+                if (dataUrl) {
+                    img.setAttribute('src', dataUrl);
+                }
+            }
+            await new Promise(resolve => setTimeout(resolve, 60));
+        }
+
         /**
-         * Genera File PDF desde un clon limpio sin transform:scale(...)
+         * Genera File PDF y blobUrl en un <iframe> limpio sin Tailwind CDN, Leaflet ni DOM pesado
          */
         window.generarArchivoPDFVisor = async function(infoOverride = null) {
             const info = infoOverride || window._visorDocumentoActual;
-            const sourceEl = document.getElementById('visor-doc-contenido');
-            if (!info || !sourceEl) {
+            if (!info || !info.htmlContenido) {
                 throw new Error('No hay ningún documento cargado en el visor.');
             }
             if (typeof html2pdf === 'undefined') {
-                throw new Error('La librería html2pdf.js aún no está disponible. Verifica tu conexión.');
+                throw new Error('La librería html2pdf.js aún no está disponible. Verifica tu conexión a internet.');
             }
 
             const filename = (info.nombreArchivo || 'Documento_FBParts.pdf').endsWith('.pdf')
                 ? info.nombreArchivo
                 : `${info.nombreArchivo}.pdf`;
 
-            const cloneWrap = document.createElement('div');
-            cloneWrap.style.position = 'fixed';
-            cloneWrap.style.left = '-99999px';
-            cloneWrap.style.top = '0';
-            cloneWrap.style.width = info.esTicket58 ? '320px' : '800px';
-            cloneWrap.style.background = '#ffffff';
-            cloneWrap.style.color = '#111111';
-            cloneWrap.style.zIndex = '-1';
-            cloneWrap.style.pointerEvents = 'none';
-            cloneWrap.style.transform = 'none';
-
-            const cloneCont = sourceEl.cloneNode(true);
-            cloneCont.removeAttribute('id');
-            cloneCont.style.transform = 'none';
-            cloneCont.style.width = '100%';
-            cloneWrap.appendChild(cloneCont);
-            document.body.appendChild(cloneWrap);
+            const iframe = document.createElement('iframe');
+            iframe.setAttribute('aria-hidden', 'true');
+            iframe.style.position = 'fixed';
+            iframe.style.left = '-99999px';
+            iframe.style.top = '0';
+            iframe.style.width = info.esTicket58 ? '320px' : '794px';
+            iframe.style.height = '1123px';
+            iframe.style.border = '0';
+            iframe.style.visibility = 'hidden';
+            iframe.style.pointerEvents = 'none';
+            iframe.style.background = '#ffffff';
+            document.body.appendChild(iframe);
 
             try {
+                const idoc = iframe.contentDocument || iframe.contentWindow?.document;
+                if (!idoc) throw new Error('No se pudo inicializar el entorno aislado del PDF.');
+
+                idoc.open();
+                idoc.write(`<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; padding: 0; background: #ffffff; color: #111111; font-family: Arial, Helvetica, sans-serif; width: ${info.esTicket58 ? '320px' : '794px'}; }
+  *, *::before, *::after { box-sizing: border-box; }
+  img { max-width: 100%; height: auto; }
+  table { border-collapse: collapse; }
+</style>
+</head>
+<body>${info.htmlContenido}</body>
+</html>`);
+                idoc.close();
+
+                await prepararImagenesIframePDF(idoc);
+
                 const opt = {
                     margin: info.esTicket58 ? 4 : 8,
                     filename,
-                    image: { type: 'jpeg', quality: 0.96 },
-                    html2canvas: { scale: 2, useCORS: true, logging: false, backgroundColor: '#ffffff' },
+                    image: { type: 'jpeg', quality: 0.92 },
+                    html2canvas: { scale: 1.5, useCORS: true, logging: false, backgroundColor: '#ffffff' },
                     jsPDF: { unit: 'mm', format: info.esTicket58 ? [58, 210] : 'letter', orientation: 'portrait' }
                 };
-                const pdfBlob = await html2pdf().set(opt).from(cloneCont).outputPdf('blob');
+
+                const pdfBlob = await html2pdf().set(opt).from(idoc.body).outputPdf('blob');
                 const pdfFile = new File([pdfBlob], filename, { type: 'application/pdf' });
-                return { file: pdfFile, blob: pdfBlob, filename, titulo: info.titulo || filename };
+                limpiarBlobUrlVisorPrevio();
+                const blobUrl = URL.createObjectURL(pdfBlob);
+                window._visorUltimaBlobUrl = blobUrl;
+
+                return { file: pdfFile, blob: pdfBlob, blobUrl, filename, titulo: info.titulo || filename };
             } finally {
-                if (cloneWrap.parentNode) {
-                    cloneWrap.parentNode.removeChild(cloneWrap);
+                if (iframe.parentNode) {
+                    iframe.parentNode.removeChild(iframe);
                 }
             }
         };
 
-        function pregenerarPDFVisorEnSegundoPlano(seq, info) {
-            const promesa = window.generarArchivoPDFVisor(info)
-                .then((resultado) => {
-                    if (window._visorRenderSeq === seq) {
-                        window._pdfVisorPreparado = resultado;
-                    }
-                    return resultado;
-                })
-                .catch((err) => {
-                    console.warn('[Visor PDF] Pre-generación en segundo plano falló:', err);
-                    if (typeof window.registrarErrorPWA === 'function') {
-                        window.registrarErrorPWA('pdf-pregen', err?.message || String(err), 'admin_logic.js', 0);
-                    }
-                    return null;
-                });
-            window._pdfVisorPromesa = promesa;
-            return promesa;
-        }
-
-        function compartirArchivoPDFDirecto(preparado, tituloShare) {
-            if (!preparado || !preparado.file) return false;
-            const puedeCompartir = !!(navigator.canShare && navigator.canShare({ files: [preparado.file] }));
-            if (puedeCompartir && typeof navigator.share === 'function') {
-                navigator.share({
-                    files: [preparado.file],
-                    title: tituloShare || preparado.titulo || preparado.filename
-                }).catch((err) => {
-                    if (err && err.name === 'AbortError') return;
-                    console.error('Error en navigator.share:', err);
-                    if (typeof window.registrarErrorPWA === 'function') {
-                        window.registrarErrorPWA('share-pdf', err?.message || String(err), 'admin_logic.js', 0);
-                    }
-                    if (typeof Swal !== 'undefined') {
-                        Swal.fire({
-                            icon: 'warning',
-                            title: 'No se pudo abrir la hoja de compartir',
-                            text: (err?.message || 'El sistema bloqueó el intento de compartir.') + ' Se intentará abrir el PDF directamente.',
-                            confirmButtonColor: '#385723'
-                        });
-                    }
-                    descargarBlobPDFVisor(preparado.blob, preparado.filename);
-                });
-                return true;
-            }
-            return false;
-        }
-
-        function mostrarBotonesListoParaCompartirModal(preparado, tituloShare, textoBoton) {
+        function mostrarModalPDFListoIOS(preparado) {
             if (typeof Swal !== 'undefined') {
                 Swal.fire({
                     icon: 'success',
-                    title: 'PDF Listo',
-                    text: 'Toca el botón verde para abrir el menú nativo del iPhone (WhatsApp, Archivos o AirPrint).',
+                    title: 'PDF listo',
                     html: `
-                        <p style="font-size:13px; color:#475569; margin-bottom:14px;">
-                            El archivo <strong>${SecuritySanitizer.escapeHtml(preparado.filename)}</strong> ya está listo.
+                        <p style="font-size:13px; color:#475569; margin:0 0 14px 0;">
+                            Documento <strong>${SecuritySanitizer.escapeHtml(preparado.filename)}</strong> generado correctamente. Toca una opción:
                         </p>
-                        <button type="button" id="btn-swal-share-pdf-directo" style="width:100%; background:#385723; color:#ffffff; border:none; border-radius:10px; padding:12px 16px; font-weight:700; font-size:15px; min-height:46px; cursor:pointer;">
-                            ${textoBoton || '📤 Tocar aquí para abrir hoja de compartir'}
-                        </button>
+                        <div style="display:flex; flex-direction:column; gap:10px;">
+                            <button type="button" id="btn-swal-ios-share-direct" style="width:100%; background:#385723; color:#ffffff; border:none; border-radius:10px; padding:12px 16px; font-weight:700; font-size:14.5px; min-height:46px; cursor:pointer; touch-action:manipulation;">
+                                📤 Abrir WhatsApp / Imprimir (iPhone)
+                            </button>
+                            <button type="button" id="btn-swal-ios-ver-descargar" style="width:100%; background:#1e293b; color:#ffffff; border:none; border-radius:10px; padding:11px 16px; font-weight:700; font-size:14px; min-height:44px; cursor:pointer; touch-action:manipulation;">
+                                📄 Ver / Descargar PDF
+                            </button>
+                        </div>
                     `,
                     showConfirmButton: false,
                     showCancelButton: true,
                     cancelButtonText: 'Cerrar',
                     didOpen: () => {
-                        const b = document.getElementById('btn-swal-share-pdf-directo');
-                        if (b) {
-                            b.onclick = () => {
-                                const compartido = compartirArchivoPDFDirecto(preparado, tituloShare);
-                                if (!compartido) {
-                                    descargarBlobPDFVisor(preparado.blob, preparado.filename);
+                        const bShare = document.getElementById('btn-swal-ios-share-direct');
+                        const bVer = document.getElementById('btn-swal-ios-ver-descargar');
+                        if (bShare) {
+                            bShare.onclick = () => {
+                                if (navigator.canShare && navigator.canShare({ files: [preparado.file] }) && typeof navigator.share === 'function') {
+                                    navigator.share({
+                                        files: [preparado.file],
+                                        title: preparado.filename
+                                    }).catch((errShare) => {
+                                        if (errShare && errShare.name === 'AbortError') return;
+                                        if (typeof window.registrarErrorPWA === 'function') {
+                                            window.registrarErrorPWA('share-direct', errShare?.message || String(errShare), 'admin_logic.js', 0);
+                                        }
+                                        descargarOVerBlobPDF(preparado.blobUrl, preparado.filename);
+                                    });
+                                } else {
+                                    descargarOVerBlobPDF(preparado.blobUrl, preparado.filename);
                                 }
-                                Swal.close();
+                            };
+                        }
+                        if (bVer) {
+                            bVer.onclick = () => {
+                                descargarOVerBlobPDF(preparado.blobUrl, preparado.filename);
                             };
                         }
                     }
                 });
             } else {
-                const compartido = compartirArchivoPDFDirecto(preparado, tituloShare);
-                if (!compartido) descargarBlobPDFVisor(preparado.blob, preparado.filename);
+                descargarOVerBlobPDF(preparado.blobUrl, preparado.filename);
+            }
+        }
+
+        async function ejecutarFlujoPDFeIOS(btnEl, origHtmlBtn) {
+            const info = window._visorDocumentoActual;
+            if (!info) return;
+
+            if (btnEl) {
+                btnEl.disabled = true;
+                btnEl.innerHTML = '⏳ Generando PDF...';
+            }
+
+            try {
+                const preparado = await window.generarArchivoPDFVisor(info);
+                const puedeCompartir = !!(navigator.canShare && navigator.canShare({ files: [preparado.file] }) && typeof navigator.share === 'function');
+
+                if (puedeCompartir) {
+                    try {
+                        await navigator.share({
+                            files: [preparado.file],
+                            title: preparado.filename
+                        });
+                        return;
+                    } catch (errShare) {
+                        if (errShare && errShare.name === 'AbortError') {
+                            return;
+                        }
+                        // Bloqueo de gesto (NotAllowedError) u otro error de share post-await -> modal táctil directo
+                        console.warn('[Visor PDF] navigator.share post-await rechazado, mostrando modal táctil:', errShare);
+                        mostrarModalPDFListoIOS(preparado);
+                        return;
+                    }
+                }
+
+                // Escritorio o navegador sin File Share
+                descargarOVerBlobPDF(preparado.blobUrl, preparado.filename);
+            } catch (err) {
+                console.error('Error generando/compartiendo PDF:', err);
+                if (typeof window.registrarErrorPWA === 'function') {
+                    window.registrarErrorPWA('pdf-visor', err?.message || String(err), 'admin_logic.js', 0);
+                }
+                if (typeof Swal !== 'undefined') {
+                    Swal.fire({
+                        icon: 'error',
+                        title: 'Error al generar PDF',
+                        text: err?.message || String(err),
+                        confirmButtonColor: '#385723'
+                    });
+                } else {
+                    alert('Error al generar PDF: ' + (err?.message || err));
+                }
+            } finally {
+                if (btnEl) {
+                    btnEl.disabled = false;
+                    btnEl.innerHTML = origHtmlBtn;
+                }
             }
         }
 
@@ -601,17 +696,11 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
             const scrollEl = document.getElementById('visor-doc-scroll');
             if (!modal || !contEl) return false;
 
-            window._visorRenderSeq = (window._visorRenderSeq || 0) + 1;
-            const seqActual = window._visorRenderSeq;
-            window._pdfVisorPreparado = null;
-            window._pdfVisorPromesa = null;
-
-            const info = { titulo, htmlContenido, nombreArchivo, esTicket58 };
-            window._visorDocumentoActual = info;
+            // Solo pintar HTML del documento (cero pre-generación PDF para que Volver sea instantáneo)
+            window._visorDocumentoActual = { titulo, htmlContenido, nombreArchivo, esTicket58 };
             if (tituloEl) tituloEl.textContent = titulo;
             contEl.innerHTML = htmlContenido;
 
-            // Restaurar textos iniciales de botones inferiores
             const btnCompartir = document.getElementById('btn-visor-compartir-pdf');
             const btnImprimir = document.getElementById('btn-visor-imprimir');
             if (btnCompartir) {
@@ -623,7 +712,7 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
                 btnImprimir.innerHTML = '<i class="fas fa-print"></i> Imprimir';
             }
 
-            // Ajustar ancho y escala visual legible en iPhone sin deformar al exportar PDF
+            // Ajustar ancho y escala visual legible en iPhone
             if (scaleWrap) {
                 scaleWrap.style.transform = '';
                 scaleWrap.style.transformOrigin = 'top left';
@@ -652,14 +741,6 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
             if (scrollEl) scrollEl.scrollTop = 0;
 
             enlazarBotonesVisorDocumentoPWA();
-
-            // Pre-generar el archivo PDF en segundo plano tras pintar el DOM
-            setTimeout(() => {
-                if (window._visorRenderSeq === seqActual && modal.style.display !== 'none') {
-                    pregenerarPDFVisorEnSegundoPlano(seqActual, info);
-                }
-            }, 90);
-
             return true;
         };
 
@@ -667,135 +748,96 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
             const modal = document.getElementById('modal-visor-documento');
             if (modal) modal.style.display = 'none';
             document.body.classList.remove('visor-imprimiendo');
-            window._visorRenderSeq = (window._visorRenderSeq || 0) + 1;
-            window._pdfVisorPreparado = null;
-            window._pdfVisorPromesa = null;
+            limpiarBlobUrlVisorPrevio();
         };
 
-        window.imprimirDocumentoVisorActual = function() {
+        window.compartirPdfDocumentoActual = function() {
+            const btn = document.getElementById('btn-visor-compartir-pdf');
+            ejecutarFlujoPDFeIOS(btn, '<i class="fas fa-share-square"></i> Compartir PDF');
+        };
+
+        window.imprimirDocumentoVisorActual = async function() {
             const modal = document.getElementById('modal-visor-documento');
             const info = window._visorDocumentoActual;
+            const btn = document.getElementById('btn-visor-imprimir');
             if (!modal || modal.style.display === 'none' || !info) return;
 
-            const esPWAiOS = esDispositivoPWAiOS();
-            if (!esPWAiOS) {
-                document.body.classList.add('visor-imprimiendo');
-                const limpiar = () => {
-                    document.body.classList.remove('visor-imprimiendo');
-                    window.removeEventListener('afterprint', limpiar);
-                };
-                window.addEventListener('afterprint', limpiar);
-                setTimeout(() => {
-                    window.print();
-                }, 120);
-                setTimeout(limpiar, 4000);
+            if (esDispositivoPWAiOS()) {
+                await ejecutarFlujoPDFeIOS(btn, '<i class="fas fa-print"></i> Imprimir');
                 return;
             }
 
-            // En iPhone PWA standalone, window.print() se ignora: usar PDF preparado + Hoja nativa (AirPrint)
-            const tituloImpresion = 'Imprimir ' + (info.nombreArchivo || info.titulo || 'Documento');
-            const preparado = window._pdfVisorPreparado;
-            if (preparado && preparado.file) {
-                const abiertoShare = compartirArchivoPDFDirecto(preparado, tituloImpresion);
-                if (!abiertoShare) {
-                    const blobUrl = URL.createObjectURL(preparado.blob);
-                    window.open(blobUrl, '_blank');
-                }
-                return;
-            }
-
-            const btn = document.getElementById('btn-visor-imprimir');
+            // Escritorio / navegador normal: imprimir desde <iframe> limpio aislado sin conflictos con admin.html
             const origHtml = btn ? btn.innerHTML : '<i class="fas fa-print"></i> Imprimir';
             if (btn) {
                 btn.disabled = true;
                 btn.innerHTML = '⏳ Generando PDF...';
             }
 
-            const promesa = window._pdfVisorPromesa || window.generarArchivoPDFVisor(info);
-            promesa.then((res) => {
-                if (!res || !res.file) throw new Error('No se pudo preparar el archivo PDF.');
-                window._pdfVisorPreparado = res;
-                if (navigator.canShare && navigator.canShare({ files: [res.file] })) {
-                    mostrarBotonesListoParaCompartirModal(res, tituloImpresion, '🖨️ Tocar aquí para Imprimir / AirPrint');
-                } else {
-                    const blobUrl = URL.createObjectURL(res.blob);
-                    window.open(blobUrl, '_blank');
+            const iframe = document.createElement('iframe');
+            iframe.setAttribute('aria-hidden', 'true');
+            iframe.style.position = 'fixed';
+            iframe.style.left = '-99999px';
+            iframe.style.top = '0';
+            iframe.style.width = info.esTicket58 ? '320px' : '794px';
+            iframe.style.height = '1123px';
+            iframe.style.border = '0';
+            iframe.style.visibility = 'hidden';
+            document.body.appendChild(iframe);
+
+            const limpiarIframe = () => {
+                if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+            };
+
+            try {
+                const idoc = iframe.contentDocument || iframe.contentWindow?.document;
+                if (!idoc) throw new Error('No se pudo crear la vista de impresión aislada.');
+
+                idoc.open();
+                idoc.write(`<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<style>
+  @page { size: ${info.esTicket58 ? '58mm auto' : 'letter portrait'}; margin: ${info.esTicket58 ? '2mm' : '8mm'}; }
+  html, body { margin: 0; padding: 0; background: #ffffff; color: #000000; font-family: Arial, Helvetica, sans-serif; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  *, *::before, *::after { box-sizing: border-box; }
+  img { max-width: 100%; height: auto; }
+  table { border-collapse: collapse; }
+</style>
+</head>
+<body>${info.htmlContenido}</body>
+</html>`);
+                idoc.close();
+
+                await new Promise(resolve => setTimeout(resolve, 180));
+                if (iframe.contentWindow) {
+                    iframe.contentWindow.focus();
+                    iframe.contentWindow.print();
                 }
-            }).catch((err) => {
-                console.error('Error preparando impresión en iOS PWA:', err);
+                setTimeout(limpiarIframe, 3000);
+            } catch (err) {
+                limpiarIframe();
+                console.error('Error al imprimir documento:', err);
                 if (typeof window.registrarErrorPWA === 'function') {
-                    window.registrarErrorPWA('print-ios', err?.message || String(err), 'admin_logic.js', 0);
+                    window.registrarErrorPWA('print-desktop', err?.message || String(err), 'admin_logic.js', 0);
                 }
                 if (typeof Swal !== 'undefined') {
                     Swal.fire({
                         icon: 'error',
-                        title: 'Error al preparar impresión',
-                        text: err?.message || 'No se pudo generar el PDF para imprimir.',
+                        title: 'Error al imprimir',
+                        text: err?.message || String(err),
                         confirmButtonColor: '#385723'
                     });
                 } else {
-                    alert('No se pudo preparar el PDF para imprimir: ' + (err?.message || err));
+                    alert('Error al imprimir: ' + (err?.message || err));
                 }
-            }).finally(() => {
+            } finally {
                 if (btn) {
                     btn.disabled = false;
                     btn.innerHTML = origHtml;
                 }
-            });
-        };
-
-        window.compartirPdfDocumentoActual = function() {
-            const info = window._visorDocumentoActual;
-            const btn = document.getElementById('btn-visor-compartir-pdf');
-            if (!info) return;
-
-            // 1. Si el PDF pre-generado ya está listo y soporta Share de archivos -> disparo síncrono sin await
-            const preparado = window._pdfVisorPreparado;
-            if (preparado && preparado.file) {
-                const abiertoShare = compartirArchivoPDFDirecto(preparado, info.titulo || info.nombreArchivo);
-                if (!abiertoShare) {
-                    descargarBlobPDFVisor(preparado.blob, preparado.filename);
-                }
-                return;
             }
-
-            // 2. Si aún no terminaba, feedback visual inmediato y esperar/generar
-            const origHtml = btn ? btn.innerHTML : '<i class="fas fa-share-square"></i> Compartir PDF';
-            if (btn) {
-                btn.disabled = true;
-                btn.innerHTML = '⏳ Generando PDF...';
-            }
-
-            const promesa = window._pdfVisorPromesa || window.generarArchivoPDFVisor(info);
-            promesa.then((res) => {
-                if (!res || !res.file) throw new Error('No se pudo generar el archivo PDF.');
-                window._pdfVisorPreparado = res;
-                if (navigator.canShare && navigator.canShare({ files: [res.file] })) {
-                    mostrarBotonesListoParaCompartirModal(res, info.titulo || info.nombreArchivo, '📤 Tocar aquí para abrir hoja de compartir');
-                } else {
-                    descargarBlobPDFVisor(res.blob, res.filename);
-                }
-            }).catch((err) => {
-                console.error('Error generando/compartiendo PDF:', err);
-                if (typeof window.registrarErrorPWA === 'function') {
-                    window.registrarErrorPWA('compartir-pdf', err?.message || String(err), 'admin_logic.js', 0);
-                }
-                if (typeof Swal !== 'undefined') {
-                    Swal.fire({
-                        icon: 'error',
-                        title: 'Error al generar PDF',
-                        text: err?.message || 'Ocurrió un problema generando el PDF del documento.',
-                        confirmButtonColor: '#385723'
-                    });
-                } else {
-                    alert('No se pudo generar o compartir el PDF: ' + (err?.message || err));
-                }
-            }).finally(() => {
-                if (btn) {
-                    btn.disabled = false;
-                    btn.innerHTML = origHtml;
-                }
-            });
         };
 
         /**

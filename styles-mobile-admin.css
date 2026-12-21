@@ -840,12 +840,18 @@
         -webkit-backdrop-filter: none !important;
         filter: none !important;
     }
+    /* SweetAlert2 siempre encima del visor fullscreen */
+    .swal2-container {
+        z-index: 200000 !important;
+    }
+
     #modal-visor-documento #visor-doc-topbar button {
         min-height: 44px !important;
         padding: 8px 14px !important;
         font-size: 13px !important;
         cursor: pointer !important;
         pointer-events: auto !important;
+        touch-action: manipulation !important;
         transform: none !important;
     }
     #modal-visor-documento #visor-doc-scroll {
@@ -877,6 +883,7 @@
         font-size: 14px !important;
         cursor: pointer !important;
         pointer-events: auto !important;
+        touch-action: manipulation !important;
     }
 
     @keyframes iosSlideUpSheet {
