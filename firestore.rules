@@ -41,6 +41,23 @@ service cloud.firestore {
     //    - cotizaciones, cuentas_pagar, cxc_personal, importaciones, clientes,
     //      retenciones, administradores, usuarios, ai_copilot_sessions
     //
+    // 11. motorizados:
+    //    - Perfil operativo de motorizados (nombre: string required, tokenAcceso: string,
+    //      tarifaBase: number >= 0, activo: bool, telefono/vehiculo/placa/notas: string)
+    //
+    // 12. tarifario_zonas:
+    //    - Tarifario de delivery por zonas (nombre/zona/municipio: string,
+    //      tarifa/precio/monto/costo: number >= 0, activo: bool)
+    //
+    // 13. liquidaciones_motorizados:
+    //    - Recibos e historial de liquidaciones pagadas a motorizados
+    //      (motorizadoId: string required, total/monto/montoTotal: number >= 0,
+    //      pedidosIds/viajesIds/items: list, estatus/estado/referencia/metodoPago/nota: string)
+    //
+    // 14. motorizados_privado:
+    //    - Datos privados de Pago Móvil de cada motorizado (solo administradores autenticados):
+    //      banco, cedula, telefono, titular, notas (strings)
+    //
     // ===============================================================
 
     // ==========================================
@@ -48,6 +65,99 @@ service cloud.firestore {
     // ==========================================
     function isAuthenticated() {
       return request.auth != null;
+    }
+
+    function isValidOptionalString(data, field, minLen, maxLen) {
+      return !(field in data) ||
+             data[field] == null ||
+             (data[field] is string &&
+              data[field].size() >= minLen &&
+              data[field].size() <= maxLen);
+    }
+
+    function isValidOptionalNonNegativeNumber(data, field, maxVal) {
+      return !(field in data) ||
+             data[field] == null ||
+             ((data[field] is int || data[field] is float) &&
+              data[field] >= 0 &&
+              data[field] <= maxVal);
+    }
+
+    function isValidOptionalBool(data, field) {
+      return !(field in data) ||
+             data[field] == null ||
+             data[field] is bool;
+    }
+
+    function isValidOptionalList(data, field, maxSize) {
+      return !(field in data) ||
+             data[field] == null ||
+             (data[field] is list && data[field].size() <= maxSize);
+    }
+
+    // ==========================================
+    // VALIDADORES DE DOMINIO (MOTORIZADOS Y TARIFARIO)
+    // ==========================================
+    function isValidMotorizado(data) {
+      return data.keys().size() > 0 &&
+             data.keys().size() <= 35 &&
+             data.nombre is string &&
+             data.nombre.size() >= 1 &&
+             data.nombre.size() <= 120 &&
+             isValidOptionalString(data, 'tokenAcceso', 0, 128) &&
+             isValidOptionalString(data, 'telefono', 0, 40) &&
+             isValidOptionalString(data, 'vehiculo', 0, 80) &&
+             isValidOptionalString(data, 'placa', 0, 30) &&
+             isValidOptionalString(data, 'notas', 0, 500) &&
+             isValidOptionalNonNegativeNumber(data, 'tarifaBase', 100000000) &&
+             isValidOptionalBool(data, 'activo');
+    }
+
+    function isValidTarifarioZona(data) {
+      return data.keys().size() > 0 &&
+             data.keys().size() <= 30 &&
+             isValidOptionalString(data, 'nombre', 0, 120) &&
+             isValidOptionalString(data, 'zona', 0, 120) &&
+             isValidOptionalString(data, 'municipio', 0, 120) &&
+             isValidOptionalString(data, 'descripcion', 0, 300) &&
+             isValidOptionalNonNegativeNumber(data, 'tarifa', 100000000) &&
+             isValidOptionalNonNegativeNumber(data, 'precio', 100000000) &&
+             isValidOptionalNonNegativeNumber(data, 'monto', 100000000) &&
+             isValidOptionalNonNegativeNumber(data, 'costo', 100000000) &&
+             isValidOptionalBool(data, 'activo');
+    }
+
+    function isValidLiquidacionMotorizado(data) {
+      return data.keys().size() > 0 &&
+             data.keys().size() <= 40 &&
+             data.motorizadoId is string &&
+             data.motorizadoId.size() >= 1 &&
+             data.motorizadoId.size() <= 128 &&
+             isValidOptionalString(data, 'motorizadoNombre', 0, 120) &&
+             isValidOptionalString(data, 'nombre', 0, 120) &&
+             isValidOptionalString(data, 'estatus', 0, 40) &&
+             isValidOptionalString(data, 'estado', 0, 40) &&
+             isValidOptionalString(data, 'referencia', 0, 120) &&
+             isValidOptionalString(data, 'metodoPago', 0, 80) &&
+             isValidOptionalString(data, 'nota', 0, 500) &&
+             isValidOptionalString(data, 'notas', 0, 500) &&
+             isValidOptionalNonNegativeNumber(data, 'total', 100000000) &&
+             isValidOptionalNonNegativeNumber(data, 'monto', 100000000) &&
+             isValidOptionalNonNegativeNumber(data, 'montoTotal', 100000000) &&
+             isValidOptionalList(data, 'pedidosIds', 500) &&
+             isValidOptionalList(data, 'viajesIds', 500) &&
+             isValidOptionalList(data, 'items', 500);
+    }
+
+    function isValidMotorizadoPrivado(data) {
+      return data.keys().size() > 0 &&
+             data.keys().size() <= 30 &&
+             isValidOptionalString(data, 'banco', 0, 80) &&
+             isValidOptionalString(data, 'cedula', 0, 30) &&
+             isValidOptionalString(data, 'telefono', 0, 40) &&
+             isValidOptionalString(data, 'titular', 0, 120) &&
+             isValidOptionalString(data, 'nota', 0, 500) &&
+             isValidOptionalString(data, 'notas', 0, 500);
     }
 
     // ==========================================
@@ -122,7 +232,7 @@ service cloud.firestore {
     }
 
     // ==========================================
-    // 3. LOGÍSTICA Y CONTROL GPS DE MOTORIZADOS
+    // 3. LOGÍSTICA, MOTORIZADOS, TARIFARIO Y LIQUIDACIONES
     // ==========================================
     // Permite a la flota de choferes (vía PIN rápido) transmitir GPS y actualizar paradas
     match /rutas_puntos/{puntoId} {
@@ -131,6 +241,42 @@ service cloud.firestore {
 
     match /choferes_gps/{choferId} {
       allow read, write: if true;
+    }
+
+    // Perfiles operativos de motorizados:
+    // - Lectura pública para que ruta-motorizado.html?t=TOKEN consulte nombre, id y tarifaBase filtrando por tokenAcceso sin Firebase Auth.
+    // - Nota de privacidad: no almacenar datos bancarios/Pago Móvil sensibles en esta colección pública; usar motorizados_privado/{motorizadoId}.
+    // - Creación, edición y eliminación restringidas a administradores autenticados.
+    match /motorizados/{motorizadoId} {
+      allow read: if true;
+      allow create, update: if isAuthenticated() && isValidMotorizado(request.resource.data);
+      allow delete: if isAuthenticated();
+    }
+
+    // Datos privados de Pago Móvil de cada motorizado (banco, cédula, teléfono):
+    // - Acceso de lectura y escritura exclusivo para administradores autenticados.
+    match /motorizados_privado/{motorizadoId} {
+      allow read: if isAuthenticated();
+      allow create, update: if isAuthenticated() && isValidMotorizadoPrivado(request.resource.data);
+      allow delete: if isAuthenticated();
+    }
+
+    // Tarifario oficial de zonas de delivery:
+    // - Lectura pública para cotización, portal de motorizados y checkout web.
+    // - Escritura restringida a administradores autenticados.
+    match /tarifario_zonas/{zonaId} {
+      allow read: if true;
+      allow create, update: if isAuthenticated() && isValidTarifarioZona(request.resource.data);
+      allow delete: if isAuthenticated();
+    }
+
+    // Liquidaciones y recibos pagados a motorizados:
+    // - Lectura pública controlada para consultas por motorizadoId en "Mi Billetera" (ruta-motorizado.html).
+    // - Creación, modificación y eliminación restringidas exclusivamente a administradores autenticados.
+    match /liquidaciones_motorizados/{liquidacionId} {
+      allow read: if true;
+      allow create, update: if isAuthenticated() && isValidLiquidacionMotorizado(request.resource.data);
+      allow delete: if isAuthenticated();
     }
 
     // Espejo público y sanitizado de rastreo de encomiendas (Zoom, Tealca, Delivery, MRW)

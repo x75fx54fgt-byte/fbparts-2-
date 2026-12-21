@@ -1742,7 +1742,7 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
                 }
             }
             if(id === 'reventas') { window.cargarHistorialReventas(); if(window.actualizarEstadoModoBsReventas) window.actualizarEstadoModoBsReventas(); }
-            if(id === 'rutas') { setTimeout(() => { window.iniciarMapaAdmin(); window.cargarPuntosRuta(); window.cargarSelectorPedidosRuta(); }, 200); }
+            if(id === 'rutas') { setTimeout(() => { window.iniciarMapaAdmin(); if (window.cargarMotorizadosYTarifario) window.cargarMotorizadosYTarifario(); window.cargarPuntosRuta(); window.cargarSelectorPedidosRuta(); }, 200); }
             if(id === 'brochure') { window.abrirModalBrochure(); }
             if(id === 'web-destacados') { window.cargarWebBanners(); window.cargarWebDestacados(); }
         };
@@ -2326,6 +2326,11 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
                 zonaMot.style.display = 'none';
                 document.getElementById('ped-motorizado').value = '';
                 document.getElementById('ped-tarifa-mot').value = '';
+                if (document.getElementById('ped-zona-tarifa')) document.getElementById('ped-zona-tarifa').value = '';
+                if (document.getElementById('ped-parada-extra')) document.getElementById('ped-parada-extra').checked = false;
+                if (document.getElementById('ped-cobrar-efectivo')) document.getElementById('ped-cobrar-efectivo').checked = false;
+                if (document.getElementById('ped-pagar-flete')) document.getElementById('ped-pagar-flete').checked = false;
+                if (window.toggleOpcionesCobroFleteForm) window.toggleOpcionesCobroFleteForm('ped');
             } else {
                 zonaMot.style.display = 'block';
             }
@@ -2354,6 +2359,14 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
             let trackingMotVal = SecuritySanitizer.cleanText(document.getElementById('tracking-motorizado').value, 100);
             const motorizadoVal = SecuritySanitizer.cleanText(document.getElementById('ped-motorizado').value, 50);
             const tarifaVal = SecuritySanitizer.sanitizeAmount(document.getElementById('ped-tarifa-mot').value);
+            const motObj = window.obtenerMotorizadoPorNombre ? window.obtenerMotorizadoPorNombre(motorizadoVal) : null;
+            const elZonaPed = document.getElementById('ped-zona-tarifa');
+            const zonaIdPed = elZonaPed ? elZonaPed.value : '';
+            const zonaNomPed = (elZonaPed && elZonaPed.selectedIndex > 0) ? elZonaPed.options[elZonaPed.selectedIndex].text.replace(/\s*\(\$.*?\)\s*$/, '').trim() : '';
+            const cobrarEfectivoPed = !!document.getElementById('ped-cobrar-efectivo')?.checked;
+            const montoCobrarPed = cobrarEfectivoPed ? SecuritySanitizer.sanitizeAmount(document.getElementById('ped-monto-cobrar')?.value) : 0;
+            const pagarFletePed = !!document.getElementById('ped-pagar-flete')?.checked;
+            const montoFletePed = pagarFletePed ? SecuritySanitizer.sanitizeAmount(document.getElementById('ped-monto-flete')?.value) : 0;
 
             // Limpieza inteligente al editar para pedidos viejos
             if (envioVal.includes('Motorizado')) {
@@ -2376,10 +2389,20 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
                 trackingMotorizado: trackingMotVal,
                 estado: "Pendiente",
                 fecha: new Date().toLocaleDateString("es-VE"),
+                timestamp: Date.now(),
                 productos: productos,
                 motorizado: motorizadoVal,
+                motorizadoId: motObj ? motObj.id : '',
+                zonaTarifaId: zonaIdPed,
+                zonaNombre: zonaNomPed,
                 tarifaMotorizado: tarifaVal,
                 pagoMotorizadoEstatus: motorizadoVal ? 'Pendiente' : '',
+                estatusMotorizado: motorizadoVal ? 'Asignado' : '',
+                cobrarEfectivoCliente: cobrarEfectivoPed,
+                montoCobrarCliente: montoCobrarPed,
+                pagarFleteOrigen: pagarFletePed,
+                montoFleteEstimado: montoFletePed,
+                liquidado: false,
                 rutasMotorizado: SecuritySanitizer.cleanAddress(document.getElementById('ped-ruta-mot').value, 300),
                 observaciones: SecuritySanitizer.cleanText(document.getElementById('ped-observaciones')?.value || '', 400)
             };
@@ -5301,6 +5324,13 @@ REGLAS CRÍTICAS:
             document.getElementById('edit-pedido-motorizado').value = ped.motorizado || '';
             document.getElementById('edit-pedido-tarifa').value = ped.tarifaMotorizado || '';
             document.getElementById('edit-pedido-ruta').value = ped.rutasMotorizado || '';
+            if (document.getElementById('edit-pedido-zona-tarifa')) document.getElementById('edit-pedido-zona-tarifa').value = ped.zonaTarifaId || '';
+            if (document.getElementById('edit-pedido-parada-extra')) document.getElementById('edit-pedido-parada-extra').checked = false;
+            if (document.getElementById('edit-pedido-cobrar-efectivo')) document.getElementById('edit-pedido-cobrar-efectivo').checked = !!ped.cobrarEfectivoCliente;
+            if (document.getElementById('edit-pedido-monto-cobrar')) document.getElementById('edit-pedido-monto-cobrar').value = ped.montoCobrarCliente || '';
+            if (document.getElementById('edit-pedido-pagar-flete')) document.getElementById('edit-pedido-pagar-flete').checked = !!ped.pagarFleteOrigen;
+            if (document.getElementById('edit-pedido-monto-flete')) document.getElementById('edit-pedido-monto-flete').value = ped.montoFleteEstimado || '';
+            if (window.toggleOpcionesCobroFleteForm) window.toggleOpcionesCobroFleteForm('edit');
             
             window.mostrarOpcionesMotorizado();
 
@@ -10802,6 +10832,7 @@ REGLAS CRÍTICAS:
             await runSafe('cargarHistorialReventas');
             
             await runSafe('cargarTasaBCV');
+            await runSafe('cargarMotorizadosYTarifario');
             await runSafe('cargarPuntosRuta');
             runSafe('inicializarEventosComprobante');
             
@@ -13187,74 +13218,10 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
             }
         };
 
-        // 💰 PANEL DE LIQUIDACIÓN DE MOTORIZADOS
-        window.abrirLiquidacionMotorizados = function() {
-            const lista = document.getElementById('lista-viajes-pendientes');
-            let viajesJhon = []; let totalJhon = 0;
-            let viajesBryan = []; let totalBryan = 0;
-
-            // Revisar la memoria local de pedidos
-            for (const docId in window.pedidosDBLocal) {
-                const ped = window.pedidosDBLocal[docId];
-                
-                // 🚀 CORRECCIÓN: Ahora busca cualquier pedido que tenga a un chofer asignado, omitiendo clones huérfanos
-                if (ped.motorizado && ped.motorizado !== '' && ped.pagoMotorizadoEstatus !== 'Pagado' && (!ped.cliente || !ped.cliente.includes('RUTA MAESTRA MULTIPARADA'))) {
-                    if (ped.motorizado === 'Jhon') {
-                        viajesJhon.push({ id: docId, ...ped });
-                        totalJhon += (parseFloat(ped.tarifaMotorizado) || 0);
-                    } else if (ped.motorizado === 'Bryan') {
-                        viajesBryan.push({ id: docId, ...ped });
-                        totalBryan += (parseFloat(ped.tarifaMotorizado) || 0);
-                    }
-                }
-            }
-
-            // Construir HTML del resumen
-            let html = '';
-            
-            const generarBloque = (nombre, viajes, total) => {
-                if(viajes.length === 0) return '';
-                let filas = viajes.map(v => `<div style="display:flex; justify-content:space-between; border-bottom:1px dashed #ccc; padding:4px 0; font-size:12px;"><span>${v.fecha} | ${v.tracking || 'Sin guía'} - ${v.cliente}</span> <strong>$${(v.tarifaMotorizado || 0).toFixed(2)}</strong></div>`).join('');
-                return `
-                    <div style="background: #f9f9f9; border: 1px solid #ddd; padding: 15px; border-radius: 6px; margin-bottom: 15px;">
-                        <h4 style="margin: 0 0 10px 0; color: #333; display: flex; justify-content: space-between; align-items: center;">
-                            <span><i class="fas fa-motorcycle"></i> Viajes de ${nombre}</span>
-                            <strong style="color:#d9534f;">Deuda: $${total.toFixed(2)}</strong>
-                        </h4>
-                        ${filas}
-                        <button onclick="marcarMotorizadoPagado('${nombre}')" style="margin-top: 10px; width: 100%; background: #28a745; color: white; border: none; padding: 8px; border-radius: 4px; font-weight: bold; cursor: pointer;">
-                            <i class="fas fa-check-double"></i> Marcar semana como PAGADA a ${nombre}
-                        </button>
-                    </div>
-                `;
-            };
-
-            html += generarBloque('Jhon', viajesJhon, totalJhon);
-            html += generarBloque('Bryan', viajesBryan, totalBryan);
-
-            if(html === '') html = '<div style="text-align:center; padding:20px; color:#666;">No hay viajes de motorizados pendientes por liquidar.</div>';
-
-            lista.innerHTML = html;
-            document.getElementById('modal-liquidar-motorizados').style.display = 'flex';
-        };
-
+        // 💰 PANEL DE LIQUIDACIÓN DE MOTORIZADOS (Implementado en Módulo Motorizados 2.0)
         window.marcarMotorizadoPagado = async function(nombreChofer) {
-            if(!confirm(`¿Estás seguro de marcar todos los viajes pendientes de ${nombreChofer} como PAGADOS?`)) return;
-            
-            try {
-                // Actualizamos todos los que correspondan
-                for (const docId in window.pedidosDBLocal) {
-                    const ped = window.pedidosDBLocal[docId];
-                    if (ped.motorizado === nombreChofer && ped.pagoMotorizadoEstatus !== 'Pagado' && (!ped.cliente || !ped.cliente.includes('RUTA MAESTRA MULTIPARADA'))) {
-                        await updateDoc(doc(db, "pedidos", docId), { pagoMotorizadoEstatus: 'Pagado' });
-                    }
-                }
-                alert(`¡Semana liquidada para ${nombreChofer} exitosamente!`);
-                window._pedidosTodosCache = null; if(document.getElementById('pedidos-mes-filtro')) document.getElementById('pedidos-mes-filtro').innerHTML = ''; window.cargarPedidos(); // Recargar datos frescos
-                document.getElementById('modal-liquidar-motorizados').style.display = 'none';
-            } catch (error) {
-                console.error(error);
-                alert("Hubo un error al intentar marcar los pagos.");
+            if (typeof window.abrirLiquidacionMotorizados === 'function') {
+                window.abrirLiquidacionMotorizados(true, nombreChofer);
             }
         };
 
@@ -13505,6 +13472,13 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
             document.getElementById('edit-pedido-motorizado').value = ped.motorizado || '';
             document.getElementById('edit-pedido-tarifa').value = ped.tarifaMotorizado || '';
             document.getElementById('edit-pedido-ruta').value = ped.rutasMotorizado || '';
+            if (document.getElementById('edit-pedido-zona-tarifa')) document.getElementById('edit-pedido-zona-tarifa').value = ped.zonaTarifaId || '';
+            if (document.getElementById('edit-pedido-parada-extra')) document.getElementById('edit-pedido-parada-extra').checked = false;
+            if (document.getElementById('edit-pedido-cobrar-efectivo')) document.getElementById('edit-pedido-cobrar-efectivo').checked = !!ped.cobrarEfectivoCliente;
+            if (document.getElementById('edit-pedido-monto-cobrar')) document.getElementById('edit-pedido-monto-cobrar').value = ped.montoCobrarCliente || '';
+            if (document.getElementById('edit-pedido-pagar-flete')) document.getElementById('edit-pedido-pagar-flete').checked = !!ped.pagarFleteOrigen;
+            if (document.getElementById('edit-pedido-monto-flete')) document.getElementById('edit-pedido-monto-flete').value = ped.montoFleteEstimado || '';
+            if (window.toggleOpcionesCobroFleteForm) window.toggleOpcionesCobroFleteForm('edit');
             
             window.mostrarOpcionesMotorizado();
 
@@ -13598,6 +13572,15 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
                 newTotal += preTotal;
             }
 
+            const motObjEdit = window.obtenerMotorizadoPorNombre ? window.obtenerMotorizadoPorNombre(motorizadoVal) : null;
+            const elZonaEdit = document.getElementById('edit-pedido-zona-tarifa');
+            const zonaIdEdit = elZonaEdit ? elZonaEdit.value : (pedOriginal.zonaTarifaId || '');
+            const zonaNomEdit = (elZonaEdit && elZonaEdit.selectedIndex > 0) ? elZonaEdit.options[elZonaEdit.selectedIndex].text.replace(/\s*\(\$.*?\)\s*$/, '').trim() : (pedOriginal.zonaNombre || '');
+            const cobrarEfectivoEdit = !!document.getElementById('edit-pedido-cobrar-efectivo')?.checked;
+            const montoCobrarEdit = cobrarEfectivoEdit ? SecuritySanitizer.sanitizeAmount(document.getElementById('edit-pedido-monto-cobrar')?.value) : 0;
+            const pagarFleteEdit = !!document.getElementById('edit-pedido-pagar-flete')?.checked;
+            const montoFleteEdit = pagarFleteEdit ? SecuritySanitizer.sanitizeAmount(document.getElementById('edit-pedido-monto-flete')?.value) : 0;
+
             const datosActualizados = {
                 email: document.getElementById('edit-pedido-email').value.trim(),
                 cliente: document.getElementById('edit-pedido-cliente').value.trim(),
@@ -13606,8 +13589,16 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
                 trackingMotorizado: trackingMotVal,
                 estado: document.getElementById('edit-pedido-estado').value,
                 motorizado: motorizadoVal,
+                motorizadoId: motObjEdit ? motObjEdit.id : (pedOriginal.motorizadoId || ''),
+                zonaTarifaId: zonaIdEdit,
+                zonaNombre: zonaNomEdit,
                 tarifaMotorizado: tarifaVal,
                 pagoMotorizadoEstatus: motorizadoVal ? (pedOriginal.pagoMotorizadoEstatus || 'Pendiente') : '',
+                estatusMotorizado: motorizadoVal ? (pedOriginal.estatusMotorizado || 'Asignado') : '',
+                cobrarEfectivoCliente: cobrarEfectivoEdit,
+                montoCobrarCliente: montoCobrarEdit,
+                pagarFleteOrigen: pagarFleteEdit,
+                montoFleteEstimado: montoFleteEdit,
                 rutasMotorizado: document.getElementById('edit-pedido-ruta').value.trim(),
                 productos: updatedProductos.length > 0 ? updatedProductos : pedOriginal.productos,
                 total: updatedProductos.length > 0 ? newTotal.toFixed(2) : pedOriginal.total
@@ -13866,13 +13857,16 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
         try { window.inicializarEventosComprobante(); } catch(e){}
 
         window.agregarParadaTemporal = async function() {
-            const lat = document.getElementById('ruta-lat').value;
-            const lng = document.getElementById('ruta-lng').value;
+            const latRaw = document.getElementById('ruta-lat').value;
+            const lngRaw = document.getElementById('ruta-lng').value;
             const nota = document.getElementById('stop-nota').value.trim();
             const pagoDinero = parseFloat(document.getElementById('stop-pago-dinero').value) || 0; 
             const estadoPago = document.getElementById('stop-pago').value;
             
-            if(!lat || !lng || !nota) { alert("⚠️ Haz clic en el mapa y escribe qué hará el motorizado."); return; }
+            if(!nota) { alert("⚠️ Escribe la dirección o tarea de la parada antes de agregarla."); return; }
+
+            const latNum = parseFloat(latRaw) || 0;
+            const lngNum = parseFloat(lngRaw) || 0;
 
             const inputArchivo = document.getElementById('archivoComprobante');
             const archivo = inputArchivo && inputArchivo.files && inputArchivo.files[0] ? inputArchivo.files[0] : null;
@@ -13895,14 +13889,14 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
                     alert("❌ Error al subir el comprobante a Storage: " + (error.message || error));
                     if (btnAgregar) {
                         btnAgregar.disabled = false;
-                        btnAgregar.innerHTML = '<i class="fas fa-plus"></i> Agregar Parada a la Ruta';
+                        btnAgregar.innerHTML = '<i class="fas fa-plus"></i> Agregar Parada a la Lista';
                     }
                     if (spinnerStatus) spinnerStatus.style.display = 'none';
                     return;
                 } finally {
                     if (btnAgregar) {
                         btnAgregar.disabled = false;
-                        btnAgregar.innerHTML = '<i class="fas fa-plus"></i> Agregar Parada a la Ruta';
+                        btnAgregar.innerHTML = '<i class="fas fa-plus"></i> Agregar Parada a la Lista';
                     }
                     if (spinnerStatus) spinnerStatus.style.display = 'none';
                 }
@@ -13911,7 +13905,7 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
             }
 
             const parada = {
-                lat: parseFloat(lat), lng: parseFloat(lng),
+                lat: latNum, lng: lngNum,
                 tipo: document.getElementById('stop-tipo').value,
                 pago: estadoPago,
                 tlf: document.getElementById('stop-tlf').value.trim() || 'Sin teléfono',
@@ -13926,8 +13920,10 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
             if(window.marcadorTemporal) window.mapaAdmin.removeLayer(window.marcadorTemporal);
             window.marcadorTemporal = null;
             
-            const marker = L.marker([lat, lng]).addTo(window.mapaAdmin).bindPopup(`<b>Parada ${window.rutaEnConstruccion.length}</b><br>${parada.tipo}: ${parada.nota}`);
-            window.marcadoresConstruccion.push(marker);
+            if (latNum !== 0 && lngNum !== 0 && window.mapaAdmin) {
+                const marker = L.marker([latNum, lngNum]).addTo(window.mapaAdmin).bindPopup(`<b>Parada ${window.rutaEnConstruccion.length}</b><br>${parada.tipo}: ${parada.nota}`);
+                window.marcadoresConstruccion.push(marker);
+            }
 
             window.actualizarListaRutaUI();
             
@@ -14092,11 +14088,13 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
 
         window.eliminarParadaTemporal = function(index) {
             window.rutaEnConstruccion.splice(index, 1);
-            window.marcadoresConstruccion.forEach(m => window.mapaAdmin.removeLayer(m));
+            window.marcadoresConstruccion.forEach(m => window.mapaAdmin && window.mapaAdmin.removeLayer(m));
             window.marcadoresConstruccion = [];
             window.rutaEnConstruccion.forEach((p, i) => {
-                const marker = L.marker([p.lat, p.lng]).addTo(window.mapaAdmin).bindPopup(`<b>Parada ${i+1}</b><br>${p.tipo}: ${p.nota}`);
-                window.marcadoresConstruccion.push(marker);
+                if (p.lat && p.lng && window.mapaAdmin) {
+                    const marker = L.marker([p.lat, p.lng]).addTo(window.mapaAdmin).bindPopup(`<b>Parada ${i+1}</b><br>${p.tipo}: ${p.nota}`);
+                    window.marcadoresConstruccion.push(marker);
+                }
             });
             window.actualizarListaRutaUI();
         };
@@ -14161,91 +14159,180 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
                 preview.style.display = 'block';
                 preview.innerHTML = `
                     <div style="display:flex; justify-content:space-between; align-items:center;">
-                        <strong style="color:#1d6fa5; font-size:13px;"><i class="fas fa-user-check"></i> ${ped.cliente || 'Cliente'}</strong>
+                        <strong style="color:#1d6fa5; font-size:13px;"><i class="fas fa-user-check"></i> ${SecuritySanitizer.escapeHtml(ped.cliente || 'Cliente')}</strong>
                         <span style="color:#28a745; font-weight:bold; font-size:13px;">$${Number(ped.total || 0).toFixed(2)}</span>
                     </div>
                     <div style="margin-top:4px; color:#555;">
-                        <i class="fas fa-phone"></i> <strong>Contacto:</strong> ${ped.telefono || ped.email || 'Sin teléfono'} | 
-                        <i class="fas fa-truck"></i> <strong>Envío:</strong> ${ped.envio || 'Delivery'}
+                        <i class="fas fa-phone"></i> <strong>Contacto:</strong> ${SecuritySanitizer.escapeHtml(ped.telefono || ped.email || 'Sin teléfono')} | 
+                        <i class="fas fa-truck"></i> <strong>Envío:</strong> ${SecuritySanitizer.escapeHtml(ped.envio || 'Delivery')}
                     </div>
                     <div style="margin-top:4px; color:#333;">
-                        <i class="fas fa-boxes"></i> <strong>Repuestos:</strong> ${productosStr || 'N/A'}
+                        <i class="fas fa-boxes"></i> <strong>Repuestos:</strong> ${SecuritySanitizer.escapeHtml(productosStr || 'N/A')}
                     </div>
                 `;
             }
 
-            // Auto-completar campos de parada
             const inputNota = document.getElementById('stop-nota');
             const inputTlf = document.getElementById('stop-tlf');
             const selectTipo = document.getElementById('stop-tipo');
             const selectChofer = document.getElementById('ruta-chofer');
+            const inputTarifaMot = document.getElementById('ruta-tarifa-motorizado');
+            const selectZona = document.getElementById('ruta-zona-tarifa');
 
             if (selectTipo) selectTipo.value = "Entrega";
             if (inputNota && (!inputNota.value || inputNota.value.startsWith('Entrega'))) {
-                inputNota.value = `Entrega a ${ped.cliente || 'Cliente'}: ${(productosStr || ped.envio || '').substring(0, 45)}`;
+                inputNota.value = `Entrega a ${ped.cliente || 'Cliente'}: ${(ped.rutasMotorizado || productosStr || ped.envio || '').substring(0, 60)}`;
             }
             if (inputTlf && (!inputTlf.value || inputTlf.value === 'Sin teléfono')) {
                 inputTlf.value = ped.telefono || '';
             }
-            if (ped.motorizado && (ped.motorizado === 'Jhon' || ped.motorizado === 'Bryan')) {
-                if (selectChofer) selectChofer.value = ped.motorizado;
+            if (ped.motorizado && selectChofer) {
+                const hasOpt = Array.from(selectChofer.options).some(o => o.value === ped.motorizado);
+                if (hasOpt) selectChofer.value = ped.motorizado;
             }
-            if (ped.tarifaMotorizado && parseFloat(ped.tarifaMotorizado) > 0) {
-                const inputCostoParada = document.getElementById('stop-pago-dinero');
-                if (inputCostoParada && (!inputCostoParada.value || parseFloat(inputCostoParada.value) === 0)) {
-                    inputCostoParada.value = parseFloat(ped.tarifaMotorizado).toFixed(2);
-                }
+            if (selectZona && ped.zonaTarifaId) {
+                selectZona.value = ped.zonaTarifaId;
             }
+            if (ped.tarifaMotorizado && parseFloat(ped.tarifaMotorizado) > 0 && inputTarifaMot) {
+                inputTarifaMot.value = parseFloat(ped.tarifaMotorizado).toFixed(2);
+            }
+            if (document.getElementById('ruta-cobrar-efectivo')) document.getElementById('ruta-cobrar-efectivo').checked = !!ped.cobrarEfectivoCliente;
+            if (document.getElementById('ruta-monto-cobrar')) document.getElementById('ruta-monto-cobrar').value = ped.montoCobrarCliente || '';
+            if (document.getElementById('ruta-pagar-flete')) document.getElementById('ruta-pagar-flete').checked = !!ped.pagarFleteOrigen;
+            if (document.getElementById('ruta-monto-flete')) document.getElementById('ruta-monto-flete').value = ped.montoFleteEstimado || '';
+            if (window.toggleOpcionesCobroFleteForm) window.toggleOpcionesCobroFleteForm('ruta');
         };
 
         window.cancelarEdicionRuta = function() {
             window.rutaEnConstruccion = [];
-            window.marcadoresConstruccion.forEach(m => window.mapaAdmin.removeLayer(m));
+            window.marcadoresConstruccion.forEach(m => window.mapaAdmin && window.mapaAdmin.removeLayer(m));
             window.marcadoresConstruccion = [];
             window.actualizarListaRutaUI();
             document.getElementById('edit-ruta-id').value = '';
             document.getElementById('ruta-pago').value = '';
+            if (document.getElementById('ruta-tarifa-motorizado')) document.getElementById('ruta-tarifa-motorizado').value = '';
+            if (document.getElementById('ruta-zona-tarifa')) document.getElementById('ruta-zona-tarifa').value = '';
+            if (document.getElementById('ruta-parada-extra')) document.getElementById('ruta-parada-extra').checked = false;
+            if (document.getElementById('ruta-cobrar-efectivo')) document.getElementById('ruta-cobrar-efectivo').checked = false;
+            if (document.getElementById('ruta-monto-cobrar')) document.getElementById('ruta-monto-cobrar').value = '';
+            if (document.getElementById('ruta-moneda-cobrar')) document.getElementById('ruta-moneda-cobrar').value = 'USD';
+            if (document.getElementById('ruta-pagar-flete')) document.getElementById('ruta-pagar-flete').checked = false;
+            if (document.getElementById('ruta-monto-flete')) document.getElementById('ruta-monto-flete').value = '';
+            if (window.toggleOpcionesCobroFleteForm) window.toggleOpcionesCobroFleteForm('ruta');
             const selectPedido = document.getElementById('ruta-pedido-asociado');
             if (selectPedido) selectPedido.value = '';
             const preview = document.getElementById('ruta-pedido-preview');
             if (preview) preview.style.display = 'none';
-            document.getElementById('titulo-ruta').innerHTML = '<i class="fas fa-route"></i> Armar Ruta Multiparada';
+            document.getElementById('titulo-ruta').innerHTML = '<i class="fab fa-whatsapp" style="color:#25D366;"></i> Nuevo Despacho / Carrera';
             document.getElementById('btn-cancelar-ruta').style.display = 'none';
-            document.getElementById('btn-guardar-ruta').innerHTML = '<i class="fab fa-whatsapp"></i> Guardar y Enviar';
+            document.getElementById('btn-guardar-ruta').innerHTML = '<i class="fab fa-whatsapp"></i> 📲 Enviar Ubicación y Orden por WhatsApp';
             window.limpiarArchivoComprobante();
             window._comprobanteUrlEnEdicion = '';
         };
 
-        window.guardarRutaCompleta = async function() {
-            if(window.rutaEnConstruccion.length === 0) { alert("⚠️ La ruta está vacía. Haz clic en el mapa y agrega al menos una parada."); return; }
+        window.construirMensajeDespachoWA = function(datos) {
+            const {
+                codigo, cliente, telefonoCliente, repuestos, direccion,
+                lat, lng, pagarFleteOrigen, montoFleteEstimado,
+                cobrarEfectivoCliente, cobroClienteUSD, cobroClienteOriginal, cobroClienteMoneda,
+                tasaBCV
+            } = datos;
 
-            const pedidoId = document.getElementById('ruta-pedido-asociado').value;
-            if (!pedidoId) {
-                alert("⚠️ Debes seleccionar un Pedido o Factura en el selector para asociar esta ruta.\nEsto vincula los datos al cliente y previene duplicados en la liquidación.");
-                document.getElementById('ruta-pedido-asociado').focus();
-                return;
+            const queryMaps = (lat && lng && Number(lat) !== 0 && Number(lng) !== 0)
+                ? `${lat},${lng}`
+                : encodeURIComponent(`${direccion || cliente || 'Caracas'}, Venezuela`);
+            const urlMaps = `https://www.google.com/maps/search/?api=1&query=${queryMaps}`;
+
+            let instruccionDinero = 'SOLO ENTREGA (Ya pagado)';
+            if (pagarFleteOrigen && cobrarEfectivoCliente) {
+                const cobroTxt = cobroClienteMoneda === 'VES'
+                    ? `Bs ${Number(cobroClienteOriginal || 0).toFixed(2)} ($${Number(cobroClienteUSD || 0).toFixed(2)})`
+                    : `$${Number(cobroClienteUSD || 0).toFixed(2)}`;
+                instruccionDinero = `COBRAR AL CLIENTE: ${cobroTxt} Y PAGAR FLETE EN AGENCIA (Guardar foto de guía) - NO COBRO A DESTINO${montoFleteEstimado > 0 ? ` (Est: $${Number(montoFleteEstimado).toFixed(2)})` : ''}`;
+            } else if (pagarFleteOrigen) {
+                instruccionDinero = `PAGAR FLETE EN AGENCIA (Guardar foto de guía) - NO COBRO A DESTINO${montoFleteEstimado > 0 ? ` (Flete est: $${Number(montoFleteEstimado).toFixed(2)})` : ''}`;
+            } else if (cobrarEfectivoCliente) {
+                const cobroTxt = cobroClienteMoneda === 'VES'
+                    ? `Bs ${Number(cobroClienteOriginal || 0).toFixed(2)} (Ref $${Number(cobroClienteUSD || 0).toFixed(2)})`
+                    : `$${Number(cobroClienteUSD || 0).toFixed(2)}${tasaBCV > 0 ? ` / Bs ${(Number(cobroClienteUSD || 0) * tasaBCV).toFixed(2)}` : ''}`;
+                instruccionDinero = `COBRAR AL CLIENTE: ${cobroTxt}`;
             }
 
-            const chofer = SecuritySanitizer.cleanText(document.getElementById('ruta-chofer').value, 50);
-            const pagoTotal = SecuritySanitizer.sanitizeAmount(document.getElementById('ruta-pago').value);
+            return `*DESPACHO F&B PARTS - #${codigo}*\n` +
+                `*Cliente:* ${cliente || 'Cliente'}${telefonoCliente ? ` (${telefonoCliente})` : ''}\n` +
+                `*Repuestos:* ${repuestos || 'Ver detalle / Entrega'}\n` +
+                `*Ubicación Maps:* ${urlMaps}\n` +
+                `*Dirección exacta / referencia:* ${direccion || 'Confirmar con cliente'}\n` +
+                `*Instrucción de dinero:* ${instruccionDinero}\n\n` +
+                `_Por favor responde este mensaje con la foto de entrega o guía al completar._`;
+        };
+
+        window.guardarRutaCompleta = async function() {
+            const pedidoId = (document.getElementById('ruta-pedido-asociado')?.value || '').trim();
+            const pedOriginal = pedidoId ? (window.pedidosDBLocal[pedidoId] || {}) : {};
+            const notaQuick = (document.getElementById('stop-nota')?.value || '').trim();
+
+            if (window.rutaEnConstruccion.length === 0) {
+                if (!notaQuick && !pedidoId) {
+                    alert("⚠️ Escribe una dirección exacta / referencia o selecciona un pedido.");
+                    document.getElementById('stop-nota')?.focus();
+                    return;
+                }
+                const latNum = parseFloat(document.getElementById('ruta-lat')?.value) || 0;
+                const lngNum = parseFloat(document.getElementById('ruta-lng')?.value) || 0;
+                window.rutaEnConstruccion.push({
+                    lat: latNum,
+                    lng: lngNum,
+                    tipo: document.getElementById('stop-tipo')?.value || 'Entrega',
+                    pago: document.getElementById('stop-pago')?.value || 'Pagado',
+                    tlf: document.getElementById('stop-tlf')?.value.trim() || pedOriginal.telefono || '',
+                    confianza: document.getElementById('stop-confianza')?.value || 'Conocido',
+                    pagoDinero: parseFloat(document.getElementById('stop-pago-dinero')?.value) || 0,
+                    nota: notaQuick || pedOriginal.direccion || (pedOriginal.cliente ? `Entrega a ${pedOriginal.cliente}` : 'Diligencia / Carrera'),
+                    comprobanteUrl: window._comprobanteUrlEnEdicion || ''
+                });
+            }
+
+            const chofer = SecuritySanitizer.cleanText(document.getElementById('ruta-chofer').value, 60);
+            if (!chofer) { alert("⚠️ Selecciona un motorizado."); return; }
+            const motObj = window.obtenerMotorizadoPorNombre ? window.obtenerMotorizadoPorNombre(chofer) : null;
+
+            const tarifaMotInput = SecuritySanitizer.sanitizeAmount(document.getElementById('ruta-tarifa-motorizado')?.value);
+            const pagoParadasTotal = SecuritySanitizer.sanitizeAmount(document.getElementById('ruta-pago')?.value);
+            const tarifaFinalMotorizado = tarifaMotInput > 0 ? tarifaMotInput : pagoParadasTotal;
+
+            const elZonaRuta = document.getElementById('ruta-zona-tarifa');
+            const zonaTarifaId = elZonaRuta ? elZonaRuta.value : '';
+            const zonaNombre = (elZonaRuta && elZonaRuta.selectedIndex > 0)
+                ? elZonaRuta.options[elZonaRuta.selectedIndex].text.replace(/\s*\(\$.*?\)\s*$/, '').trim()
+                : '';
+
+            const tasaBCV = (window.obtenerTasaBCVActual ? window.obtenerTasaBCVActual() : 0) || window.tasaVivaBCV || 0;
+            const cobrarEfectivoCliente = !!document.getElementById('ruta-cobrar-efectivo')?.checked;
+            const cobroMoneda = document.getElementById('ruta-moneda-cobrar')?.value || 'USD';
+            const cobroRaw = cobrarEfectivoCliente ? SecuritySanitizer.sanitizeAmount(document.getElementById('ruta-monto-cobrar')?.value) : 0;
+            const cobroClienteUSD = (cobroMoneda === 'VES' && tasaBCV > 0) ? Math.round((cobroRaw / tasaBCV) * 100) / 100 : cobroRaw;
+            const pagarFleteOrigen = !!document.getElementById('ruta-pagar-flete')?.checked;
+            const montoFleteEstimado = pagarFleteOrigen ? SecuritySanitizer.sanitizeAmount(document.getElementById('ruta-monto-flete')?.value) : 0;
+
             const editRutaId = document.getElementById('edit-ruta-id').value;
-            const rutaIdMaster = editRutaId ? editRutaId : "RUTA-" + Date.now();
+            const codigoCorto = String(Date.now()).slice(-5);
+            const rutaIdMaster = editRutaId ? editRutaId : `DSP-${codigoCorto}`;
             
             const btn = document.getElementById('btn-guardar-ruta');
-            btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Guardando y vinculando...'; btn.disabled = true;
+            btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Guardando y preparando WhatsApp...'; btn.disabled = true;
 
             try {
                 if (editRutaId) {
                     const qPuntos = query(collection(db, "rutas_puntos"), where("rutaId", "==", editRutaId));
                     const snapPuntos = await getDocs(qPuntos);
-                    snapPuntos.forEach(async (d) => await deleteDoc(d.ref));
+                    await Promise.all(snapPuntos.docs.map(d => deleteDoc(d.ref)));
                 }
 
-                const pedOriginal = window.pedidosDBLocal[pedidoId] || {};
                 const paradas = window.rutaEnConstruccion.map((p, i) => ({
                     orden: i + 1,
                     tipo: SecuritySanitizer.cleanText(p.tipo, 30),
-                    nota: SecuritySanitizer.cleanNote(p.nota, 200),
+                    nota: SecuritySanitizer.cleanNote(p.nota, 250),
                     tlf: SecuritySanitizer.cleanPhone(p.tlf),
                     pago: SecuritySanitizer.cleanText(p.pago, 50),
                     confianza: SecuritySanitizer.cleanText(p.confianza, 50),
@@ -14253,23 +14340,58 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
                     lat: typeof p.lat === 'number' ? p.lat : parseFloat(p.lat) || 0,
                     lng: typeof p.lng === 'number' ? p.lng : parseFloat(p.lng) || 0,
                     comprobanteUrl: p.comprobanteUrl ? SecuritySanitizer.cleanText(p.comprobanteUrl, 1000) : '',
-                    estado: "Activa"
+                    estado: "En Ruta"
                 }));
 
+                const clienteTitulo = pedOriginal.cliente
+                    ? SecuritySanitizer.cleanText(pedOriginal.cliente, 120)
+                    : SecuritySanitizer.cleanText(paradas[0]?.nota || 'Despacho Manual', 120);
+
+                let repuestosBrief = 'Ver detalle con despacho';
+                if (Array.isArray(pedOriginal.productos) && pedOriginal.productos.length > 0) {
+                    repuestosBrief = pedOriginal.productos.map(x => `${x.cantidad}x ${x.nombre}`).join(', ');
+                } else if (pedOriginal.producto) {
+                    repuestosBrief = `${pedOriginal.cantidad || 1}x ${pedOriginal.producto}`;
+                } else if (paradas[0]?.tipo) {
+                    repuestosBrief = `${paradas[0].tipo}${zonaNombre ? ` (${zonaNombre})` : ''}`;
+                }
+
                 let resumenRuta = "";
+                const nowMs = Date.now();
+                const ahoraDate = new Date();
+                const fechaHoy = ahoraDate.toLocaleDateString("es-VE");
+                const horaSalida = ahoraDate.toLocaleTimeString("es-VE", { hour: '2-digit', minute: '2-digit' });
+
                 for (let i = 0; i < paradas.length; i++) {
                     const p = paradas[i];
                     resumenRuta += `${p.tipo} ${p.nota} -> `;
                     
                     await setDoc(doc(collection(db, "rutas_puntos")), {
                         rutaId: rutaIdMaster,
-                        pedidoId: pedidoId,
-                        cliente: SecuritySanitizer.cleanText(pedOriginal.cliente || "Cliente", 120),
+                        pedidoId: pedidoId || '',
+                        cliente: clienteTitulo,
+                        telefonoCliente: SecuritySanitizer.cleanPhone(pedOriginal.telefono || p.tlf || ''),
+                        repuestos: SecuritySanitizer.cleanText(repuestosBrief, 240),
                         orden: i + 1,
                         chofer: chofer,
+                        motorizadoId: motObj ? motObj.id : '',
+                        zonaTarifaId: zonaTarifaId,
+                        zonaNombre: zonaNombre,
+                        tarifaMotorizado: tarifaFinalMotorizado,
+                        tarifaMotorizadoUSD: tarifaFinalMotorizado,
+                        pagoMotorizadoEstatus: "Pendiente",
+                        estatusMotorizado: "En Ruta",
+                        cobrarEfectivoCliente,
+                        cobroClienteUSD,
+                        cobroClienteOriginal: cobroRaw,
+                        cobroClienteMoneda: cobroMoneda,
+                        montoCobrarCliente: cobroClienteUSD,
+                        pagarFleteOrigen,
+                        montoFleteEstimado,
+                        liquidado: false,
                         subChofer: "",
-                        rutaPagoTotal: pagoTotal,
-                        nota: `(Parada ${i+1}) ${p.nota} | Tlf: ${p.tlf} | ${p.pago} | ${p.confianza}`,
+                        rutaPagoTotal: pagoParadasTotal,
+                        nota: `(Parada ${i+1}) ${p.nota} | Tlf: ${p.tlf} | ${p.pago}`,
                         rawTipo: p.tipo,
                         rawNota: p.nota,
                         rawTlf: p.tlf,
@@ -14279,54 +14401,90 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
                         lat: p.lat,
                         lng: p.lng,
                         comprobanteUrl: p.comprobanteUrl || '',
-                        fecha: new Date().toLocaleDateString("es-VE"),
-                        timestamp: Date.now(),
-                        estado: "Activa"
+                        fecha: fechaHoy,
+                        fechaSalida: fechaHoy,
+                        horaSalida: horaSalida,
+                        timestampSalida: nowMs,
+                        timestamp: nowMs,
+                        estado: "En Ruta"
                     });
                 }
 
-                // 🚀 ACTUALIZAMOS DIRECTAMENTE EL DOCUMENTO DEL PEDIDO ORIGINAL
-                // (Cero creación de pedidos clonados "RUTA MAESTRA MULTIPARADA")
-                const datosActualizadosPedido = {
-                    motorizado: chofer,
-                    tarifaMotorizado: pagoTotal,
-                    pagoMotorizadoEstatus: pedOriginal.pagoMotorizadoEstatus || "Pendiente",
-                    trackingMotorizado: rutaIdMaster,
-                    rutasMotorizado: resumenRuta.slice(0, -4),
-                    rutaPuntos: paradas,
-                    rutaId: rutaIdMaster,
-                    subChofer: "",
-                    rutaEstado: "Activa",
-                    fechaRuta: new Date().toLocaleDateString("es-VE"),
-                    timestampRuta: Date.now()
-                };
-
-                if (pedOriginal.estado === 'Pendiente') {
-                    datosActualizadosPedido.estado = 'En camino';
+                if (pedidoId) {
+                    const datosActualizadosPedido = {
+                        motorizado: chofer,
+                        motorizadoId: motObj ? motObj.id : '',
+                        zonaTarifaId,
+                        zonaNombre,
+                        tarifaMotorizado: tarifaFinalMotorizado,
+                        tarifaMotorizadoUSD: tarifaFinalMotorizado,
+                        pagoMotorizadoEstatus: pedOriginal.pagoMotorizadoEstatus || "Pendiente",
+                        estatusMotorizado: "En Ruta",
+                        cobrarEfectivoCliente,
+                        cobroClienteUSD,
+                        cobroClienteOriginal: cobroRaw,
+                        cobroClienteMoneda: cobroMoneda,
+                        montoCobrarCliente: cobroClienteUSD,
+                        pagarFleteOrigen,
+                        montoFleteEstimado,
+                        liquidado: pedOriginal.liquidado === true,
+                        trackingMotorizado: rutaIdMaster,
+                        rutasMotorizado: resumenRuta.slice(0, -4),
+                        rutaPuntos: paradas,
+                        rutaId: rutaIdMaster,
+                        subChofer: "",
+                        rutaEstado: "En Ruta",
+                        fechaRuta: fechaHoy,
+                        fechaSalida: fechaHoy,
+                        horaSalida: horaSalida,
+                        timestampSalida: nowMs,
+                        timestampRuta: nowMs
+                    };
+                    if (pedOriginal.estado === 'Pendiente') {
+                        datosActualizadosPedido.estado = 'En camino';
+                    }
+                    await updateDoc(doc(db, "pedidos", pedidoId), datosActualizadosPedido);
                 }
 
-                await updateDoc(doc(db, "pedidos", pedidoId), datosActualizadosPedido);
-
-                let waText = `🛵 *RUTA ASIGNADA A PEDIDO* 🛵\n*Cliente:* ${pedOriginal.cliente || 'Cliente'}\n*Chofer:* ${chofer}\n*Total Servicio:* $${pagoTotal}\n\n`;
-                window.rutaEnConstruccion.forEach((p, i) => {
-                    const icon = p.tipo === 'Retiro' ? '🟢' : '🔵';
-                    const comprobanteTexto = p.comprobanteUrl ? `\n🧾 Comprobante: ${p.comprobanteUrl}` : '';
-                    waText += `*${icon} PARADA ${i+1}: ${p.tipo.toUpperCase()} ($${p.pagoDinero})*\n📦 Tarea: ${p.nota}\n📞 Tlf: ${p.tlf}\n💰 Estatus: ${p.pago}${comprobanteTexto}\n🛡️ Zona: ${p.confianza}\n📍 GPS: https://maps.google.com/?q=${p.lat},${p.lng}\n\n`;
+                const dirExacta = paradas.map(p => p.nota).filter(Boolean).join(' -> ');
+                const waText = window.construirMensajeDespachoWA({
+                    codigo: rutaIdMaster,
+                    cliente: clienteTitulo,
+                    telefonoCliente: pedOriginal.telefono || paradas[0]?.tlf || '',
+                    repuestos: repuestosBrief,
+                    direccion: dirExacta,
+                    lat: paradas[0]?.lat || 0,
+                    lng: paradas[0]?.lng || 0,
+                    pagarFleteOrigen,
+                    montoFleteEstimado,
+                    cobrarEfectivoCliente,
+                    cobroClienteUSD,
+                    cobroClienteOriginal: cobroRaw,
+                    cobroClienteMoneda: cobroMoneda,
+                    tasaBCV
                 });
-                waText += `*(Ingresa al Portal de Motorizados para ver tu entrega y navegar)*`;
 
                 window.cancelarEdicionRuta(); 
-                window.cargarPuntosRuta(); 
-                if (typeof window.cargarPedidos === 'function') await (async () => { window._pedidosTodosCache = null; if(document.getElementById('pedidos-mes-filtro')) document.getElementById('pedidos-mes-filtro').innerHTML = ''; await window.cargarPedidos(); })() 
+                document.getElementById('stop-nota').value = '';
+                document.getElementById('stop-tlf').value = '';
+                document.getElementById('stop-pago-dinero').value = '';
+                await window.cargarPuntosRuta(); 
+                if (typeof window.cargarPedidos === 'function') {
+                    window._pedidosTodosCache = null;
+                    if (document.getElementById('pedidos-mes-filtro')) document.getElementById('pedidos-mes-filtro').innerHTML = '';
+                    await window.cargarPedidos();
+                }
 
-                const telefonosChoferes = { "Jhon": "584120000000", "Bryan": "584120161036" };
-                const numeroDestino = telefonosChoferes[chofer] || "";
-                window.abrirEnlaceExternoSeguro(`https://api.whatsapp.com/send?phone=${numeroDestino}&text=${encodeURIComponent(waText)}`, 'Enviar Ruta por WhatsApp al Chofer');
+                const numeroDestino = window.normalizarTlfWhatsApp ? window.normalizarTlfWhatsApp(motObj ? motObj.telefono : '') : '';
+                const waUrl = numeroDestino
+                    ? `https://wa.me/${numeroDestino}?text=${encodeURIComponent(waText)}`
+                    : `https://wa.me/?text=${encodeURIComponent(waText)}`;
+                window.abrirEnlaceExternoSeguro(waUrl, '📲 Enviar Ubicación y Orden por WhatsApp');
 
             } catch(error) {
                 console.error(error); alert("Hubo un error al guardar: " + error.message);
             }
-            btn.innerHTML = '<i class="fab fa-whatsapp"></i> Guardar y Enviar'; btn.disabled = false;
+            btn.innerHTML = '<i class="fab fa-whatsapp"></i> 📲 Enviar Ubicación y Orden por WhatsApp'; btn.disabled = false;
         };
 
         window.cargarPuntosRuta = async function() {
@@ -14347,39 +14505,74 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
                 window.marcadoresGuardados = [];
                 window.rutasAgrupadasLocal = {};
 
-                if(snap.empty) { 
-                    tbody.innerHTML = '<tr><td colspan="4" style="text-align:center;">No hay rutas asignadas.</td></tr>'; 
+                const pedidosYaEnRutas = new Set();
+
+                snap.forEach(docSnap => {
+                    const data = docSnap.data();
+                    const rId = data.rutaId || docSnap.id; 
+                    if (data.pedidoId) pedidosYaEnRutas.add(data.pedidoId);
+
+                    if(!window.rutasAgrupadasLocal[rId]) {
+                        window.rutasAgrupadasLocal[rId] = {
+                            rutaId: rId,
+                            pedidoId: data.pedidoId || '',
+                            cliente: data.cliente || '',
+                            chofer: data.chofer,
+                            fecha: data.fecha,
+                            pagoTotal: data.rutaPagoTotal || 0,
+                            puntos: []
+                        };
+                    }
+                    if (data.cliente && !window.rutasAgrupadasLocal[rId].cliente) {
+                        window.rutasAgrupadasLocal[rId].cliente = data.cliente;
+                    }
+                    window.rutasAgrupadasLocal[rId].puntos.push({ idDoc: docSnap.id, ...data });
+
+                    // 📍 DIBUJAMOS EL PIN DE LA PARADA EN EL MAPA CON EL COLOR DEL CHOFER
+                    if(data.lat && data.lng && data.estado !== 'Completada' && window.mapaAdmin) {
+                        const colorChofer = window.coloresMotorizados[data.chofer] || "#333";
+                        const pinHtml = `<div style="color: ${colorChofer}; font-size: 32px; text-shadow: 2px 2px 4px rgba(0,0,0,0.5); text-align: center; margin-top:-10px;"><i class="fas fa-map-marker-alt"></i></div>`;
+                        const pinIconColor = L.divIcon({ className: '', html: pinHtml, iconSize: [30, 30], iconAnchor: [15, 30] });
+
+                        const m = L.marker([data.lat, data.lng], {icon: pinIconColor}).addTo(window.mapaAdmin).bindPopup(`<b>${SecuritySanitizer.escapeHtml(data.chofer)}</b><br>${data.cliente ? `<b>Cliente:</b> ${SecuritySanitizer.escapeHtml(data.cliente)}<br>` : ''}${SecuritySanitizer.escapeHtml(data.nota)}`);
+                        window.marcadoresGuardados.push(m);
+                    }
+                });
+
+                // Integrar también pedidos asignados a motorizado que aún no tengan rutas_puntos
+                Object.keys(window.pedidosDBLocal || {}).forEach(pedId => {
+                    if (pedidosYaEnRutas.has(pedId)) return;
+                    const ped = window.pedidosDBLocal[pedId];
+                    if (!ped || !ped.motorizado || (ped.cliente && ped.cliente.includes('RUTA MAESTRA MULTIPARADA'))) return;
+                    const rId = ped.rutaId || `PED-${pedId}`;
+                    window.rutasAgrupadasLocal[rId] = {
+                        rutaId: rId,
+                        pedidoId: pedId,
+                        cliente: ped.cliente || 'Cliente',
+                        chofer: ped.motorizado,
+                        fecha: ped.fechaRuta || ped.fecha || '',
+                        pagoTotal: parseFloat(ped.tarifaMotorizado) || 0,
+                        soloPedido: true,
+                        puntos: [{
+                            orden: 1,
+                            rawTipo: 'Entrega',
+                            rawNota: ped.rutasMotorizado || ped.direccion || (ped.zonaNombre ? `Zona: ${ped.zonaNombre}` : 'Entrega de pedido'),
+                            rawPago: 'Pedido',
+                            estado: (ped.estado === 'Entregado' || ped.estatusMotorizado === 'Entregado') ? 'Completada' : 'Activa',
+                            estatusMotorizado: ped.estatusMotorizado,
+                            tarifaMotorizado: parseFloat(ped.tarifaMotorizado) || 0,
+                            pagarFleteOrigen: !!ped.pagarFleteOrigen,
+                            cobrarEfectivoCliente: !!ped.cobrarEfectivoCliente,
+                            montoCobrarCliente: parseFloat(ped.montoCobrarCliente) || 0
+                        }]
+                    };
+                });
+
+                if(Object.keys(window.rutasAgrupadasLocal).length === 0) { 
+                    if (window.renderizarDespachosEnRutaCards) window.renderizarDespachosEnRutaCards([]);
+                    tbody.innerHTML = '<tr><td colspan="4" style="text-align:center;">No hay despachos asignados.</td></tr>'; 
                 } else {
-                    snap.forEach(docSnap => {
-                        const data = docSnap.data();
-                        const rId = data.rutaId || docSnap.id; 
-                        
-                        if(!window.rutasAgrupadasLocal[rId]) {
-                            window.rutasAgrupadasLocal[rId] = {
-                                rutaId: rId,
-                                pedidoId: data.pedidoId || '',
-                                cliente: data.cliente || '',
-                                chofer: data.chofer,
-                                fecha: data.fecha,
-                                pagoTotal: data.rutaPagoTotal || 0,
-                                puntos: []
-                            };
-                        }
-                        if (data.cliente && !window.rutasAgrupadasLocal[rId].cliente) {
-                            window.rutasAgrupadasLocal[rId].cliente = data.cliente;
-                        }
-                        window.rutasAgrupadasLocal[rId].puntos.push({ idDoc: docSnap.id, ...data });
-
-                        // 📍 DIBUJAMOS EL PIN DE LA PARADA EN EL MAPA CON EL COLOR DEL CHOFER
-                        if(data.lat && data.lng && data.estado !== 'Completada') {
-                            const colorChofer = window.coloresMotorizados[data.chofer] || "#333";
-                            const pinHtml = `<div style="color: ${colorChofer}; font-size: 32px; text-shadow: 2px 2px 4px rgba(0,0,0,0.5); text-align: center; margin-top:-10px;"><i class="fas fa-map-marker-alt"></i></div>`;
-                            const pinIconColor = L.divIcon({ className: '', html: pinHtml, iconSize: [30, 30], iconAnchor: [15, 30] });
-
-                            const m = L.marker([data.lat, data.lng], {icon: pinIconColor}).addTo(window.mapaAdmin).bindPopup(`<b>${data.chofer}</b><br>${data.cliente ? `<b>Cliente:</b> ${data.cliente}<br>` : ''}${data.nota}`);
-                            window.marcadoresGuardados.push(m);
-                        }
-                    });
+                    if (window.renderizarDespachosEnRutaCards) window.renderizarDespachosEnRutaCards(Object.values(window.rutasAgrupadasLocal));
 
                     // ── Filtro mensual de rutas ──
                     const selectRutasMes = document.getElementById('rutas-mes-filtro');
@@ -14429,45 +14622,82 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
 
                     rutasFiltradas.forEach(ruta => {
                         ruta.puntos.sort((a,b) => (a.orden || 0) - (b.orden || 0));
-                        
-                        const colorChofer = window.coloresMotorizados[ruta.chofer] || "#333";
-                        const todasCompletadas = ruta.puntos.every(p => p.estado === "Completada");
-                        const badgeRuta = todasCompletadas ? 
-                            `<span style="background:#28a745; color:white; padding:3px 6px; border-radius:4px; font-size:10px;"><i class="fas fa-check-double"></i> Ruta Terminada</span>` : 
-                            `<span style="background:#f0ad4e; color:white; padding:3px 6px; border-radius:4px; font-size:10px;"><i class="fas fa-motorcycle"></i> En Progreso</span>`;
-                        
+                        const firstP = ruta.puntos[0] || {};
+                        const pedLink = ruta.pedidoId && window.pedidosDBLocal ? window.pedidosDBLocal[ruta.pedidoId] : null;
+                        const colorChofer = window.coloresMotorizados[ruta.chofer] || "#385723";
+                        const todasCompletadas = ruta.puntos.every(p => p.estado === "Completada") || (pedLink && (pedLink.estado === 'Entregado' || pedLink.estatusMotorizado === 'Entregado'));
+                        const estatusMot = (pedLink && pedLink.estatusMotorizado) || firstP.estatusMotorizado || (todasCompletadas ? 'Entregado' : 'Asignado');
+                        const tarifaShow = parseFloat((pedLink && pedLink.tarifaMotorizado) || firstP.tarifaMotorizado || ruta.pagoTotal || 0);
+                        const fotoUrl = (pedLink && pedLink.fotoEntregaUrl) || firstP.fotoEntregaUrl || '';
+                        const sinGps = pedLink ? !!pedLink.sinGps : !!firstP.sinGps;
+                        const tieneGpsEntrega = !!((pedLink && pedLink.gpsEntrega) || firstP.gpsEntrega);
+                        const liquidado = pedLink ? (pedLink.liquidado === true || pedLink.pagoMotorizadoEstatus === 'Pagado') : (firstP.liquidado === true || firstP.pagoMotorizadoEstatus === 'Pagado');
+                        const pagarFlete = !!(pedLink ? pedLink.pagarFleteOrigen : firstP.pagarFleteOrigen);
+                        const cobrarEfec = !!(pedLink ? pedLink.cobrarEfectivoCliente : firstP.cobrarEfectivoCliente);
+                        const montoCobrar = parseFloat((pedLink ? pedLink.montoCobrarCliente : firstP.montoCobrarCliente) || 0);
+
+                        const badgeEstatus = estatusMot === 'Entregado'
+                            ? `<span style="background:#dcfce7; color:#166534; padding:2px 7px; border-radius:999px; font-size:10px; font-weight:700;">✅ Entregado</span>`
+                            : (estatusMot === 'En Ruta' || estatusMot === 'En Camino'
+                                ? `<span style="background:#dbeafe; color:#1e40af; padding:2px 7px; border-radius:999px; font-size:10px; font-weight:700;">🏍️ En Ruta</span>`
+                                : `<span style="background:#fef3c7; color:#92400e; padding:2px 7px; border-radius:999px; font-size:10px; font-weight:700;">📌 Asignado</span>`);
+
+                        const badgeLiq = liquidado
+                            ? `<span style="background:#e2e8f0; color:#475569; padding:2px 6px; border-radius:4px; font-size:10px;">Liquidado</span>`
+                            : `<span style="background:#fff7ed; color:#c2410c; border:1px solid #fed7aa; padding:2px 6px; border-radius:4px; font-size:10px; font-weight:700;">Por liquidar</span>`;
+
+                        const evHtml = `
+                            ${fotoUrl ? `<a href="${SecuritySanitizer.escapeHtml(fotoUrl)}" target="_blank" style="background:#e0f2fe; color:#0369a1; padding:2px 6px; border-radius:4px; font-size:10px; font-weight:700; text-decoration:none;"><i class="fas fa-camera"></i> Foto WA</a>` : ''}
+                        `;
+
                         let desgloseHtml = ruta.puntos.map((p, i) => {
                             const isDone = p.estado === 'Completada';
                             const icon = isDone ? '<i class="fas fa-check-circle" style="color:#28a745;"></i>' : '<i class="fas fa-clock" style="color:#f0ad4e;"></i>';
                             const style = isDone ? 'text-decoration: line-through; color: #999;' : 'color: #555;';
-                            const delegadoStr = p.subChofer ? ` <span style="background:#1d6fa5; color:white; padding:2px 4px; border-radius:3px; font-size:9px;">Delegado a ${p.subChofer}</span>` : '';
+                            const delegadoStr = p.subChofer ? ` <span style="background:#1d6fa5; color:white; padding:2px 4px; border-radius:3px; font-size:9px;">Delegado a ${SecuritySanitizer.escapeHtml(p.subChofer)}</span>` : '';
                             
                             let comprobanteHtml = '';
                             if (p.comprobanteUrl) {
-                                comprobanteHtml = ` <a href="${p.comprobanteUrl}" target="_blank" style="color:#0284c7; text-decoration:underline; font-weight:bold; font-size:10px; margin-left:4px;" title="Ver comprobante de pago"><i class="fas fa-receipt"></i> Comprobante</a>`;
+                                comprobanteHtml = ` <a href="${SecuritySanitizer.escapeHtml(p.comprobanteUrl)}" target="_blank" style="color:#0284c7; text-decoration:underline; font-weight:bold; font-size:10px; margin-left:4px;" title="Ver comprobante de pago"><i class="fas fa-receipt"></i> Comprobante</a>`;
                             } else if (p.pago === 'Por Pagar' || p.rawPago === 'Por Pagar') {
                                 comprobanteHtml = ` <button type="button" onclick="window.abrirModalPagoEnVivo('${ruta.rutaId}', ${i})" style="background:#10b981; color:white; border:none; padding:1px 6px; border-radius:3px; font-size:9px; cursor:pointer; margin-left:4px; font-weight:bold;" title="Subir comprobante y marcar Pagado"><i class="fas fa-upload"></i> Pagar en vivo</button>`;
                             }
 
-                            return `<div style="font-size:11px; margin-bottom:3px; ${style}"><b>${i+1}.</b> ${icon} ${p.rawTipo||'Punto'}: ${p.rawNota || p.nota} (${p.rawPago || p.pago || 'N/A'})${comprobanteHtml}${delegadoStr}</div>`;
+                            return `<div style="font-size:11px; margin-bottom:3px; ${style}"><b>${i+1}.</b> ${icon} ${SecuritySanitizer.escapeHtml(p.rawTipo||'Punto')}: ${SecuritySanitizer.escapeHtml(p.rawNota || p.nota)} (${SecuritySanitizer.escapeHtml(p.rawPago || p.pago || 'N/A')})${comprobanteHtml}${delegadoStr}</div>`;
                         }).join('');
 
-                        const clienteTitulo = ruta.cliente ? `👤 ${ruta.cliente} - ` : '';
+                        const alertasHtml = `
+                            ${pagarFlete ? `<div style="background:#fef2f2; border:1px solid #ef4444; color:#991b1b; font-size:10px; font-weight:800; padding:2px 6px; border-radius:4px; margin-bottom:4px; display:inline-block;">🚨 PAGAR FLETE EN ORIGEN - NO COBRO A DESTINO</div>` : ''}
+                            ${cobrarEfec ? `<div style="background:#fffbeb; border:1px solid #f59e0b; color:#92400e; font-size:10px; font-weight:700; padding:2px 6px; border-radius:4px; margin-bottom:4px; display:inline-block; margin-left:4px;">💵 Cobrar $${montoCobrar.toFixed(2)}</div>` : ''}
+                        `;
+
+                        const clienteTitulo = ruta.cliente ? `👤 ${SecuritySanitizer.escapeHtml(ruta.cliente)} - ` : '';
+                        const srcTarget = ruta.pedidoId ? 'pedidos' : 'rutas_puntos';
+                        const idTarget = ruta.pedidoId || ruta.rutaId;
 
                         tbody.innerHTML += `<tr>
-                                <td>${ruta.fecha || ''}</td>
-                                <td><strong style="color: ${colorChofer};">${ruta.chofer || ''}</strong></td>
                                 <td>
-                                    <div style="display:flex; justify-content:space-between; margin-bottom:5px;">
-                                        <strong style="color:#333; font-size:13px;">📍 ${clienteTitulo}Ruta (${ruta.puntos.length} paradas)</strong>
-                                        ${badgeRuta}
+                                    <div style="font-size:12px; font-weight:600;">${SecuritySanitizer.escapeHtml(ruta.fecha || '')}</div>
+                                    <div style="margin-top:4px;">${badgeEstatus}</div>
+                                </td>
+                                <td>
+                                    <strong style="color: ${colorChofer};">${SecuritySanitizer.escapeHtml(ruta.chofer || '')}</strong>
+                                    <div style="font-size:12px; font-weight:800; color:#166534; margin-top:2px;">$${tarifaShow.toFixed(2)}</div>
+                                    <div style="margin-top:3px;">${badgeLiq}</div>
+                                </td>
+                                <td>
+                                    <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:4px; flex-wrap:wrap;">
+                                        <strong style="color:#333; font-size:12.5px;">📍 ${clienteTitulo}Ruta (${ruta.puntos.length} parada${ruta.puntos.length !== 1 ? 's' : ''})</strong>
+                                        <div style="display:flex; gap:4px; align-items:center;">${evHtml}</div>
                                     </div>
+                                    ${alertasHtml}
                                     ${desgloseHtml}
                                 </td>
-                                <td style="text-align: center; display: flex; gap: 5px; justify-content: center; align-items: center; height:100%;">
-                                    ${!todasCompletadas ? `<button type="button" onclick="marcarRutaTerminada('${ruta.rutaId}')" style="background:#28a745; color:white; border:none; padding:6px 12px; border-radius:4px; cursor:pointer; font-size:12px; font-weight:bold;" title="Marcar Terminada"><i class="fas fa-check-circle"></i></button>` : ''}
-                                    <button type="button" onclick="editarRutaMaestra('${ruta.rutaId}')" style="background:#f0ad4e; color:white; border:none; padding:6px 12px; border-radius:4px; cursor:pointer; font-size:12px; font-weight:bold;" title="Editar Ruta"><i class="fas fa-edit"></i> Editar</button>
-                                    <button type="button" onclick="eliminarRutaMaestra('${ruta.rutaId}')" style="background:#d9534f; color:white; border:none; padding:6px 12px; border-radius:4px; cursor:pointer; font-size:12px; font-weight:bold;" title="Borrar Toda la Ruta"><i class="fas fa-times"></i> Borrar</button>
+                                <td style="text-align: center; display: flex; gap: 4px; justify-content: center; align-items: center; height:100%;">
+                                    <button type="button" onclick="window.abrirControlHibridoCarrera('${srcTarget}', '${SecuritySanitizer.escapeHtml(idTarget)}', '${SecuritySanitizer.escapeHtml(ruta.rutaId)}', 'Entregado')" style="background:#16a34a; color:white; border:none; padding:6px 8px; border-radius:4px; cursor:pointer; font-size:11px; font-weight:bold;" title="Marcar Entregado / Cierre WA"><i class="fas fa-check"></i></button>
+                                    <button type="button" onclick="window.reenviarRutaWhatsApp('${srcTarget}', '${SecuritySanitizer.escapeHtml(idTarget)}', '${SecuritySanitizer.escapeHtml(ruta.rutaId)}')" style="background:#25D366; color:white; border:none; padding:6px 8px; border-radius:4px; cursor:pointer; font-size:11px; font-weight:bold;" title="Enviar Orden por WhatsApp"><i class="fab fa-whatsapp"></i></button>
+                                    <button type="button" onclick="editarRutaMaestra('${SecuritySanitizer.escapeHtml(ruta.rutaId)}')" style="background:#f0ad4e; color:white; border:none; padding:6px 8px; border-radius:4px; cursor:pointer; font-size:11px; font-weight:bold;" title="Editar"><i class="fas fa-edit"></i></button>
+                                    <button type="button" onclick="eliminarRutaMaestra('${SecuritySanitizer.escapeHtml(ruta.rutaId)}')" style="background:#d9534f; color:white; border:none; padding:6px 8px; border-radius:4px; cursor:pointer; font-size:11px; font-weight:bold;" title="Borrar"><i class="fas fa-times"></i></button>
                                 </td>
                             </tr>`;
                     });
@@ -14479,6 +14709,10 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
         window.editarRutaMaestra = function(rutaId) {
             const ruta = window.rutasAgrupadasLocal[rutaId];
             if(!ruta) return;
+            if (ruta.soloPedido && ruta.pedidoId && typeof window.abrirModalPedido === 'function') {
+                window.abrirModalPedido(ruta.pedidoId);
+                return;
+            }
 
             window.rutaEnConstruccion = ruta.puntos.map(p => ({
                 lat: p.lat, lng: p.lng,
@@ -14519,11 +14753,13 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
             document.getElementById('btn-cancelar-ruta').style.display = 'block';
             document.getElementById('btn-guardar-ruta').innerHTML = '<i class="fas fa-sync"></i> Actualizar y Reenviar';
 
-            window.marcadoresConstruccion.forEach(m => window.mapaAdmin.removeLayer(m));
+            window.marcadoresConstruccion.forEach(m => window.mapaAdmin && window.mapaAdmin.removeLayer(m));
             window.marcadoresConstruccion = [];
             window.rutaEnConstruccion.forEach((p, i) => {
-                const marker = L.marker([p.lat, p.lng]).addTo(window.mapaAdmin).bindPopup(`<b>Parada ${i+1}</b><br>${p.tipo}: ${p.nota}`);
-                window.marcadoresConstruccion.push(marker);
+                if (p.lat && p.lng && window.mapaAdmin) {
+                    const marker = L.marker([p.lat, p.lng]).addTo(window.mapaAdmin).bindPopup(`<b>Parada ${i+1}</b><br>${p.tipo}: ${p.nota}`);
+                    window.marcadoresConstruccion.push(marker);
+                }
             });
 
             window.actualizarListaRutaUI(); 
@@ -21984,6 +22220,1400 @@ ${historialStr}`;
             }
         };
 
+
+// =========================================================================
+// 🏍️ MÓDULO MOTORIZADOS 2.0: DIRECTORIO, TARIFARIO, CONTROL HÍBRIDO Y LIQUIDACIÓN
+// =========================================================================
+window.motorizadosDirectorio = [];
+window.motorizadosPrivadoMap = {};
+window.tarifarioZonasLocal = [];
+window._carrerasLiquidacionCache = [];
+window._liquidacionesHistorialCache = [];
+
+window.normalizarTlfWhatsApp = function(tlf) {
+    let digits = String(tlf || '').replace(/[^0-9]/g, '');
+    if (!digits) return '';
+    if (digits.startsWith('0')) digits = '58' + digits.slice(1);
+    else if (digits.length === 10 && digits.startsWith('4')) digits = '58' + digits;
+    return digits;
+};
+
+window.generarTokenMotorizado = function(nombre) {
+    const slug = String(nombre || 'mot').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '').slice(0, 10) || 'mot';
+    const rand = Math.random().toString(36).slice(2, 10);
+    return `m_${slug}_${rand}`;
+};
+
+window.obtenerMotorizadoPorNombre = function(nombre) {
+    if (!nombre) return null;
+    const norm = String(nombre).trim().toLowerCase();
+    return window.motorizadosDirectorio.find(m => String(m.nombre || '').trim().toLowerCase() === norm) || null;
+};
+
+window.poblarSelectoresMotorizadosYZonas = function() {
+    const selectMots = document.querySelectorAll('.select-motorizado-dinamico');
+    selectMots.forEach(sel => {
+        const valPrev = sel.value;
+        const incluyeVacio = sel.id === 'ped-motorizado' || sel.id === 'edit-pedido-motorizado';
+        let opts = incluyeVacio ? '<option value="">Sin motorizado (No aplica)</option>' : '';
+        const activos = window.motorizadosDirectorio.filter(m => m.activo !== false);
+        const lista = activos.length > 0 ? activos : [
+            { nombre: 'Jhon', tipo: 'Fijo', tarifaBase: 3 },
+            { nombre: 'Bryan', tipo: 'Fijo', tarifaBase: 3 }
+        ];
+        lista.forEach(m => {
+            opts += `<option value="${SecuritySanitizer.escapeHtml(m.nombre)}">${SecuritySanitizer.escapeHtml(m.nombre)} (${SecuritySanitizer.escapeHtml(m.tipo || 'Externo')})</option>`;
+        });
+        sel.innerHTML = opts;
+        if (valPrev && Array.from(sel.options).some(o => o.value === valPrev)) {
+            sel.value = valPrev;
+        }
+    });
+
+    const selectZonas = document.querySelectorAll('.select-zona-tarifa-dinamico');
+    selectZonas.forEach(sel => {
+        const valPrev = sel.value;
+        let opts = '<option value="">-- Zona / Tarifario --</option>';
+        window.tarifarioZonasLocal
+            .filter(z => z.activo !== false && !z.esAdicional && z.tipo !== 'Extra')
+            .forEach(z => {
+                opts += `<option value="${SecuritySanitizer.escapeHtml(z.id)}" data-tarifa="${Number(z.tarifa || 0).toFixed(2)}">${SecuritySanitizer.escapeHtml(z.nombre)} ($${Number(z.tarifa || 0).toFixed(2)})</option>`;
+            });
+        sel.innerHTML = opts;
+        if (valPrev && Array.from(sel.options).some(o => o.value === valPrev)) {
+            sel.value = valPrev;
+        }
+    });
+};
+
+window.cargarMotorizadosYTarifario = async function() {
+    try {
+        // 1. Motorizados
+        const snapMot = await getDocs(collection(db, 'motorizados'));
+        if (snapMot.empty && auth.currentUser) {
+            const defaultsMot = [
+                { nombre: 'Jhon', telefono: '', tipo: 'Fijo', tarifaBase: 3, placa: '', color: '#1d6fa5', tokenAcceso: window.generarTokenMotorizado('Jhon'), activo: true, notas: 'Coord. Logística' },
+                { nombre: 'Bryan', telefono: '584120161036', tipo: 'Fijo', tarifaBase: 3, placa: '', color: '#28a745', tokenAcceso: window.generarTokenMotorizado('Bryan'), activo: true, notas: 'Ventas / Despacho' }
+            ];
+            for (const dm of defaultsMot) {
+                await addDoc(collection(db, 'motorizados'), dm);
+            }
+        }
+        const snapMot2 = await getDocs(collection(db, 'motorizados'));
+        window.motorizadosDirectorio = [];
+        const palette = ['#1d6fa5', '#28a745', '#d97706', '#dc2626', '#7c3aed', '#0891b2'];
+        let idxCol = 0;
+        snapMot2.forEach(d => {
+            const data = { id: d.id, ...d.data() };
+            window.motorizadosDirectorio.push(data);
+            window.coloresMotorizados = window.coloresMotorizados || {};
+            window.coloresMotorizados[data.nombre] = data.color || palette[idxCol % palette.length];
+            idxCol++;
+        });
+        window.motorizadosDirectorio.sort((a, b) => String(a.nombre || '').localeCompare(String(b.nombre || '')));
+
+        // 1b. Datos privados de Pago Móvil (solo admin autenticado)
+        if (auth.currentUser) {
+            try {
+                const snapPriv = await getDocs(collection(db, 'motorizados_privado'));
+                window.motorizadosPrivadoMap = {};
+                snapPriv.forEach(d => { window.motorizadosPrivadoMap[d.id] = d.data() || {}; });
+            } catch (ePriv) { console.warn('Aviso motorizados_privado:', ePriv); }
+        }
+
+        // 2. Tarifario de Zonas
+        const snapZonas = await getDocs(collection(db, 'tarifario_zonas'));
+        if (snapZonas.empty && auth.currentUser) {
+            const defaultsZonas = [
+                { nombre: 'Caracas Centro', zona: 'Caracas Centro', tarifa: 3.00, tipo: 'Zona', esAdicional: false, orden: 1, activo: true },
+                { nombre: 'Este / Chacao / Altamira', zona: 'Este', tarifa: 4.00, tipo: 'Zona', esAdicional: false, orden: 2, activo: true },
+                { nombre: 'Oeste / Catia', zona: 'Oeste', tarifa: 4.00, tipo: 'Zona', esAdicional: false, orden: 3, activo: true },
+                { nombre: 'Baruta / El Hatillo', zona: 'Baruta/Hatillo', tarifa: 5.00, tipo: 'Zona', esAdicional: false, orden: 4, activo: true },
+                { nombre: 'Guarenas / Guatire', zona: 'Guarenas/Guatire', tarifa: 8.00, tipo: 'Zona', esAdicional: false, orden: 5, activo: true },
+                { nombre: 'Despacho en agencia MRW / Tealca / Zoom', zona: 'Agencias', tarifa: 3.00, tipo: 'Agencia', esAdicional: false, orden: 6, activo: true },
+                { nombre: 'Parada adicional en misma ruta', zona: 'Extra', tarifa: 1.50, tipo: 'Extra', esAdicional: true, orden: 7, activo: true }
+            ];
+            for (const dz of defaultsZonas) {
+                await addDoc(collection(db, 'tarifario_zonas'), dz);
+            }
+        }
+        const snapZonas2 = await getDocs(collection(db, 'tarifario_zonas'));
+        window.tarifarioZonasLocal = [];
+        snapZonas2.forEach(d => window.tarifarioZonasLocal.push({ id: d.id, ...d.data() }));
+        window.tarifarioZonasLocal.sort((a, b) => (a.orden || 99) - (b.orden || 99));
+
+        window.poblarSelectoresMotorizadosYZonas();
+    } catch (e) {
+        console.error('Error cargando motorizados y tarifario:', e);
+    }
+};
+
+window.obtenerIdsFormMoto = function(prefix) {
+    if (prefix === 'ped') return { mot: 'ped-motorizado', zona: 'ped-zona-tarifa', tarifa: 'ped-tarifa-mot', extra: 'ped-parada-extra', cobrar: 'ped-cobrar-efectivo', montoCobrar: 'ped-monto-cobrar', flete: 'ped-pagar-flete', montoFlete: 'ped-monto-flete', alertaFlete: 'alerta-flete-ped' };
+    if (prefix === 'edit') return { mot: 'edit-pedido-motorizado', zona: 'edit-pedido-zona-tarifa', tarifa: 'edit-pedido-tarifa', extra: 'edit-pedido-parada-extra', cobrar: 'edit-pedido-cobrar-efectivo', montoCobrar: 'edit-pedido-monto-cobrar', flete: 'edit-pedido-pagar-flete', montoFlete: 'edit-pedido-monto-flete', alertaFlete: 'alerta-flete-edit' };
+    return { mot: 'ruta-chofer', zona: 'ruta-zona-tarifa', tarifa: 'ruta-tarifa-motorizado', extra: 'ruta-parada-extra', cobrar: 'ruta-cobrar-efectivo', montoCobrar: 'ruta-monto-cobrar', flete: 'ruta-pagar-flete', montoFlete: 'ruta-monto-flete', alertaFlete: 'alerta-flete-ruta' };
+};
+
+window.alCambiarMotorizadoForm = function(prefix) {
+    const ids = window.obtenerIdsFormMoto(prefix);
+    const nombre = document.getElementById(ids.mot)?.value || '';
+    const mot = window.obtenerMotorizadoPorNombre(nombre);
+    const inputTarifa = document.getElementById(ids.tarifa);
+    const selZona = document.getElementById(ids.zona);
+    if (mot && inputTarifa && (!selZona || !selZona.value) && (!inputTarifa.value || parseFloat(inputTarifa.value) === 0)) {
+        if (parseFloat(mot.tarifaBase) > 0) inputTarifa.value = parseFloat(mot.tarifaBase).toFixed(2);
+    }
+};
+
+window.aplicarZonaTarifaForm = function(prefix) {
+    const ids = window.obtenerIdsFormMoto(prefix);
+    const selZona = document.getElementById(ids.zona);
+    const inputTarifa = document.getElementById(ids.tarifa);
+    const chkExtra = document.getElementById(ids.extra);
+    if (!selZona || !inputTarifa) return;
+    const z = window.tarifarioZonasLocal.find(x => x.id === selZona.value);
+    if (!z) return;
+    const extraObj = window.tarifarioZonasLocal.find(x => x.esAdicional || x.tipo === 'Extra');
+    const montoExtra = (chkExtra && chkExtra.checked) ? (parseFloat(extraObj?.tarifa) || 1.50) : 0;
+    inputTarifa.value = (parseFloat(z.tarifa || 0) + montoExtra).toFixed(2);
+};
+
+window.toggleParadaExtraForm = function(prefix) {
+    const ids = window.obtenerIdsFormMoto(prefix);
+    const chkExtra = document.getElementById(ids.extra);
+    const inputTarifa = document.getElementById(ids.tarifa);
+    if (!chkExtra || !inputTarifa) return;
+    const extraObj = window.tarifarioZonasLocal.find(x => x.esAdicional || x.tipo === 'Extra');
+    const montoExtra = parseFloat(extraObj?.tarifa) || 1.50;
+    const actual = parseFloat(inputTarifa.value) || 0;
+    inputTarifa.value = Math.max(0, chkExtra.checked ? (actual + montoExtra) : (actual - montoExtra)).toFixed(2);
+};
+
+window.toggleOpcionesCobroFleteForm = function(prefix) {
+    const ids = window.obtenerIdsFormMoto(prefix);
+    const cCob = document.getElementById(ids.cobrar);
+    const mCob = document.getElementById(ids.montoCobrar);
+    const monCob = prefix === 'ruta' ? document.getElementById('ruta-moneda-cobrar') : null;
+    const cFle = document.getElementById(ids.flete);
+    const mFle = document.getElementById(ids.montoFlete);
+    const alFle = document.getElementById(ids.alertaFlete);
+    if (mCob && cCob) mCob.style.display = cCob.checked ? 'inline-block' : 'none';
+    if (monCob && cCob) monCob.style.display = cCob.checked ? 'inline-block' : 'none';
+    if (mFle && cFle) mFle.style.display = cFle.checked ? 'inline-block' : 'none';
+    if (alFle && cFle) alFle.style.display = cFle.checked ? 'block' : 'none';
+};
+
+// 🏍️ CRUD MOTORIZADOS
+window.abrirModalGestionMotorizados = async function() {
+    await window.cargarMotorizadosYTarifario();
+    window.renderizarListaMotorizadosCRUD();
+    document.getElementById('modal-gestion-motorizados').style.display = 'flex';
+};
+
+window.limpiarFormMotorizado = function() {
+    document.getElementById('mot-crud-id').value = '';
+    document.getElementById('mot-crud-nombre').value = '';
+    document.getElementById('mot-crud-telefono').value = '';
+    document.getElementById('mot-crud-tipo').value = 'Externo';
+    document.getElementById('mot-crud-tarifa').value = '';
+    document.getElementById('mot-crud-pm-banco').value = '';
+    document.getElementById('mot-crud-pm-cedula').value = '';
+    document.getElementById('mot-crud-pm-tlf').value = '';
+    document.getElementById('mot-crud-placa').value = '';
+};
+
+window.editarMotorizadoCRUD = function(id) {
+    const m = window.motorizadosDirectorio.find(x => x.id === id);
+    if (!m) return;
+    const priv = window.motorizadosPrivadoMap[id] || {};
+    document.getElementById('mot-crud-id').value = m.id;
+    document.getElementById('mot-crud-nombre').value = m.nombre || '';
+    document.getElementById('mot-crud-telefono').value = m.telefono || '';
+    document.getElementById('mot-crud-tipo').value = m.tipo || 'Externo';
+    document.getElementById('mot-crud-tarifa').value = m.tarifaBase || '';
+    document.getElementById('mot-crud-pm-banco').value = priv.banco || '';
+    document.getElementById('mot-crud-pm-cedula').value = priv.cedula || '';
+    document.getElementById('mot-crud-pm-tlf').value = priv.telefono || '';
+    document.getElementById('mot-crud-placa').value = m.placa || '';
+};
+
+window.guardarMotorizadoCRUD = async function(e) {
+    e.preventDefault();
+    const id = document.getElementById('mot-crud-id').value.trim();
+    const nombre = SecuritySanitizer.cleanText(document.getElementById('mot-crud-nombre').value, 100);
+    if (!nombre) return;
+    const existente = id ? window.motorizadosDirectorio.find(x => x.id === id) : null;
+    const tokenAcceso = (existente && existente.tokenAcceso) ? existente.tokenAcceso : window.generarTokenMotorizado(nombre);
+
+    const payloadPublico = {
+        nombre,
+        telefono: SecuritySanitizer.cleanPhone(document.getElementById('mot-crud-telefono').value),
+        tipo: SecuritySanitizer.cleanText(document.getElementById('mot-crud-tipo').value, 30) || 'Externo',
+        tarifaBase: SecuritySanitizer.sanitizeAmount(document.getElementById('mot-crud-tarifa').value),
+        placa: SecuritySanitizer.cleanText(document.getElementById('mot-crud-placa').value, 25),
+        tokenAcceso,
+        activo: existente ? (existente.activo !== false) : true
+    };
+    const payloadPrivado = {
+        banco: SecuritySanitizer.cleanText(document.getElementById('mot-crud-pm-banco').value, 70),
+        cedula: SecuritySanitizer.cleanText(document.getElementById('mot-crud-pm-cedula').value, 25),
+        telefono: SecuritySanitizer.cleanPhone(document.getElementById('mot-crud-pm-tlf').value),
+        titular: nombre
+    };
+
+    try {
+        let motId = id;
+        if (id) {
+            await updateDoc(doc(db, 'motorizados', id), payloadPublico);
+        } else {
+            const ref = await addDoc(collection(db, 'motorizados'), payloadPublico);
+            motId = ref.id;
+        }
+        await setDoc(doc(db, 'motorizados_privado', motId), payloadPrivado, { merge: true });
+        window.limpiarFormMotorizado();
+        await window.cargarMotorizadosYTarifario();
+        window.renderizarListaMotorizadosCRUD();
+        alert('✅ Motorizado guardado correctamente.');
+    } catch (err) {
+        console.error(err);
+        alert('❌ Error guardando motorizado: ' + err.message);
+    }
+};
+
+window.copiarLinkMotorizado = function(token) {
+    const url = `https://www.fybparts.com/ruta-motorizado.html?t=${encodeURIComponent(token)}`;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(url).then(() => alert('🔗 Enlace directo copiado:\n' + url)).catch(() => prompt('Copia este enlace:', url));
+    } else {
+        prompt('Copia este enlace:', url);
+    }
+};
+
+window.eliminarMotorizadoCRUD = async function(id) {
+    if (!confirm('¿Eliminar este motorizado del directorio? (Su historial en pedidos anteriores no se borra)')) return;
+    try {
+        await deleteDoc(doc(db, 'motorizados', id));
+        try { await deleteDoc(doc(db, 'motorizados_privado', id)); } catch(e) {}
+        await window.cargarMotorizadosYTarifario();
+        window.renderizarListaMotorizadosCRUD();
+    } catch (e) {
+        alert('Error al eliminar: ' + e.message);
+    }
+};
+
+window.renderizarListaMotorizadosCRUD = function() {
+    const cont = document.getElementById('lista-motorizados-crud');
+    if (!cont) return;
+    if (window.motorizadosDirectorio.length === 0) {
+        cont.innerHTML = '<div style="text-align:center; padding:16px; color:#64748b;">No hay motorizados registrados.</div>';
+        return;
+    }
+    cont.innerHTML = window.motorizadosDirectorio.map(m => {
+        const priv = window.motorizadosPrivadoMap[m.id] || {};
+        const pmTxt = (priv.banco || priv.cedula || priv.telefono)
+            ? `🏦 ${SecuritySanitizer.escapeHtml(priv.banco || '')} • ${SecuritySanitizer.escapeHtml(priv.cedula || '')} • ${SecuritySanitizer.escapeHtml(priv.telefono || '')}`
+            : '<span style="color:#94a3b8;">Sin Pago Móvil registrado</span>';
+        return `
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; background:#fff; border:1px solid #e2e8f0; border-radius:8px; padding:10px 12px; margin-bottom:8px; flex-wrap:wrap;">
+                <div>
+                    <div style="font-weight:700; font-size:13.5px; color:#0f172a;">
+                        🛵 ${SecuritySanitizer.escapeHtml(m.nombre)}
+                        <span style="font-size:10px; padding:2px 6px; border-radius:999px; background:${m.tipo === 'Fijo' ? '#dbeafe' : '#fef3c7'}; color:${m.tipo === 'Fijo' ? '#1e40af' : '#92400e'}; margin-left:6px;">${SecuritySanitizer.escapeHtml(m.tipo || 'Externo')}</span>
+                        <span style="font-size:11px; color:#166534; font-weight:800; margin-left:6px;">Base: $${Number(m.tarifaBase || 0).toFixed(2)}</span>
+                    </div>
+                    <div style="font-size:11px; color:#475569; margin-top:3px;">
+                        📞 ${SecuritySanitizer.escapeHtml(m.telefono || 'Sin Tlf')} ${m.placa ? `• Placa: ${SecuritySanitizer.escapeHtml(m.placa)}` : ''}
+                    </div>
+                    <div style="font-size:11px; color:#334155; margin-top:2px;">${pmTxt}</div>
+                </div>
+                <div style="display:flex; gap:5px;">
+                    <button type="button" onclick="window.editarMotorizadoCRUD('${SecuritySanitizer.escapeHtml(m.id)}')" style="background:#1d6fa5; color:#fff; border:none; padding:6px 10px; border-radius:5px; font-size:11px; font-weight:bold; cursor:pointer;" title="Editar"><i class="fas fa-edit"></i> Editar</button>
+                    <button type="button" onclick="window.eliminarMotorizadoCRUD('${SecuritySanitizer.escapeHtml(m.id)}')" style="background:#dc2626; color:#fff; border:none; padding:6px 9px; border-radius:5px; font-size:11px; cursor:pointer;" title="Eliminar"><i class="fas fa-trash"></i></button>
+                </div>
+            </div>
+        `;
+    }).join('');
+};
+
+// 🗺️ CRUD TARIFARIO DE ZONAS
+window.abrirModalTarifarioZonas = async function() {
+    await window.cargarMotorizadosYTarifario();
+    window.renderizarListaZonasCRUD();
+    document.getElementById('modal-tarifario-zonas').style.display = 'flex';
+};
+
+window.guardarZonaTarifaCRUD = async function(e) {
+    e.preventDefault();
+    const id = document.getElementById('zona-crud-id').value.trim();
+    const nombre = SecuritySanitizer.cleanText(document.getElementById('zona-crud-nombre').value, 110);
+    const tarifa = SecuritySanitizer.sanitizeAmount(document.getElementById('zona-crud-tarifa').value);
+    const tipo = SecuritySanitizer.cleanText(document.getElementById('zona-crud-tipo').value, 25) || 'Zona';
+    if (!nombre) return;
+    const payload = {
+        nombre,
+        zona: nombre,
+        tarifa,
+        tipo,
+        esAdicional: tipo === 'Extra',
+        orden: id ? (window.tarifarioZonasLocal.find(z => z.id === id)?.orden || 50) : (window.tarifarioZonasLocal.length + 1),
+        activo: true
+    };
+    try {
+        if (id) await updateDoc(doc(db, 'tarifario_zonas', id), payload);
+        else await addDoc(collection(db, 'tarifario_zonas'), payload);
+        document.getElementById('zona-crud-id').value = '';
+        document.getElementById('zona-crud-nombre').value = '';
+        document.getElementById('zona-crud-tarifa').value = '';
+        await window.cargarMotorizadosYTarifario();
+        window.renderizarListaZonasCRUD();
+    } catch (err) {
+        alert('Error guardando zona: ' + err.message);
+    }
+};
+
+window.editarZonaCRUD = function(id) {
+    const z = window.tarifarioZonasLocal.find(x => x.id === id);
+    if (!z) return;
+    document.getElementById('zona-crud-id').value = z.id;
+    document.getElementById('zona-crud-nombre').value = z.nombre || '';
+    document.getElementById('zona-crud-tarifa').value = Number(z.tarifa || 0).toFixed(2);
+    document.getElementById('zona-crud-tipo').value = z.tipo || 'Zona';
+};
+
+window.eliminarZonaCRUD = async function(id) {
+    if (!confirm('¿Eliminar esta tarifa de zona?')) return;
+    try {
+        await deleteDoc(doc(db, 'tarifario_zonas', id));
+        await window.cargarMotorizadosYTarifario();
+        window.renderizarListaZonasCRUD();
+    } catch (err) { alert('Error al eliminar zona: ' + err.message); }
+};
+
+window.renderizarListaZonasCRUD = function() {
+    const cont = document.getElementById('lista-zonas-crud');
+    if (!cont) return;
+    cont.innerHTML = window.tarifarioZonasLocal.map(z => `
+        <div style="display:flex; justify-content:space-between; align-items:center; background:#fff; border:1px solid #e2e8f0; border-radius:7px; padding:8px 12px; margin-bottom:6px;">
+            <div>
+                <strong style="font-size:13px; color:#1e293b;">${SecuritySanitizer.escapeHtml(z.nombre)}</strong>
+                <span style="font-size:10px; color:#64748b; margin-left:6px; background:#f1f5f9; padding:2px 6px; border-radius:4px;">${SecuritySanitizer.escapeHtml(z.tipo || 'Zona')}</span>
+            </div>
+            <div style="display:flex; align-items:center; gap:8px;">
+                <strong style="color:#166534; font-size:14px;">$${Number(z.tarifa || 0).toFixed(2)}</strong>
+                <button type="button" onclick="window.editarZonaCRUD('${SecuritySanitizer.escapeHtml(z.id)}')" style="background:#1d6fa5; color:#fff; border:none; padding:5px 8px; border-radius:4px; font-size:11px; cursor:pointer;"><i class="fas fa-edit"></i></button>
+                <button type="button" onclick="window.eliminarZonaCRUD('${SecuritySanitizer.escapeHtml(z.id)}')" style="background:#dc2626; color:#fff; border:none; padding:5px 8px; border-radius:4px; font-size:11px; cursor:pointer;"><i class="fas fa-trash"></i></button>
+            </div>
+        </div>
+    `).join('');
+};
+
+// 📲 TARJETAS DE DESPACHOS EN RUTA (MÓVIL + ESCRITORIO WHATSAPP-FIRST)
+window.renderizarDespachosEnRutaCards = function(rutas) {
+    const cont = document.getElementById('despachos-en-ruta-cards');
+    const cnt = document.getElementById('cnt-despachos-activos');
+    if (!cont) return;
+
+    const activas = (rutas || []).filter(r => {
+        const firstP = (r.puntos && r.puntos[0]) || {};
+        const pedLink = r.pedidoId && window.pedidosDBLocal ? window.pedidosDBLocal[r.pedidoId] : null;
+        const est = (pedLink && pedLink.estatusMotorizado) || firstP.estatusMotorizado || '';
+        const terminado = est === 'Entregado' || (pedLink && pedLink.estado === 'Entregado') || (r.puntos && r.puntos.length > 0 && r.puntos.every(x => x.estado === 'Completada'));
+        return !terminado;
+    });
+
+    if (cnt) cnt.textContent = activas.length;
+
+    if (activas.length === 0) {
+        cont.innerHTML = '<div style="text-align:center; padding:18px; color:#64748b; background:#f8fafc; border-radius:8px; border:1px dashed #cbd5e1; font-size:12px;">No hay despachos activos "En Ruta" ahora mismo.</div>';
+        return;
+    }
+
+    cont.innerHTML = activas.map(r => {
+        const firstP = (r.puntos && r.puntos[0]) || {};
+        const pedLink = r.pedidoId && window.pedidosDBLocal ? window.pedidosDBLocal[r.pedidoId] : null;
+        const tarifa = parseFloat((pedLink && (pedLink.tarifaMotorizadoUSD || pedLink.tarifaMotorizado)) || firstP.tarifaMotorizadoUSD || firstP.tarifaMotorizado || r.pagoTotal || 0);
+        const pagarFlete = !!(pedLink ? pedLink.pagarFleteOrigen : firstP.pagarFleteOrigen);
+        const cobrar = !!(pedLink ? pedLink.cobrarEfectivoCliente : firstP.cobrarEfectivoCliente);
+        const montoCobrar = parseFloat((pedLink ? (pedLink.cobroClienteUSD ?? pedLink.montoCobrarCliente) : (firstP.cobroClienteUSD ?? firstP.montoCobrarCliente)) || 0);
+        const color = (window.coloresMotorizados && window.coloresMotorizados[r.chofer]) || '#385723';
+        const srcTarget = r.pedidoId ? 'pedidos' : 'rutas_puntos';
+        const idTarget = r.pedidoId || r.rutaId;
+        const destino = r.puntos.map(p => p.rawNota || p.nota).filter(Boolean).join(' • ') || r.cliente || 'Destino';
+
+        return `
+            <div style="background:#fff; border:1px solid #cbd5e1; border-left:4px solid ${color}; border-radius:10px; padding:10px 12px; box-shadow:0 2px 6px rgba(15,23,42,0.04);">
+                <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
+                    <div>
+                        <span style="background:${color}; color:#fff; font-size:10px; font-weight:800; padding:2px 7px; border-radius:999px;">🏍️ ${SecuritySanitizer.escapeHtml(r.chofer || 'Sin chofer')}</span>
+                        <span style="background:#dbeafe; color:#1e40af; font-size:10px; font-weight:700; padding:2px 7px; border-radius:999px; margin-left:4px;">En Ruta</span>
+                        <div style="font-weight:700; font-size:13.5px; color:#0f172a; margin-top:4px;">${SecuritySanitizer.escapeHtml(r.cliente || 'Despacho')}</div>
+                    </div>
+                    <strong style="background:#dcfce7; color:#166534; border:1px solid #86efac; padding:4px 8px; border-radius:7px; font-size:13px;">$${tarifa.toFixed(2)}</strong>
+                </div>
+                <div style="font-size:11.5px; color:#475569; margin:5px 0;">📍 ${SecuritySanitizer.escapeHtml(destino)}</div>
+                ${pagarFlete ? `<div style="background:#fef2f2; border:1.5px solid #ef4444; color:#991b1b; font-size:10.5px; font-weight:800; padding:4px 8px; border-radius:6px; margin-bottom:6px;">🚨 PAGAR FLETE EN ORIGEN - NO COBRO A DESTINO</div>` : ''}
+                ${cobrar ? `<div style="background:#fffbeb; border:1px solid #f59e0b; color:#92400e; font-size:10.5px; font-weight:700; padding:4px 8px; border-radius:6px; margin-bottom:6px;">💵 COBRAR AL CLIENTE: $${montoCobrar.toFixed(2)}</div>` : ''}
+                <div style="display:grid; grid-template-columns: 1fr 1.3fr; gap:8px; margin-top:8px;">
+                    <button type="button" onclick="window.reenviarRutaWhatsApp('${srcTarget}', '${SecuritySanitizer.escapeHtml(idTarget)}', '${SecuritySanitizer.escapeHtml(r.rutaId)}')" style="background:#f0fdf4; color:#15803d; border:1px solid #86efac; padding:8px; border-radius:7px; font-size:11.5px; font-weight:700; cursor:pointer;">
+                        <i class="fab fa-whatsapp"></i> Reenviar WA
+                    </button>
+                    <button type="button" onclick="window.abrirControlHibridoCarrera('${srcTarget}', '${SecuritySanitizer.escapeHtml(idTarget)}', '${SecuritySanitizer.escapeHtml(r.rutaId)}', 'Entregado')" style="background:#16a34a; color:#fff; border:none; padding:8px; border-radius:7px; font-size:12px; font-weight:800; cursor:pointer;">
+                        ✅ Marcar Entregado
+                    </button>
+                </div>
+            </div>
+        `;
+    }).join('');
+};
+
+// ✅ CIERRE RÁPIDO DE ENTREGA (WHATSAPP-FIRST)
+window.recalcularConversionCierre = function() {
+    const tasa = (window.obtenerTasaBCVActual ? window.obtenerTasaBCVActual() : 0) || window.tasaVivaBCV || 1;
+    const rVal = parseFloat(document.getElementById('hib-reembolso-val')?.value) || 0;
+    const rMon = document.getElementById('hib-reembolso-mon')?.value || 'USD';
+    const rUSD = (rMon === 'VES' && tasa > 0) ? (rVal / tasa) : rVal;
+    if (document.getElementById('hib-reembolso')) document.getElementById('hib-reembolso').value = rUSD.toFixed(2);
+    if (document.getElementById('hib-reembolso-usd-eq')) {
+        document.getElementById('hib-reembolso-usd-eq').textContent = rMon === 'VES' ? `= $${rUSD.toFixed(2)} (@${tasa.toFixed(2)})` : `= $${rUSD.toFixed(2)}`;
+    }
+
+    const eVal = parseFloat(document.getElementById('hib-efectivo-val')?.value) || 0;
+    const eMon = document.getElementById('hib-efectivo-mon')?.value || 'USD';
+    const eUSD = (eMon === 'VES' && tasa > 0) ? (eVal / tasa) : eVal;
+    if (document.getElementById('hib-efectivo')) document.getElementById('hib-efectivo').value = eUSD.toFixed(2);
+    if (document.getElementById('hib-efectivo-usd-eq')) {
+        document.getElementById('hib-efectivo-usd-eq').textContent = eMon === 'VES' ? `= -$${eUSD.toFixed(2)} (@${tasa.toFixed(2)})` : `= -$${eUSD.toFixed(2)}`;
+    }
+};
+
+window.abrirControlHibridoCarrera = async function(source, id, rutaId, defaultEstatus = '') {
+    document.getElementById('hib-source').value = source;
+    document.getElementById('hib-id').value = id;
+    document.getElementById('hib-ruta-id').value = rutaId || '';
+    document.getElementById('hib-foto-input').value = '';
+
+    let cliente = 'Despacho', chofer = '', estatus = 'En Ruta', tarifa = 0, reembolso = 0, efectivo = 0, fotoUrl = '', notaCierre = '';
+    if (source === 'pedidos' && window.pedidosDBLocal && window.pedidosDBLocal[id]) {
+        const p = window.pedidosDBLocal[id];
+        cliente = p.cliente || 'Cliente';
+        chofer = p.motorizado || '';
+        estatus = defaultEstatus || p.estatusMotorizado || (p.estado === 'Entregado' ? 'Entregado' : 'En Ruta');
+        tarifa = parseFloat(p.tarifaMotorizadoUSD || p.tarifaMotorizado) || 0;
+        reembolso = parseFloat(p.reembolsoMotorizado) || 0;
+        efectivo = parseFloat(p.efectivoCobradoMotorizado) || (p.cobrarEfectivoCliente ? (parseFloat(p.cobroClienteUSD ?? p.montoCobrarCliente) || 0) : 0);
+        fotoUrl = p.fotoEntregaUrl || '';
+        notaCierre = p.notaCierreMotorizado || '';
+    } else if (rutaId && window.rutasAgrupadasLocal && window.rutasAgrupadasLocal[rutaId]) {
+        const r = window.rutasAgrupadasLocal[rutaId];
+        const f = (r.puntos && r.puntos[0]) || {};
+        cliente = r.cliente || 'Despacho Manual';
+        chofer = r.chofer || '';
+        estatus = defaultEstatus || f.estatusMotorizado || (r.puntos.every(x => x.estado === 'Completada') ? 'Entregado' : 'En Ruta');
+        tarifa = parseFloat(f.tarifaMotorizadoUSD || f.tarifaMotorizado || r.pagoTotal) || 0;
+        reembolso = parseFloat(f.reembolsoMotorizado) || 0;
+        efectivo = parseFloat(f.efectivoCobradoMotorizado) || (f.cobrarEfectivoCliente ? (parseFloat(f.cobroClienteUSD ?? f.montoCobrarCliente) || 0) : 0);
+        fotoUrl = f.fotoEntregaUrl || '';
+        notaCierre = f.notaCierreMotorizado || '';
+    }
+
+    document.getElementById('hib-resumen').innerHTML = `<strong>👤 ${SecuritySanitizer.escapeHtml(cliente)}</strong> • 🛵 ${SecuritySanitizer.escapeHtml(chofer || 'Sin chofer')}`;
+    document.getElementById('hib-estatus').value = estatus;
+    document.getElementById('hib-tarifa').value = tarifa.toFixed(2);
+    if (document.getElementById('hib-reembolso-mon')) document.getElementById('hib-reembolso-mon').value = 'USD';
+    if (document.getElementById('hib-reembolso-val')) document.getElementById('hib-reembolso-val').value = reembolso > 0 ? reembolso.toFixed(2) : '';
+    if (document.getElementById('hib-efectivo-mon')) document.getElementById('hib-efectivo-mon').value = 'USD';
+    if (document.getElementById('hib-efectivo-val')) document.getElementById('hib-efectivo-val').value = efectivo > 0 ? efectivo.toFixed(2) : '';
+    if (document.getElementById('hib-nota')) document.getElementById('hib-nota').value = notaCierre;
+    window.recalcularConversionCierre();
+
+    document.getElementById('hib-foto-preview').innerHTML = fotoUrl
+        ? `<a href="${SecuritySanitizer.escapeHtml(fotoUrl)}" target="_blank" style="color:#0284c7; font-size:12px; font-weight:bold;"><i class="fas fa-image"></i> Ver foto actual adjunta</a>`
+        : '<span style="font-size:11px; color:#64748b;">Sin foto adjunta aún.</span>';
+
+    document.getElementById('modal-hibrido-carrera').style.display = 'flex';
+};
+
+window.subirFotoEntregaAdmin = async function(archivo, refId) {
+    let fileToUpload = archivo;
+    if (typeof window.comprimirImagenCanvas === 'function' && String(archivo.type || '').startsWith('image/')) {
+        try {
+            const comp = await window.comprimirImagenCanvas(archivo, 1200, 0.75);
+            if (comp && comp.blob) fileToUpload = comp.blob;
+        } catch(e) {}
+    }
+    const fRef = storageRef(storage, `rutas_entregas/admin_${refId}_${Date.now()}.jpg`);
+    const snap = await uploadBytes(fRef, fileToUpload, { contentType: fileToUpload.type || 'image/jpeg' });
+    return await getDownloadURL(snap.ref);
+};
+
+window.guardarControlHibrido = async function() {
+    window.recalcularConversionCierre();
+    const source = document.getElementById('hib-source').value;
+    const id = document.getElementById('hib-id').value;
+    const rutaId = document.getElementById('hib-ruta-id').value;
+    const estatus = document.getElementById('hib-estatus').value;
+    const tarifa = SecuritySanitizer.sanitizeAmount(document.getElementById('hib-tarifa').value);
+    const reembolso = SecuritySanitizer.sanitizeAmount(document.getElementById('hib-reembolso').value);
+    const efectivo = SecuritySanitizer.sanitizeAmount(document.getElementById('hib-efectivo').value);
+    const notaCierre = SecuritySanitizer.cleanNote(document.getElementById('hib-nota')?.value || '', 250);
+    const archivo = document.getElementById('hib-foto-input')?.files?.[0] || null;
+
+    const btn = document.getElementById('btn-guardar-hibrido');
+    btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Guardando...';
+
+    try {
+        let fotoUrl = '';
+        if (archivo) {
+            fotoUrl = await window.subirFotoEntregaAdmin(archivo, id || rutaId || Date.now());
+        }
+
+        const payload = {
+            estatusMotorizado: estatus,
+            tarifaMotorizado: tarifa,
+            tarifaMotorizadoUSD: tarifa,
+            reembolsoMotorizado: reembolso,
+            efectivoCobradoMotorizado: efectivo,
+            notaCierreMotorizado: notaCierre
+        };
+        if (fotoUrl) payload.fotoEntregaUrl = fotoUrl;
+        if (estatus === 'Entregado') {
+            payload.fechaEntrega = new Date().toLocaleDateString('es-VE');
+            payload.horaEntrega = new Date().toLocaleTimeString('es-VE', { hour: '2-digit', minute: '2-digit' });
+        }
+
+        if (source === 'pedidos' && id) {
+            const pedUpd = { ...payload };
+            if (estatus === 'Entregado') {
+                pedUpd.estado = 'Entregado';
+                pedUpd.rutaEstado = 'Completada';
+            } else if (estatus === 'En Ruta') {
+                pedUpd.estado = 'En camino';
+            }
+            await updateDoc(doc(db, 'pedidos', id), pedUpd);
+        }
+
+        const targetRuta = rutaId || (source === 'rutas_puntos' ? id : '');
+        if (targetRuta) {
+            const qR = query(collection(db, 'rutas_puntos'), where('rutaId', '==', targetRuta));
+            const sR = await getDocs(qR);
+            const rUpd = { ...payload };
+            if (estatus === 'Entregado') rUpd.estado = 'Completada';
+            else rUpd.estado = estatus;
+            await Promise.all(sR.docs.map(d => updateDoc(d.ref, rUpd)));
+        }
+
+        document.getElementById('modal-hibrido-carrera').style.display = 'none';
+        await window.cargarPuntosRuta();
+        if (typeof window.cargarPedidos === 'function') {
+            window._pedidosTodosCache = null;
+            if (document.getElementById('pedidos-mes-filtro')) document.getElementById('pedidos-mes-filtro').innerHTML = '';
+            await window.cargarPedidos();
+        }
+        alert('✅ Despacho actualizado correctamente.');
+    } catch (err) {
+        console.error(err);
+        alert('❌ Error actualizando despacho: ' + err.message);
+    } finally {
+        btn.disabled = false; btn.innerHTML = '<i class="fas fa-check"></i> Confirmar Cierre';
+    }
+};
+
+window.reenviarRutaWhatsApp = function(source, id, rutaId) {
+    let chofer = '', cliente = 'Despacho', telefonoCliente = '', repuestos = '', direccion = '', lat = 0, lng = 0;
+    let pagarFleteOrigen = false, montoFleteEstimado = 0, cobrarEfectivoCliente = false, cobroClienteUSD = 0, cobroClienteOriginal = 0, cobroClienteMoneda = 'USD';
+
+    if (source === 'pedidos' && window.pedidosDBLocal && window.pedidosDBLocal[id]) {
+        const p = window.pedidosDBLocal[id];
+        chofer = p.motorizado || '';
+        cliente = p.cliente || 'Cliente';
+        telefonoCliente = p.telefono || '';
+        repuestos = Array.isArray(p.productos) ? p.productos.map(x => `${x.cantidad}x ${x.nombre}`).join(', ') : (p.producto || p.zonaNombre || '');
+        direccion = p.rutasMotorizado || p.direccion || '';
+        if (Array.isArray(p.rutaPuntos) && p.rutaPuntos[0]) { lat = p.rutaPuntos[0].lat || 0; lng = p.rutaPuntos[0].lng || 0; }
+        pagarFleteOrigen = !!p.pagarFleteOrigen;
+        montoFleteEstimado = parseFloat(p.montoFleteEstimado) || 0;
+        cobrarEfectivoCliente = !!p.cobrarEfectivoCliente;
+        cobroClienteUSD = parseFloat(p.cobroClienteUSD ?? p.montoCobrarCliente) || 0;
+        cobroClienteOriginal = parseFloat(p.cobroClienteOriginal ?? cobroClienteUSD) || 0;
+        cobroClienteMoneda = p.cobroClienteMoneda || 'USD';
+    } else if (rutaId && window.rutasAgrupadasLocal && window.rutasAgrupadasLocal[rutaId]) {
+        const r = window.rutasAgrupadasLocal[rutaId];
+        const f = (r.puntos && r.puntos[0]) || {};
+        chofer = r.chofer || '';
+        cliente = r.cliente || 'Despacho';
+        telefonoCliente = f.telefonoCliente || f.rawTlf || '';
+        repuestos = f.repuestos || f.zonaNombre || f.rawTipo || '';
+        direccion = r.puntos.map(x => x.rawNota || x.nota || '').join(' • ');
+        lat = f.lat || 0; lng = f.lng || 0;
+        pagarFleteOrigen = !!f.pagarFleteOrigen;
+        montoFleteEstimado = parseFloat(f.montoFleteEstimado) || 0;
+        cobrarEfectivoCliente = !!f.cobrarEfectivoCliente;
+        cobroClienteUSD = parseFloat(f.cobroClienteUSD ?? f.montoCobrarCliente) || 0;
+        cobroClienteOriginal = parseFloat(f.cobroClienteOriginal ?? cobroClienteUSD) || 0;
+        cobroClienteMoneda = f.cobroClienteMoneda || 'USD';
+    }
+
+    const tasaBCV = (window.obtenerTasaBCVActual ? window.obtenerTasaBCVActual() : 0) || window.tasaVivaBCV || 0;
+    const msg = window.construirMensajeDespachoWA({
+        codigo: rutaId || id,
+        cliente, telefonoCliente, repuestos, direccion, lat, lng,
+        pagarFleteOrigen, montoFleteEstimado, cobrarEfectivoCliente,
+        cobroClienteUSD, cobroClienteOriginal, cobroClienteMoneda, tasaBCV
+    });
+
+    const mot = window.obtenerMotorizadoPorNombre(chofer);
+    const tlf = window.normalizarTlfWhatsApp(mot ? mot.telefono : '');
+    const waUrl = tlf
+        ? `https://wa.me/${tlf}?text=${encodeURIComponent(msg)}`
+        : `https://wa.me/?text=${encodeURIComponent(msg)}`;
+    window.abrirEnlaceExternoSeguro(waUrl, '📲 Enviar Despacho por WhatsApp');
+};
+
+// ✨ LECTOR IA DE REPORTES DE WHATSAPP PARA CIERRE EN LOTE
+window.abrirModalCierreIAWhatsApp = async function() {
+    await window.cargarMotorizadosYTarifario();
+    const sel = document.getElementById('ia-cierre-motorizado');
+    if (sel) {
+        sel.innerHTML = '<option value="">-- Todos los motorizados con carreras En Ruta --</option>' +
+            window.motorizadosDirectorio.map(m => `<option value="${SecuritySanitizer.escapeHtml(m.nombre)}">${SecuritySanitizer.escapeHtml(m.nombre)}</option>`).join('');
+    }
+    const tasa = (window.obtenerTasaBCVActual ? window.obtenerTasaBCVActual() : 0) || window.tasaVivaBCV || 50;
+    const inTasa = document.getElementById('ia-cierre-tasa');
+    if (inTasa) inTasa.value = tasa.toFixed(2);
+    document.getElementById('ia-cierre-texto').value = '';
+    document.getElementById('ia-cierre-resultados').innerHTML = '';
+    document.getElementById('modal-cierre-ia-whatsapp').style.display = 'flex';
+};
+
+window.analizarChatMotorizadoIA = async function() {
+    const texto = (document.getElementById('ia-cierre-texto')?.value || '').trim();
+    const filtroMot = (document.getElementById('ia-cierre-motorizado')?.value || '').trim();
+    const tasa = parseFloat(document.getElementById('ia-cierre-tasa')?.value) || window.tasaVivaBCV || 1;
+    const out = document.getElementById('ia-cierre-resultados');
+    if (!texto) { alert('Pega los mensajes que envió el motorizado por WhatsApp.'); return; }
+
+    // Recopilar despachos activos "En Ruta"
+    const activos = Object.values(window.rutasAgrupadasLocal || {}).filter(r => {
+        const firstP = (r.puntos && r.puntos[0]) || {};
+        const pedLink = r.pedidoId && window.pedidosDBLocal ? window.pedidosDBLocal[r.pedidoId] : null;
+        const est = (pedLink && pedLink.estatusMotorizado) || firstP.estatusMotorizado || '';
+        const terminado = est === 'Entregado' || (pedLink && pedLink.estado === 'Entregado') || (r.puntos && r.puntos.length > 0 && r.puntos.every(x => x.estado === 'Completada'));
+        if (terminado) return false;
+        if (filtroMot && r.chofer !== filtroMot) return false;
+        return true;
+    }).map(r => {
+        const firstP = (r.puntos && r.puntos[0]) || {};
+        const pedLink = r.pedidoId && window.pedidosDBLocal ? window.pedidosDBLocal[r.pedidoId] : null;
+        return {
+            source: r.pedidoId ? 'pedidos' : 'rutas_puntos',
+            id: r.pedidoId || r.rutaId,
+            rutaId: r.rutaId,
+            chofer: r.chofer,
+            cliente: r.cliente,
+            zona: (pedLink && pedLink.zonaNombre) || firstP.zonaNombre || '',
+            direccion: r.puntos.map(x => x.rawNota || x.nota || '').join(' | '),
+            tarifaUSD: parseFloat((pedLink && (pedLink.tarifaMotorizadoUSD || pedLink.tarifaMotorizado)) || firstP.tarifaMotorizadoUSD || firstP.tarifaMotorizado || r.pagoTotal || 0)
+        };
+    });
+
+    if (activos.length === 0) {
+        out.innerHTML = '<div style="padding:14px; background:#fef2f2; color:#991b1b; border-radius:8px; font-size:12px;">No hay despachos activos "En Ruta" para cruzar con este mensaje.</div>';
+        return;
+    }
+
+    const btn = document.getElementById('btn-analizar-chat-mot');
+    btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Analizando mensajes con IA...';
+    out.innerHTML = '';
+
+    const promptSys = `Eres un asistente logístico de Inversiones FB Parts (Venezuela). Cruzas mensajes informales de WhatsApp de motorizados con sus despachos activos "En Ruta".
+Tasa BCV vigente: ${tasa} Bs/USD.
+Si un monto está en Bs/Bolívares, conviértelo a USD dividiendo entre ${tasa} (redondeado a 2 decimales).
+Responde ÚNICAMENTE con un JSON válido:
+{
+  "cierres": [
+    {
+      "id": "id exacto del despacho",
+      "source": "pedidos o rutas_puntos",
+      "rutaId": "rutaId exacto",
+      "reembolso_usd": 0,
+      "efectivo_cobrado_usd": 0,
+      "nota": "resumen breve del reporte"
+    }
+  ]
+}`;
+    const promptUsr = `DESPACHOS ACTIVOS EN RUTA:\n${JSON.stringify(activos)}\n\nREPORTE DE WHATSAPP DEL MOTORIZADO:\n${texto}`;
+
+    let parsed = null;
+    const limpiarJSON = (raw) => {
+        try {
+            let txt = typeof raw === 'string' ? raw : (raw?.message?.content || raw?.text || JSON.stringify(raw));
+            if (Array.isArray(txt)) txt = txt.map(p => p?.text || '').join('\n');
+            const m = String(txt).match(/\{[\s\S]*\}/);
+            return m ? JSON.parse(m[0]) : null;
+        } catch(e) { return null; }
+    };
+
+    try {
+        if (typeof puter !== 'undefined' && puter.ai && typeof puter.ai.chat === 'function') {
+            try {
+                const respP = await puter.ai.chat(`${promptSys}\n\n${promptUsr}`, { model: 'gemini-2.0-flash' });
+                parsed = limpiarJSON(respP);
+            } catch(eP) {}
+        }
+        if (!parsed && window.obtenerApiKeyGemini) {
+            const gKey = window.obtenerApiKeyGemini(false);
+            if (gKey) {
+                const rG = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${gKey}`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        systemInstruction: { parts: [{ text: promptSys }] },
+                        contents: [{ parts: [{ text: promptUsr }] }],
+                        generationConfig: { temperature: 0.1, responseMimeType: 'application/json' }
+                    })
+                });
+                if (rG.ok) {
+                    const gJ = await rG.json();
+                    parsed = limpiarJSON(gJ?.candidates?.[0]?.content?.parts?.[0]?.text || '');
+                }
+            }
+        }
+    } catch(e) { console.warn(e); }
+
+    btn.disabled = false; btn.innerHTML = '✨ Analizar Chat y Cruzar con Despachos "En Ruta"';
+
+    const lista = Array.isArray(parsed?.cierres) ? parsed.cierres : [];
+    if (lista.length === 0) {
+        out.innerHTML = '<div style="padding:14px; background:#fffbeb; color:#92400e; border:1px solid #fcd34d; border-radius:8px; font-size:12px;">La IA no pudo identificar coincidencias exactas con los despachos activos. Verifica el texto o cierra manualmente con "✅ Marcar Entregado".</div>';
+        return;
+    }
+
+    window._cierresIACandidatos = lista.map(c => {
+        const orig = activos.find(a => a.id === c.id || a.rutaId === c.rutaId) || activos[0];
+        return {
+            id: orig.id,
+            source: orig.source,
+            rutaId: orig.rutaId,
+            cliente: orig.cliente,
+            chofer: orig.chofer,
+            tarifaUSD: orig.tarifaUSD,
+            reembolso_usd: Number(c.reembolso_usd) || 0,
+            efectivo_cobrado_usd: Number(c.efectivo_cobrado_usd) || 0,
+            nota: String(c.nota || '')
+        };
+    });
+
+    out.innerHTML = `
+        <div style="border:1px solid #ddd6fe; border-radius:8px; padding:10px; background:#faf5ff;">
+            <strong style="font-size:12px; color:#5b21b6; display:block; margin-bottom:8px;">Verifica los cierres detectados antes de guardar:</strong>
+            ${window._cierresIACandidatos.map((c, idx) => `
+                <div style="display:grid; grid-template-columns: auto 1.4fr 0.7fr 0.7fr; gap:6px; align-items:center; background:#fff; border:1px solid #e2e8f0; border-radius:6px; padding:8px; margin-bottom:6px; font-size:11.5px;">
+                    <input type="checkbox" class="ia-cierre-chk" data-idx="${idx}" checked>
+                    <div>
+                        <strong>${SecuritySanitizer.escapeHtml(c.cliente)}</strong> <span style="color:#64748b;">(${SecuritySanitizer.escapeHtml(c.chofer)})</span><br>
+                        <input type="text" class="ia-cierre-nota" data-idx="${idx}" value="${SecuritySanitizer.escapeHtml(c.nota)}" style="width:100%; border:1px solid #e2e8f0; border-radius:4px; padding:3px 5px; font-size:11px; margin-top:3px;">
+                    </div>
+                    <div>
+                        <small style="color:#0369a1; font-weight:bold;">+Reemb ($)</small>
+                        <input type="number" step="0.01" class="ia-cierre-reemb" data-idx="${idx}" value="${c.reembolso_usd.toFixed(2)}" style="width:100%; border:1px solid #bae6fd; border-radius:4px; padding:4px; font-size:12px; font-weight:bold;">
+                    </div>
+                    <div>
+                        <small style="color:#b45309; font-weight:bold;">-Efectivo ($)</small>
+                        <input type="number" step="0.01" class="ia-cierre-efec" data-idx="${idx}" value="${c.efectivo_cobrado_usd.toFixed(2)}" style="width:100%; border:1px solid #fde68a; border-radius:4px; padding:4px; font-size:12px; font-weight:bold;">
+                    </div>
+                </div>
+            `).join('')}
+            <button type="button" onclick="window.confirmarCierresIAWhatsApp()" style="width:100%; background:#16a34a; color:#fff; border:none; padding:10px; border-radius:7px; font-weight:800; font-size:13px; cursor:pointer; margin-top:6px;">
+                ✅ Confirmar y Marcar Entregados
+            </button>
+        </div>
+    `;
+};
+
+window.confirmarCierresIAWhatsApp = async function() {
+    const lista = window._cierresIACandidatos || [];
+    const sel = [];
+    lista.forEach((c, idx) => {
+        const chk = document.querySelector(`.ia-cierre-chk[data-idx="${idx}"]`);
+        if (!chk || !chk.checked) return;
+        sel.push({
+            ...c,
+            reembolso_usd: SecuritySanitizer.sanitizeAmount(document.querySelector(`.ia-cierre-reemb[data-idx="${idx}"]`)?.value),
+            efectivo_cobrado_usd: SecuritySanitizer.sanitizeAmount(document.querySelector(`.ia-cierre-efec[data-idx="${idx}"]`)?.value),
+            nota: SecuritySanitizer.cleanNote(document.querySelector(`.ia-cierre-nota[data-idx="${idx}"]`)?.value || '', 250)
+        });
+    });
+    if (sel.length === 0) { alert('Selecciona al menos un despacho.'); return; }
+
+    try {
+        const fechaE = new Date().toLocaleDateString('es-VE');
+        const horaE = new Date().toLocaleTimeString('es-VE', { hour: '2-digit', minute: '2-digit' });
+        for (const item of sel) {
+            const upd = {
+                estatusMotorizado: 'Entregado',
+                reembolsoMotorizado: item.reembolso_usd,
+                efectivoCobradoMotorizado: item.efectivo_cobrado_usd,
+                notaCierreMotorizado: item.nota,
+                fechaEntrega: fechaE,
+                horaEntrega: horaE
+            };
+            if (item.source === 'pedidos' && item.id) {
+                await updateDoc(doc(db, 'pedidos', item.id), { ...upd, estado: 'Entregado', rutaEstado: 'Completada' });
+            }
+            if (item.rutaId) {
+                const qR = query(collection(db, 'rutas_puntos'), where('rutaId', '==', item.rutaId));
+                const sR = await getDocs(qR);
+                await Promise.all(sR.docs.map(d => updateDoc(d.ref, { ...upd, estado: 'Completada' })));
+            }
+        }
+        document.getElementById('modal-cierre-ia-whatsapp').style.display = 'none';
+        await window.cargarPuntosRuta();
+        if (typeof window.cargarPedidos === 'function') {
+            window._pedidosTodosCache = null;
+            if (document.getElementById('pedidos-mes-filtro')) document.getElementById('pedidos-mes-filtro').innerHTML = '';
+            await window.cargarPedidos();
+        }
+        alert(`✅ ${sel.length} despacho(s) cerrados como Entregados.`);
+    } catch (e) {
+        alert('❌ Error guardando cierres: ' + e.message);
+    }
+};
+
+// 💰 LIQUIDACIÓN POTENCIADA DE MOTORIZADOS
+window.cambiarTabLiquidacion = function(tab) {
+    const pPend = document.getElementById('lista-viajes-pendientes');
+    const pHist = document.getElementById('lista-liquidaciones-historial');
+    const bPend = document.getElementById('tab-liq-pendientes');
+    const bHist = document.getElementById('tab-liq-historial');
+    const fBar = document.getElementById('liq-filtros-bar');
+    if (tab === 'historial') {
+        if (pPend) pPend.style.display = 'none';
+        if (pHist) pHist.style.display = 'block';
+        if (fBar) fBar.style.display = 'none';
+        if (bPend) { bPend.style.background = '#e2e8f0'; bPend.style.color = '#334155'; }
+        if (bHist) { bHist.style.background = '#385723'; bHist.style.color = '#fff'; }
+        window.renderizarHistorialLiquidaciones();
+    } else {
+        if (pPend) pPend.style.display = 'block';
+        if (pHist) pHist.style.display = 'none';
+        if (fBar) fBar.style.display = 'grid';
+        if (bPend) { bPend.style.background = '#385723'; bPend.style.color = '#fff'; }
+        if (bHist) { bHist.style.background = '#e2e8f0'; bHist.style.color = '#334155'; }
+    }
+};
+
+window.abrirLiquidacionMotorizados = async function(recargarBD = true, preseleccionarChofer = '') {
+    document.getElementById('modal-liquidar-motorizados').style.display = 'flex';
+    window.cambiarTabLiquidacion('pendientes');
+    const cont = document.getElementById('lista-viajes-pendientes');
+    if (cont) cont.innerHTML = '<div style="text-align:center; padding:25px; color:#64748b;"><i class="fas fa-spinner fa-spin"></i> Cargando carreras entregadas y saldos...</div>';
+
+    if (recargarBD) {
+        await window.cargarMotorizadosYTarifario();
+        try {
+            const snapPed = await getDocs(collection(db, 'pedidos'));
+            window.pedidosDBLocal = {};
+            snapPed.forEach(d => { window.pedidosDBLocal[d.id] = d.data(); });
+        } catch(e) {}
+        try {
+            const snapLiq = await getDocs(collection(db, 'liquidaciones_motorizados'));
+            window._liquidacionesHistorialCache = [];
+            snapLiq.forEach(d => window._liquidacionesHistorialCache.push({ id: d.id, ...d.data() }));
+            window._liquidacionesHistorialCache.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+        } catch(e) {}
+    }
+
+    // Construir lista unificada de carreras entregadas NO liquidadas (pedidos + rutas_puntos manuales)
+    const carreras = [];
+    const pedidosConCarrera = new Set();
+
+    Object.keys(window.pedidosDBLocal || {}).forEach(docId => {
+        const p = window.pedidosDBLocal[docId];
+        if (!p.motorizado || (p.cliente && p.cliente.includes('RUTA MAESTRA MULTIPARADA'))) return;
+        const yaLiquidado = p.liquidado === true || p.pagoMotorizadoEstatus === 'Pagado';
+        if (yaLiquidado) return;
+        const esEntregado = p.estatusMotorizado === 'Entregado' || p.estado === 'Entregado' || p.rutaEstado === 'Completada';
+        if (!esEntregado) return;
+
+        pedidosConCarrera.add(docId);
+        const dateObj = window.parseFechaSegura ? window.parseFechaSegura(p.fechaEntrega || p.fechaRuta || p.fecha) : null;
+        carreras.push({
+            uid: `ped_${docId}`,
+            source: 'pedidos',
+            id: docId,
+            rutaId: p.rutaId || p.trackingMotorizado || '',
+            motorizado: p.motorizado,
+            motorizadoId: p.motorizadoId || (window.obtenerMotorizadoPorNombre(p.motorizado)?.id || p.motorizado),
+            fecha: p.fechaEntrega || p.fechaRuta || p.fecha || '',
+            fechaObj: dateObj,
+            cliente: p.cliente || 'Cliente',
+            destino: p.zonaNombre || p.rutasMotorizado || p.direccion || 'Entrega',
+            fotoEntregaUrl: p.fotoEntregaUrl || '',
+            sinGps: !!p.sinGps,
+            tieneGps: !!(p.gpsEntrega && p.gpsEntrega.lat),
+            tarifa: parseFloat(p.tarifaMotorizado) || 0,
+            reembolso: parseFloat(p.reembolsoMotorizado) || 0,
+            efectivo: parseFloat(p.efectivoCobradoMotorizado) || 0
+        });
+    });
+
+    try {
+        const snapRutas = await getDocs(collection(db, 'rutas_puntos'));
+        const gruposManual = {};
+        snapRutas.forEach(d => {
+            const r = d.data();
+            if (r.pedidoId && pedidosConCarrera.has(r.pedidoId)) return;
+            if (r.pedidoId) return; // evitar duplicado con pedidos
+            const rId = r.rutaId || d.id;
+            if (!gruposManual[rId]) gruposManual[rId] = [];
+            gruposManual[rId].push({ docId: d.id, ...r });
+        });
+        Object.keys(gruposManual).forEach(rId => {
+            const arr = gruposManual[rId];
+            const f = arr[0] || {};
+            if (!f.chofer) return;
+            const yaLiquidado = f.liquidado === true || f.pagoMotorizadoEstatus === 'Pagado';
+            if (yaLiquidado) return;
+            const esEntregado = f.estatusMotorizado === 'Entregado' || arr.every(x => x.estado === 'Completada');
+            if (!esEntregado) return;
+            const dateObj = window.parseFechaSegura ? window.parseFechaSegura(f.fechaEntrega || f.fecha) : null;
+            carreras.push({
+                uid: `ruta_${rId}`,
+                source: 'rutas_puntos',
+                id: rId,
+                docIds: arr.map(x => x.docId),
+                rutaId: rId,
+                motorizado: f.chofer,
+                motorizadoId: f.motorizadoId || (window.obtenerMotorizadoPorNombre(f.chofer)?.id || f.chofer),
+                fecha: f.fechaEntrega || f.fecha || '',
+                fechaObj: dateObj,
+                cliente: f.cliente || 'Carrera Manual',
+                destino: f.zonaNombre || f.rawNota || f.nota || '',
+                fotoEntregaUrl: f.fotoEntregaUrl || '',
+                sinGps: !!f.sinGps,
+                tieneGps: !!(f.gpsEntrega && f.gpsEntrega.lat),
+                tarifa: parseFloat(f.tarifaMotorizado || f.rutaPagoTotal) || arr.reduce((a, b) => a + (parseFloat(b.pagoDinero) || 0), 0),
+                reembolso: parseFloat(f.reembolsoMotorizado) || 0,
+                efectivo: parseFloat(f.efectivoCobradoMotorizado) || 0
+            });
+        });
+    } catch(e) { console.warn('Aviso rutas manuales liquidación:', e); }
+
+    window._carrerasLiquidacionCache = carreras;
+
+    // Poblar selector de motorizados en filtro
+    const selFiltro = document.getElementById('liq-filtro-motorizado');
+    if (selFiltro) {
+        const nombresSet = new Set();
+        window.motorizadosDirectorio.forEach(m => nombresSet.add(m.nombre));
+        carreras.forEach(c => nombresSet.add(c.motorizado));
+        const prev = preseleccionarChofer || selFiltro.value;
+        selFiltro.innerHTML = '<option value="">-- Selecciona un Motorizado (o ver todos) --</option>' +
+            Array.from(nombresSet).sort().map(n => `<option value="${SecuritySanitizer.escapeHtml(n)}">${SecuritySanitizer.escapeHtml(n)}</option>`).join('');
+        if (prev && Array.from(selFiltro.options).some(o => o.value === prev)) {
+            selFiltro.value = prev;
+        } else if (carreras.length > 0 && !prev) {
+            // Preseleccionar el primero con deuda si hay solo uno o dejar todos
+            const unicos = Array.from(new Set(carreras.map(c => c.motorizado)));
+            if (unicos.length === 1) selFiltro.value = unicos[0];
+        }
+    }
+
+    window.renderizarLiquidacionMotorizados();
+};
+
+window.renderizarLiquidacionMotorizados = function() {
+    const cont = document.getElementById('lista-viajes-pendientes');
+    if (!cont) return;
+    const filtroMot = (document.getElementById('liq-filtro-motorizado')?.value || '').trim();
+    const desdeStr = document.getElementById('liq-filtro-desde')?.value || '';
+    const hastaStr = document.getElementById('liq-filtro-hasta')?.value || '';
+    const dDesde = desdeStr ? new Date(desdeStr + 'T00:00:00') : null;
+    const dHasta = hastaStr ? new Date(hastaStr + 'T23:59:59') : null;
+
+    const filtradas = window._carrerasLiquidacionCache.filter(c => {
+        if (filtroMot && c.motorizado !== filtroMot) return false;
+        if ((dDesde || dHasta) && c.fechaObj) {
+            if (dDesde && c.fechaObj < dDesde) return false;
+            if (dHasta && c.fechaObj > dHasta) return false;
+        }
+        return true;
+    });
+
+    if (filtradas.length === 0) {
+        cont.innerHTML = '<div style="text-align:center; padding:26px; color:#64748b; background:#f8fafc; border-radius:10px; border:1px dashed #cbd5e1;">No hay carreras entregadas pendientes por liquidar con este filtro.</div>';
+        return;
+    }
+
+    // Si está en "Todos los motorizados", mostrar tarjetas resumen por motorizado con botón "Liquidar a X"
+    const grupos = {};
+    filtradas.forEach(c => {
+        if (!grupos[c.motorizado]) grupos[c.motorizado] = [];
+        grupos[c.motorizado].push(c);
+    });
+
+    if (!filtroMot && Object.keys(grupos).length > 1) {
+        cont.innerHTML = Object.keys(grupos).map(nombre => {
+            const listaG = grupos[nombre];
+            const totalNeto = listaG.reduce((s, x) => s + (x.tarifa + x.reembolso - x.efectivo), 0);
+            return `
+                <div style="display:flex; justify-content:space-between; align-items:center; background:#f8fafc; border:1px solid #cbd5e1; border-radius:10px; padding:12px 16px; margin-bottom:10px;">
+                    <div>
+                        <strong style="font-size:15px; color:#0f172a;">🏍️ ${SecuritySanitizer.escapeHtml(nombre)}</strong>
+                        <div style="font-size:12px; color:#475569;">${listaG.length} carrera(s) entregada(s) sin liquidar</div>
+                    </div>
+                    <div style="display:flex; align-items:center; gap:12px;">
+                        <strong style="font-size:17px; color:#166534;">$${totalNeto.toFixed(2)}</strong>
+                        <button type="button" onclick="document.getElementById('liq-filtro-motorizado').value='${SecuritySanitizer.escapeHtml(nombre)}'; window.renderizarLiquidacionMotorizados();" style="background:#385723; color:#fff; border:none; padding:8px 14px; border-radius:6px; font-size:12px; font-weight:bold; cursor:pointer;">Liquidar / Detallar →</button>
+                    </div>
+                </div>
+            `;
+        }).join('');
+        return;
+    }
+
+    const nombreChofer = filtroMot || Object.keys(grupos)[0];
+    const motObj = window.obtenerMotorizadoPorNombre(nombreChofer);
+    const priv = (motObj && window.motorizadosPrivadoMap[motObj.id]) ? window.motorizadosPrivadoMap[motObj.id] : {};
+    const tasaBCV = (window.obtenerTasaBCVActual ? window.obtenerTasaBCVActual() : 0) || window.tasaVivaBCV || 50;
+
+    const filasHTML = filtradas.map((c, idx) => {
+        const neto = c.tarifa + c.reembolso - c.efectivo;
+        const evFoto = c.fotoEntregaUrl ? `<a href="${SecuritySanitizer.escapeHtml(c.fotoEntregaUrl)}" target="_blank" style="color:#0284c7; font-size:10px; font-weight:700; text-decoration:none;">📸 Ver Foto/Guía</a>` : '<span style="color:#94a3b8; font-size:10px;">Sin foto</span>';
+        return `
+            <tr data-liq-uid="${SecuritySanitizer.escapeHtml(c.uid)}">
+                <td style="text-align:center;"><input type="checkbox" class="liq-chk" data-idx="${idx}" checked onchange="window.recalcularTotalesLiquidacion()"></td>
+                <td style="font-size:11px;">
+                    <strong>${SecuritySanitizer.escapeHtml(c.fecha || 'N/A')}</strong><br>
+                    <span style="color:#1e293b; font-weight:600;">${SecuritySanitizer.escapeHtml(c.cliente)}</span><br>
+                    <span style="color:#64748b; font-size:10px;">${SecuritySanitizer.escapeHtml((c.destino || '').slice(0, 45))}</span><br>
+                    <div style="margin-top:2px;">${evFoto}</div>
+                </td>
+                <td><input type="number" step="0.01" min="0" class="liq-in-tarifa" data-idx="${idx}" value="${c.tarifa.toFixed(2)}" oninput="window.recalcularTotalesLiquidacion()" style="width:74px; padding:5px; border:1px solid #cbd5e1; border-radius:4px; font-size:12px; font-weight:bold; text-align:right;"></td>
+                <td><input type="number" step="0.01" min="0" class="liq-in-reemb" data-idx="${idx}" value="${c.reembolso.toFixed(2)}" oninput="window.recalcularTotalesLiquidacion()" style="width:74px; padding:5px; border:1px solid #bae6fd; border-radius:4px; font-size:12px; color:#0369a1; text-align:right;"></td>
+                <td><input type="number" step="0.01" min="0" class="liq-in-efec" data-idx="${idx}" value="${c.efectivo.toFixed(2)}" oninput="window.recalcularTotalesLiquidacion()" style="width:74px; padding:5px; border:1px solid #fde68a; border-radius:4px; font-size:12px; color:#b45309; text-align:right;"></td>
+                <td style="text-align:right; font-weight:800; color:#166534; font-size:13px;" id="liq-sub-${idx}">$${neto.toFixed(2)}</td>
+            </tr>
+        `;
+    }).join('');
+
+    const pmTexto = (priv.banco || priv.cedula || priv.telefono)
+        ? `${priv.banco || ''} | ${priv.cedula || ''} | ${priv.telefono || ''}`
+        : 'Sin Pago Móvil configurado (puedes agregarlo en Motorizados)';
+
+    cont.innerHTML = `
+        <div style="overflow-x:auto; border:1px solid #e2e8f0; border-radius:8px; margin-bottom:12px;">
+            <table class="data-table" style="width:100%; margin:0; font-size:12px;">
+                <thead style="background:#f1f5f9;">
+                    <tr>
+                        <th style="width:32px; text-align:center;">✓</th>
+                        <th>Fecha / Cliente / Evidencia</th>
+                        <th style="text-align:right;">Tarifa (+)</th>
+                        <th style="text-align:right;">Reembolso (+)</th>
+                        <th style="text-align:right;">Efectivo (-)</th>
+                        <th style="text-align:right;">Subtotal</th>
+                    </tr>
+                </thead>
+                <tbody>${filasHTML}</tbody>
+            </table>
+        </div>
+
+        <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap:12px; background:#f8fafc; border:1.5px solid #cbd5e1; border-radius:10px; padding:12px;">
+            <div>
+                <div style="font-size:11px; font-weight:bold; color:#475569; text-transform:uppercase;">Datos Pago Móvil — ${SecuritySanitizer.escapeHtml(nombreChofer)}</div>
+                <div style="font-size:12.5px; font-weight:700; color:#0f172a; margin:4px 0 8px 0;" id="liq-pm-texto">${SecuritySanitizer.escapeHtml(pmTexto)}</div>
+                <button type="button" onclick="window.copiarPagoMovilYBs('${SecuritySanitizer.escapeHtml(nombreChofer)}')" style="background:#0e7490; color:#fff; border:none; padding:7px 11px; border-radius:6px; font-size:11px; font-weight:bold; cursor:pointer; width:100%;">
+                    📋 Copiar Monto Bs + Pago Móvil
+                </button>
+                <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px; margin-top:8px;">
+                    <select id="liq-metodo-pago" style="padding:6px; border:1px solid #ccc; border-radius:5px; font-size:11px; background:#fff;">
+                        <option value="Pago Móvil Bs">Pago Móvil Bs</option>
+                        <option value="Efectivo USD">Efectivo USD</option>
+                        <option value="Zelle / Binance">Zelle / Binance</option>
+                        <option value="Mixto">Mixto</option>
+                    </select>
+                    <input type="text" id="liq-referencia" placeholder="Nro. Referencia" style="padding:6px; border:1px solid #ccc; border-radius:5px; font-size:11px;">
+                </div>
+            </div>
+
+            <div style="background:#ffffff; border:1px solid #c3e6cb; border-radius:8px; padding:10px 12px;">
+                <div style="display:flex; justify-content:space-between; font-size:11px; color:#475569;"><span>Tarifas + Reembolsos:</span><strong id="liq-sum-bruto">$0.00</strong></div>
+                <div style="display:flex; justify-content:space-between; font-size:11px; color:#b45309; margin-top:2px;"><span>(-) Efectivo Cobrado:</span><strong id="liq-sum-efec">-$0.00</strong></div>
+                <div style="display:flex; justify-content:space-between; align-items:center; font-size:12px; margin-top:6px; padding-top:6px; border-top:1px dashed #cbd5e1;">
+                    <span>Tasa BCV:</span>
+                    <input type="number" step="0.01" id="liq-tasa-bcv" value="${tasaBCV.toFixed(2)}" oninput="window.recalcularTotalesLiquidacion()" style="width:90px; padding:4px; border:1px solid #ccc; border-radius:4px; font-size:12px; text-align:right; font-weight:bold;">
+                </div>
+                <div style="display:flex; justify-content:space-between; align-items:baseline; margin-top:8px;">
+                    <span style="font-size:12px; font-weight:bold; color:#166534;">TOTAL NETO USD:</span>
+                    <strong style="font-size:22px; color:#166534; font-family:'Oswald', sans-serif;" id="liq-total-usd">$0.00</strong>
+                </div>
+                <div style="display:flex; justify-content:space-between; align-items:baseline; margin-top:2px;">
+                    <span style="font-size:11px; color:#475569;">Total en Bolívares:</span>
+                    <strong style="font-size:15px; color:#0f172a;" id="liq-total-ves">Bs 0.00</strong>
+                </div>
+                <button type="button" id="btn-registrar-liquidacion" onclick="window.registrarLiquidacionMotorizado('${SecuritySanitizer.escapeHtml(nombreChofer)}')" style="margin-top:10px; width:100%; background:#16a34a; color:#fff; border:none; padding:10px; border-radius:7px; font-weight:800; font-size:13px; cursor:pointer;">
+                    ✅ Registrar Liquidación
+                </button>
+            </div>
+        </div>
+    `;
+
+    window._carrerasLiquidacionVisibles = filtradas;
+    window.recalcularTotalesLiquidacion();
+};
+
+window.recalcularTotalesLiquidacion = function() {
+    const lista = window._carrerasLiquidacionVisibles || [];
+    let sumTarifas = 0, sumReemb = 0, sumEfec = 0;
+
+    lista.forEach((c, idx) => {
+        const chk = document.querySelector(`.liq-chk[data-idx="${idx}"]`);
+        const tIn = parseFloat(document.querySelector(`.liq-in-tarifa[data-idx="${idx}"]`)?.value) || 0;
+        const rIn = parseFloat(document.querySelector(`.liq-in-reemb[data-idx="${idx}"]`)?.value) || 0;
+        const eIn = parseFloat(document.querySelector(`.liq-in-efec[data-idx="${idx}"]`)?.value) || 0;
+        const sub = tIn + rIn - eIn;
+        const subEl = document.getElementById(`liq-sub-${idx}`);
+        if (subEl) subEl.textContent = `$${sub.toFixed(2)}`;
+        if (chk && chk.checked) {
+            sumTarifas += tIn;
+            sumReemb += rIn;
+            sumEfec += eIn;
+        }
+    });
+
+    const netUSD = sumTarifas + sumReemb - sumEfec;
+    const tasa = parseFloat(document.getElementById('liq-tasa-bcv')?.value) || 0;
+    const netVES = Math.max(0, netUSD * tasa);
+
+    const elBruto = document.getElementById('liq-sum-bruto');
+    const elEfec = document.getElementById('liq-sum-efec');
+    const elUsd = document.getElementById('liq-total-usd');
+    const elVes = document.getElementById('liq-total-ves');
+
+    if (elBruto) elBruto.textContent = `$${(sumTarifas + sumReemb).toFixed(2)}`;
+    if (elEfec) elEfec.textContent = `-$${sumEfec.toFixed(2)}`;
+    if (elUsd) elUsd.textContent = `$${netUSD.toFixed(2)}`;
+    if (elVes) elVes.textContent = `Bs ${netVES.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+    window._ultimoCalculoLiq = { sumTarifas, sumReemb, sumEfec, netUSD, tasa, netVES };
+};
+
+window.copiarPagoMovilYBs = function(nombreChofer) {
+    const calc = window._ultimoCalculoLiq || { netUSD: 0, netVES: 0 };
+    const mot = window.obtenerMotorizadoPorNombre(nombreChofer);
+    const priv = (mot && window.motorizadosPrivadoMap[mot.id]) ? window.motorizadosPrivadoMap[mot.id] : {};
+    const montoBsClean = calc.netVES.toFixed(2);
+    const txt = `${priv.banco ? priv.banco + '\n' : ''}${priv.cedula ? priv.cedula + '\n' : ''}${priv.telefono ? priv.telefono + '\n' : ''}${montoBsClean}`;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(txt).then(() => alert(`📋 Copiado:\n${txt}`)).catch(() => prompt('Copia los datos:', txt));
+    } else {
+        prompt('Copia los datos:', txt);
+    }
+};
+
+window.registrarLiquidacionMotorizado = async function(nombreChofer) {
+    const lista = window._carrerasLiquidacionVisibles || [];
+    const seleccionadas = [];
+    lista.forEach((c, idx) => {
+        const chk = document.querySelector(`.liq-chk[data-idx="${idx}"]`);
+        if (!chk || !chk.checked) return;
+        const tarifa = SecuritySanitizer.sanitizeAmount(document.querySelector(`.liq-in-tarifa[data-idx="${idx}"]`)?.value);
+        const reembolso = SecuritySanitizer.sanitizeAmount(document.querySelector(`.liq-in-reemb[data-idx="${idx}"]`)?.value);
+        const efectivo = SecuritySanitizer.sanitizeAmount(document.querySelector(`.liq-in-efec[data-idx="${idx}"]`)?.value);
+        seleccionadas.push({ ...c, tarifa, reembolso, efectivo, neto: Math.round((tarifa + reembolso - efectivo) * 100) / 100 });
+    });
+
+    if (seleccionadas.length === 0) { alert('Selecciona al menos una carrera.'); return; }
+    const calc = window._ultimoCalculoLiq || { sumTarifas: 0, sumReemb: 0, sumEfec: 0, netUSD: 0, tasa: 0, netVES: 0 };
+    if (!confirm(`¿Registrar liquidación de ${seleccionadas.length} carrera(s) para ${nombreChofer} por $${calc.netUSD.toFixed(2)} (Bs ${calc.netVES.toFixed(2)})?`)) return;
+
+    const btn = document.getElementById('btn-registrar-liquidacion');
+    if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Guardando...'; }
+
+    try {
+        const mot = window.obtenerMotorizadoPorNombre(nombreChofer);
+        const motorizadoId = (mot && mot.id) ? mot.id : nombreChofer;
+        const metodoPago = document.getElementById('liq-metodo-pago')?.value || 'Pago Móvil Bs';
+        const referencia = SecuritySanitizer.cleanText(document.getElementById('liq-referencia')?.value || '', 100);
+        const fechaHoy = new Date().toLocaleDateString('es-VE');
+
+        const pedidosIds = seleccionadas.filter(x => x.source === 'pedidos').map(x => x.id);
+        const viajesIds = seleccionadas.map(x => x.id);
+        const itemsDetalle = seleccionadas.map(x => ({
+            id: x.id, source: x.source, fecha: x.fecha, cliente: x.cliente,
+            tarifa: x.tarifa, reembolso: x.reembolso, efectivo: x.efectivo, neto: x.neto
+        }));
+
+        const safeNetUSD = Math.max(0, Math.round(calc.netUSD * 100) / 100);
+        const docLiqRef = await addDoc(collection(db, 'liquidaciones_motorizados'), {
+            motorizadoId,
+            motorizadoNombre: nombreChofer,
+            fecha: fechaHoy,
+            timestamp: Date.now(),
+            estatus: 'Pagado',
+            metodoPago,
+            referencia,
+            nota: calc.netUSD < 0 ? `Saldo a favor de empresa por efectivo cobrado ($${calc.netUSD.toFixed(2)})` : '',
+            subtotalTarifasUSD: Math.round(calc.sumTarifas * 100) / 100,
+            totalReembolsosUSD: Math.round(calc.sumReemb * 100) / 100,
+            totalEfectivoDescontadoUSD: Math.round(calc.sumEfec * 100) / 100,
+            total: safeNetUSD,
+            monto: safeNetUSD,
+            tasaBCV: Math.round(calc.tasa * 100) / 100,
+            totalNetoUSD: safeNetUSD,
+            totalNetoVES: Math.round(calc.netVES * 100) / 100,
+            pedidosIds,
+            viajesIds,
+            items: itemsDetalle,
+            detalleCarreras: itemsDetalle
+        });
+
+        // Marcar carreras como liquidadas para evitar pagos duplicados
+        for (const item of seleccionadas) {
+            const upd = {
+                liquidado: true,
+                liquidacionId: docLiqRef.id,
+                pagoMotorizadoEstatus: 'Pagado',
+                tarifaMotorizado: item.tarifa,
+                reembolsoMotorizado: item.reembolso,
+                efectivoCobradoMotorizado: item.efectivo
+            };
+            if (item.source === 'pedidos') {
+                await updateDoc(doc(db, 'pedidos', item.id), upd);
+                if (item.rutaId) {
+                    const sR = await getDocs(query(collection(db, 'rutas_puntos'), where('rutaId', '==', item.rutaId)));
+                    await Promise.all(sR.docs.map(d => updateDoc(d.ref, upd)));
+                }
+            } else if (item.docIds) {
+                await Promise.all(item.docIds.map(dId => updateDoc(doc(db, 'rutas_puntos', dId), upd)));
+            }
+        }
+
+        // Registrar egreso financiero automático en cuentas_pagar (marcado Liquidado para historial/trazabilidad sin inflar deuda pendiente)
+        try {
+            if (safeNetUSD > 0) {
+                await addDoc(collection(db, 'cuentas_pagar'), {
+                    proveedor: `Egreso Motorizado: ${nombreChofer} (${seleccionadas.length} carreras)`,
+                    categoria: 'Pago Motorizado',
+                    monto: safeNetUSD,
+                    montoVES: Math.round(calc.netVES * 100) / 100,
+                    tasa: Math.round(calc.tasa * 100) / 100,
+                    moneda: 'USD',
+                    simbolo: '$',
+                    metodoPago,
+                    referencia,
+                    liquidacionId: docLiqRef.id,
+                    fecha: fechaHoy,
+                    timestamp: Date.now(),
+                    estatus: 'Liquidado'
+                });
+            }
+        } catch(eFin) { console.warn('Aviso registro financiero:', eFin); }
+
+        if (window.registrarAuditoria) {
+            window.registrarAuditoria('LIQUIDACION MOTORIZADO', `Pago a ${nombreChofer}: $${safeNetUSD.toFixed(2)} (Bs ${calc.netVES.toFixed(2)}) - Ref: ${referencia || 'N/A'}`);
+        }
+
+        const reciboObj = {
+            id: docLiqRef.id,
+            motorizadoNombre: nombreChofer,
+            fecha: fechaHoy,
+            metodoPago,
+            referencia,
+            subtotalTarifasUSD: calc.sumTarifas,
+            totalReembolsosUSD: calc.sumReemb,
+            totalEfectivoDescontadoUSD: calc.sumEfec,
+            totalNetoUSD: calc.netUSD,
+            tasaBCV: calc.tasa,
+            totalNetoVES: calc.netVES,
+            items: itemsDetalle
+        };
+
+        window._pedidosTodosCache = null;
+        if (typeof window.cargarPedidos === 'function') await window.cargarPedidos();
+        if (typeof window.cargarPuntosRuta === 'function') await window.cargarPuntosRuta();
+        await window.abrirLiquidacionMotorizados(true, nombreChofer);
+
+        // Ofrecer envío inmediato de recibo por WhatsApp
+        if (typeof Swal !== 'undefined') {
+            Swal.fire({
+                icon: 'success',
+                title: '✅ Liquidación Registrada',
+                html: `<p style="font-size:13px;">Se pagó <strong>$${calc.netUSD.toFixed(2)}</strong> (Bs ${calc.netVES.toFixed(2)}) a <strong>${SecuritySanitizer.escapeHtml(nombreChofer)}</strong>.</p>`,
+                showCancelButton: true,
+                confirmButtonText: '📤 Enviar Recibo de Pago por WhatsApp',
+                confirmButtonColor: '#25D366',
+                cancelButtonText: 'Cerrar'
+            }).then(res => {
+                if (res.isConfirmed) window.enviarReciboLiquidacionWA(reciboObj);
+            });
+        }
+    } catch (err) {
+        console.error(err);
+        alert('❌ Error al registrar liquidación: ' + err.message);
+    } finally {
+        if (btn) { btn.disabled = false; btn.innerHTML = '✅ Registrar Liquidación'; }
+    }
+};
+
+window.enviarReciboLiquidacionWA = function(liq) {
+    const mot = window.obtenerMotorizadoPorNombre(liq.motorizadoNombre);
+    const tlf = window.normalizarTlfWhatsApp(mot ? mot.telefono : '');
+    const det = (liq.items || liq.detalleCarreras || []);
+    let txt = `🧾 *RECIBO DE PAGO - F&B PARTS*\n*Motorizado:* ${liq.motorizadoNombre}\n*Fecha:* ${liq.fecha || ''}\n*Método:* ${liq.metodoPago || 'Pago Móvil'}${liq.referencia ? ` (Ref: ${liq.referencia})` : ''}\n\n*Desglose por Carrera:*\n`;
+    det.forEach((it, i) => {
+        txt += `${i + 1}. ${it.fecha || ''} - ${it.cliente}: $${Number(it.tarifa || 0).toFixed(2)}`;
+        if (Number(it.reembolso) > 0) txt += ` (+$${Number(it.reembolso).toFixed(2)} flete/gasto)`;
+        if (Number(it.efectivo) > 0) txt += ` (-$${Number(it.efectivo).toFixed(2)} cobrado)`;
+        txt += ` = *$${Number(it.neto || 0).toFixed(2)}*\n`;
+    });
+    txt += `\n➕ *Tarifas por carreras:* $${Number(liq.subtotalTarifasUSD || 0).toFixed(2)}`;
+    if (Number(liq.totalReembolsosUSD) > 0) txt += `\n➕ *Reembolsos fletes/gastos:* $${Number(liq.totalReembolsosUSD).toFixed(2)}`;
+    if (Number(liq.totalEfectivoDescontadoUSD) > 0) txt += `\n➖ *Efectivo cobrado a clientes:* -$${Number(liq.totalEfectivoDescontadoUSD).toFixed(2)}`;
+    txt += `\n\n✅ *TOTAL NETO TRANSFERIDO:* $${Number(liq.totalNetoUSD ?? liq.total ?? 0).toFixed(2)}`;
+    if (Number(liq.totalNetoVES) > 0) {
+        txt += ` (*Bs ${Number(liq.totalNetoVES).toLocaleString('es-VE', { minimumFractionDigits: 2 })}* @ BCV ${Number(liq.tasaBCV || 0).toFixed(2)})`;
+    }
+    const waUrl = tlf
+        ? `https://wa.me/${tlf}?text=${encodeURIComponent(txt)}`
+        : `https://wa.me/?text=${encodeURIComponent(txt)}`;
+    window.abrirEnlaceExternoSeguro(waUrl, '📤 Enviar Recibo de Pago por WhatsApp');
+};
+
+window.renderizarHistorialLiquidaciones = function() {
+    const cont = document.getElementById('lista-liquidaciones-historial');
+    if (!cont) return;
+    const list = window._liquidacionesHistorialCache || [];
+    if (list.length === 0) {
+        cont.innerHTML = '<div style="text-align:center; padding:24px; color:#64748b;">Aún no hay liquidaciones registradas.</div>';
+        return;
+    }
+    window._liqHistMap = {};
+    cont.innerHTML = list.map(l => {
+        window._liqHistMap[l.id] = l;
+        const det = l.items || l.detalleCarreras || [];
+        return `
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; background:#fff; border:1px solid #e2e8f0; border-left:4px solid #16a34a; border-radius:8px; padding:10px 14px; margin-bottom:8px; flex-wrap:wrap;">
+                <div>
+                    <strong style="font-size:13.5px; color:#0f172a;">🏍️ ${SecuritySanitizer.escapeHtml(l.motorizadoNombre || '')}</strong>
+                    <span style="font-size:11px; color:#64748b; margin-left:6px;">${SecuritySanitizer.escapeHtml(l.fecha || '')}</span>
+                    <div style="font-size:11px; color:#475569; margin-top:2px;">
+                        ${det.length} carrera(s) • ${SecuritySanitizer.escapeHtml(l.metodoPago || 'Pago Móvil')}${l.referencia ? ` • Ref: ${SecuritySanitizer.escapeHtml(l.referencia)}` : ''}
+                    </div>
+                </div>
+                <div style="display:flex; align-items:center; gap:10px;">
+                    <div style="text-align:right;">
+                        <strong style="color:#166534; font-size:15px;">$${Number(l.totalNetoUSD ?? l.total ?? 0).toFixed(2)}</strong>
+                        ${l.totalNetoVES ? `<div style="font-size:11px; color:#64748b;">Bs ${Number(l.totalNetoVES).toLocaleString('es-VE', { minimumFractionDigits: 2 })}</div>` : ''}
+                    </div>
+                    <button type="button" onclick="window.enviarReciboLiquidacionWA(window._liqHistMap['${SecuritySanitizer.escapeHtml(l.id)}'])" style="background:#25D366; color:#fff; border:none; padding:6px 10px; border-radius:6px; font-size:11px; font-weight:bold; cursor:pointer;" title="Enviar Recibo por WhatsApp">
+                        📤 Recibo WA
+                    </button>
+                </div>
+            </div>
+        `;
+    }).join('');
+};
 
 window.moduleLoaded = true;
 console.log('Modulo admin_logic cargado exitosamente.');

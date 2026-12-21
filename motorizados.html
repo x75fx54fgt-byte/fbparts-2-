@@ -222,13 +222,8 @@
         // Restaurar sesión activa automáticamente si ya ingresó su PIN
         try {
             const pinGuardado = localStorage.getItem('fyb_chofer_pin');
-            if (pinGuardado && CREDENCIALES_CHOFERES[pinGuardado]) {
-                const cd = CREDENCIALES_CHOFERES[pinGuardado];
-                autenticarChoferFirebase(cd.email, cd.pass).then(() => {
-                    activarSesionChofer(cd.nombre);
-                }).catch(() => {
-                    activarSesionChofer(cd.nombre);
-                });
+            if (pinGuardado && USUARIOS_POR_PIN[pinGuardado]) {
+                activarSesionChofer(USUARIOS_POR_PIN[pinGuardado]);
             }
         } catch(e) {}
 

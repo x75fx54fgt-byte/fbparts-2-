@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
     <script>
-        window.FB_PWA_VERSION = '2026.12.21-v14';
+        window.FB_PWA_VERSION = '2026.12.21-v16';
         window._pwaErroresLog = window._pwaErroresLog || [];
         window.registrarErrorPWA = function(tipo, mensaje, archivo, linea) {
             try {
@@ -179,8 +179,8 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js" crossorigin="anonymous"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js" crossorigin="anonymous"></script>
 
-    <link rel="stylesheet" href="styles.css?v=20261221_v14">
-    <link rel="stylesheet" href="styles-mobile-admin.css?v=20261221_v14">
+    <link rel="stylesheet" href="styles.css?v=20261221_v16">
+    <link rel="stylesheet" href="styles-mobile-admin.css?v=20261221_v16">
 
     <style>
 
@@ -1489,7 +1489,7 @@
                     </button>
                 </div>
                 <div id="sidebar-pwa-version-box" class="text-center text-[10px] text-gray-400 font-mono">
-                    PWA v<span id="sidebar-pwa-version">2026.12.21-v14</span>
+                    PWA v<span id="sidebar-pwa-version">2026.12.21-v16</span>
                 </div>
             </div>
         </aside>
@@ -2116,17 +2116,38 @@
 
                             <!-- 🏍️ ZONA DE MOTORIZADO (CREACIÓN) -->
                             <div id="zona-motorizado-creacion" style="background: #eef2eb; padding: 12px; border-radius: 6px; border: 1px dashed #385723; margin-bottom: 15px;">
-                                <label style="color: #155724; font-size: 12px; font-weight:bold;"><i class="fas fa-motorcycle"></i> Asignar Motorizado (Cobro de Base/Viaje)</label>
-                                <div style="display: flex; gap: 10px; margin-top: 5px;">
-                                    <select id="ped-motorizado" style="flex: 2; padding: 8px; border: 1px solid #ccc; border-radius: 4px; font-size: 13px; background: white;">
+                                <label style="color: #155724; font-size: 12px; font-weight:bold; display:flex; justify-content:space-between; align-items:center;">
+                                    <span><i class="fas fa-motorcycle"></i> Asignar Motorizado y Tarifa</span>
+                                    <button type="button" onclick="abrirModalGestionMotorizados()" style="background:none; border:none; color:#1d6fa5; font-size:11px; text-decoration:underline; cursor:pointer;">+ Motorizados</button>
+                                </label>
+                                <div style="display: grid; grid-template-columns: 1.3fr 1.2fr 0.8fr; gap: 8px; margin-top: 6px;">
+                                    <select id="ped-motorizado" class="select-motorizado-dinamico" onchange="window.alCambiarMotorizadoForm('ped')" style="padding: 8px; border: 1px solid #ccc; border-radius: 4px; font-size: 13px; background: white;">
                                         <option value="">Sin motorizado (No aplica)</option>
-                                        <option value="Jhon">Jhon (Logística)</option>
-                                        <option value="Bryan">Bryan (Ventas)</option>
+                                        <option value="Jhon">Jhon (Fijo)</option>
+                                        <option value="Bryan">Bryan (Fijo)</option>
                                     </select>
-                                    <input type="number" step="0.01" id="ped-tarifa-mot" placeholder="Costo Total ($)" style="flex: 1; padding: 8px; border: 1px solid #ccc; border-radius: 4px; font-size: 13px;">
+                                    <select id="ped-zona-tarifa" class="select-zona-tarifa-dinamico" onchange="window.aplicarZonaTarifaForm('ped')" style="padding: 8px; border: 1px solid #ccc; border-radius: 4px; font-size: 12px; background: white;">
+                                        <option value="">-- Zona / Tarifario --</option>
+                                    </select>
+                                    <input type="number" step="0.01" min="0" id="ped-tarifa-mot" placeholder="Tarifa ($)" style="padding: 8px; border: 1px solid #28a745; border-radius: 4px; font-size: 13px; font-weight: bold; background: #fff;">
                                 </div>
-                                <input type="text" id="ped-ruta-mot" placeholder="Notas (Ej: Retirar en Chacao y Boleíta)" style="width: 100%; padding: 8px; border: 1px solid #ccc; border-radius: 4px; font-size: 12px; margin-top: 8px; box-sizing: border-box;">
-                                <small style="color: #666; font-size: 10px; display: block; margin-top: 5px;">Si son varios retiros, suma el costo de las bases y detalla la ruta.</small>
+                                <div style="display: flex; flex-wrap: wrap; gap: 10px; margin-top: 8px; align-items: center; font-size: 11px;">
+                                    <label style="display:inline-flex; align-items:center; gap:4px; cursor:pointer; font-weight:600; color:#166534;">
+                                        <input type="checkbox" id="ped-parada-extra" onchange="window.toggleParadaExtraForm('ped')"> + Parada adicional (+$1.50)
+                                    </label>
+                                    <label style="display:inline-flex; align-items:center; gap:4px; cursor:pointer; font-weight:600; color:#92400e;">
+                                        <input type="checkbox" id="ped-cobrar-efectivo" onchange="window.toggleOpcionesCobroFleteForm('ped')"> Cobrar efectivo al cliente
+                                    </label>
+                                    <input type="number" step="0.01" min="0" id="ped-monto-cobrar" placeholder="Monto cobrar ($)" style="display:none; width:115px; padding:4px 6px; border:1px solid #f59e0b; border-radius:4px; font-size:11px;">
+                                    <label style="display:inline-flex; align-items:center; gap:4px; cursor:pointer; font-weight:700; color:#991b1b;">
+                                        <input type="checkbox" id="ped-pagar-flete" onchange="window.toggleOpcionesCobroFleteForm('ped')"> Pagar flete en agencia
+                                    </label>
+                                    <input type="number" step="0.01" min="0" id="ped-monto-flete" placeholder="Flete est. ($)" style="display:none; width:110px; padding:4px 6px; border:1px solid #ef4444; border-radius:4px; font-size:11px;">
+                                </div>
+                                <div id="alerta-flete-ped" style="display:none; margin-top:8px; background:#fef2f2; border:1.5px solid #ef4444; color:#991b1b; padding:6px 10px; border-radius:6px; font-size:11px; font-weight:800;">
+                                    🚨 PAGAR FLETE EN ORIGEN - NO COBRO A DESTINO
+                                </div>
+                                <input type="text" id="ped-ruta-mot" placeholder="Dirección / Notas (Ej: Retirar en Chacao y entregar en Altamira)" style="width: 100%; padding: 8px; border: 1px solid #ccc; border-radius: 4px; font-size: 12px; margin-top: 8px; box-sizing: border-box;">
                             </div>
 
                             <div class="form-group" style="display: grid; grid-template-columns: 1fr 1fr; gap: 15px;">
@@ -3394,33 +3415,45 @@
             </div>
 
             <!-- PESTAÑA: CONTROL DE RUTAS GPS -->
+            <!-- PESTAÑA: CONTROL DE DESPACHOS WHATSAPP-FIRST -->
             <div id="tab-rutas" class="tab-content">
-                <div class="admin-header">
-                    <h2>Centro de Control GPS y Rutas</h2>
+                <div class="admin-header" style="flex-wrap: wrap; gap: 8px;">
                     <div>
-                        <button class="refresh-btn" style="background: #1d6fa5; margin-right: 5px;" onclick="abrirLiquidacionMotorizados()">
+                        <h2 style="margin:0;">Control de Despachos (WhatsApp-First)</h2>
+                        <small style="color:#64748b; font-size:12px;">Cero apps para motorizados: envía orden + Maps por WhatsApp y liquida al instante.</small>
+                    </div>
+                    <div style="display: flex; flex-wrap: wrap; gap: 6px;">
+                        <button type="button" class="refresh-btn" style="background: #7c3aed;" onclick="abrirModalCierreIAWhatsApp()">
+                            <i class="fas fa-magic"></i> Cerrar por Chat IA
+                        </button>
+                        <button type="button" class="refresh-btn" style="background: #385723;" onclick="abrirModalGestionMotorizados()">
+                            <i class="fas fa-users"></i> Motorizados
+                        </button>
+                        <button type="button" class="refresh-btn" style="background: #0e7490;" onclick="abrirModalTarifarioZonas()">
+                            <i class="fas fa-map-signs"></i> Tarifario Zonas
+                        </button>
+                        <button type="button" class="refresh-btn" style="background: #1d6fa5;" onclick="abrirLiquidacionMotorizados()">
                             <i class="fas fa-wallet"></i> Liquidar Motorizados
                         </button>
-                        <button class="refresh-btn" onclick="cargarPuntosRuta()"><i class="fas fa-sync-alt"></i> Actualizar Rutas</button>
+                        <button type="button" class="refresh-btn" onclick="cargarPuntosRuta()"><i class="fas fa-sync-alt"></i> Actualizar</button>
                     </div>
                 </div>
                 <div class="admin-grid">
-                    <!-- Controles -->
-                    <!-- Controles Multiparada -->
+                    <!-- Formulario WhatsApp-First -->
                     <div class="card-form" id="form-rutas-container">
-                        <h3 style="margin-bottom: 5px;" id="titulo-ruta"><i class="fas fa-route"></i> Armar Ruta Multiparada</h3>
-                        <p style="font-size: 11px; color: #666; margin-bottom: 15px;" id="subtitulo-ruta">Haz clic en el mapa y llena los datos de cada parada.</p>
+                        <h3 style="margin-bottom: 5px;" id="titulo-ruta"><i class="fab fa-whatsapp" style="color:#25D366;"></i> Nuevo Despacho / Carrera</h3>
+                        <p style="font-size: 11px; color: #666; margin-bottom: 12px;" id="subtitulo-ruta">Asocia un pedido o crea una diligencia manual. Al enviar se genera el link de Google Maps y las instrucciones.</p>
                         
                         <input type="hidden" id="edit-ruta-id">
 
-                        <!-- 🔗 SELECTOR PARA ASOCIAR A PEDIDO O FACTURA EXISTENTE -->
-                        <div class="form-group" style="background: #eef4f8; border: 1px solid #b8daff; border-radius: 6px; padding: 10px; margin-bottom: 15px;">
+                        <!-- 🔗 SELECTOR PARA ASOCIAR A PEDIDO O FACTURA EXISTENTE (OPCIONAL) -->
+                        <div class="form-group" style="background: #eef4f8; border: 1px solid #b8daff; border-radius: 6px; padding: 10px; margin-bottom: 12px;">
                             <label style="font-weight: bold; color: #1d6fa5; font-size: 12px; margin-bottom: 5px; display: flex; justify-content: space-between; align-items: center;">
-                                <span><i class="fas fa-link"></i> Asociar a Pedido / Factura (Requerido)</span>
+                                <span><i class="fas fa-link"></i> Asociar a Pedido (Opcional)</span>
                                 <button type="button" onclick="cargarSelectorPedidosRuta()" style="background: transparent; border: none; color: #1d6fa5; cursor: pointer; font-size: 11px; text-decoration: underline;" title="Recargar lista de pedidos"><i class="fas fa-sync-alt"></i> Actualizar</button>
                             </label>
                             <select id="ruta-pedido-asociado" onchange="alSeleccionarPedidoRuta(this.value)" style="font-size: 12px; padding: 7px; width: 100%; border: 1px solid #80bdff; border-radius: 4px; background: white;">
-                                <option value="">-- Selecciona un Pedido o Factura --</option>
+                                <option value="">-- Despacho manual / Sin pedido asociado --</option>
                             </select>
                             <div id="ruta-pedido-preview" style="display: none; margin-top: 8px; font-size: 11px; background: white; border-radius: 4px; padding: 8px; border-left: 3px solid #1d6fa5; color: #444; box-shadow: 0 1px 3px rgba(0,0,0,0.05);">
                             </div>
@@ -3428,28 +3461,28 @@
 
                         <div class="form-group" style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
                             <div>
-                                <label>Tipo de Tarea</label>
+                                <label>Tipo de Diligencia</label>
                                 <select id="stop-tipo" style="font-size: 12px; padding: 6px;">
-                                    <option value="Retiro">🟢 Retiro en Tienda</option>
                                     <option value="Entrega">🔵 Entrega a Cliente</option>
+                                    <option value="Retiro">🟢 Retiro en Tienda</option>
+                                    <option value="Agencia">📦 Despacho en Agencia</option>
                                 </select>
                             </div>
                             <div>
-                                <label>Costo de esta parada ($)</label>
-                                <input type="number" id="stop-pago-dinero" placeholder="Ej: 6" step="0.01" min="0" style="font-size: 12px; background: #e2f0d9; border: 1px solid #28a745; font-weight: bold; color: #155724;">
+                                <label>Teléfono del Cliente / Sitio</label>
+                                <input type="text" id="stop-tlf" placeholder="Ej: 0414-1234567" style="font-size: 12px;">
                             </div>
                         </div>
 
                         <div class="form-group">
-                            <label>¿Qué hará allí? / Repuesto</label>
-                            <input type="text" id="stop-nota" placeholder="Ej: Retirar 2 parachoques" style="font-size: 12px;">
+                            <label>Dirección exacta / Referencia (para enlace Google Maps) *</label>
+                            <input type="text" id="stop-nota" placeholder="Ej: Av. Francisco de Miranda, Edif. Parque Cristal, Chacao" style="font-size: 12px;">
                         </div>
 
-                        <!-- Primera fila (Grid de 3 columnas): Teléfono | Repuesto Pagado | Confianza -->
-                        <div class="form-group" style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px;">
+                        <div class="form-group" style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px;">
                             <div>
-                                <label>Teléfono del Sitio</label>
-                                <input type="text" id="stop-tlf" placeholder="Ej: 0414-1234567" style="font-size: 12px;">
+                                <label>Dinero parada ($)</label>
+                                <input type="number" id="stop-pago-dinero" placeholder="0.00" step="0.01" min="0" style="font-size: 12px; background: #f8fafc;">
                             </div>
                             <div>
                                 <label>Repuesto Pagado</label>
@@ -3459,23 +3492,23 @@
                                 </select>
                             </div>
                             <div>
-                                <label>Confianza</label>
+                                <label>Seguridad Zona</label>
                                 <select id="stop-confianza" style="font-size: 12px; padding: 6px;">
                                     <option value="Conocido">✅ Segura</option>
-                                    <option value="Precaucion">⚠️ Cuidado</option>
+                                    <option value="Precaucion">⚠️ Precaución</option>
                                 </select>
                             </div>
                         </div>
 
-                        <!-- Segunda fila (Fila completa, w-full): Subida de Comprobante de Pago -->
-                        <div id="contenedor-comprobante" class="w-full mt-4 mb-3 transition-all" style="display: block;">
-                            <div class="w-full bg-blue-50/70 border border-dashed border-blue-300 rounded-lg p-3 flex flex-col items-center justify-center text-center">
+                        <!-- Comprobante opcional -->
+                        <div id="contenedor-comprobante" class="w-full mt-2 mb-3 transition-all" style="display: block;">
+                            <div class="w-full bg-blue-50/70 border border-dashed border-blue-300 rounded-lg p-2.5 flex flex-col items-center justify-center text-center">
                                 <input type="file" id="archivoComprobante" accept="image/*,application/pdf" class="hidden">
-                                <label for="archivoComprobante" class="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white text-xs font-semibold rounded-md shadow-sm cursor-pointer transition">
+                                <label for="archivoComprobante" class="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-md shadow-sm cursor-pointer transition">
                                     <i class="fas fa-file-invoice-dollar text-sm"></i>
-                                    <span id="label-comprobante-texto">Subir Comprobante de Pago</span>
+                                    <span id="label-comprobante-texto">Subir Comprobante de Pago (Opcional)</span>
                                 </label>
-                                <div id="preview-archivo-comprobante" style="display: none;" class="mt-2 w-full max-w-sm flex items-center justify-between text-xs text-gray-700 bg-white rounded-md px-3 py-1.5 border border-blue-200 shadow-sm">
+                                <div id="preview-archivo-comprobante" style="display: none;" class="mt-2 w-full max-w-sm flex items-center justify-between text-xs text-gray-700 bg-white rounded-md px-3 py-1.5 border border-blue-200">
                                     <div class="flex items-center gap-2 truncate">
                                         <i class="fas fa-paperclip text-blue-500"></i>
                                         <span id="nombre-archivo-comprobante" class="truncate font-mono text-[11px]"></span>
@@ -3485,55 +3518,112 @@
                                     </button>
                                 </div>
                                 <div id="spinner-subiendo-comprobante" style="display: none;" class="text-xs text-blue-700 font-semibold mt-2 flex items-center gap-1.5">
-                                    <i class="fas fa-spinner fa-spin"></i> Subiendo comprobante a Storage...
+                                    <i class="fas fa-spinner fa-spin"></i> Subiendo comprobante...
                                 </div>
                             </div>
                         </div>
 
-                        <!-- Tercera fila (Grid de 2 columnas): Latitud | Longitud -->
-                        <div class="form-group" style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 5px;">
-                            <input type="text" id="ruta-lat" readonly placeholder="Latitud" style="background: #e2eef7; font-size: 11px;">
-                            <input type="text" id="ruta-lng" readonly placeholder="Longitud" style="background: #e2eef7; font-size: 11px;">
+                        <!-- Coordenadas opcionales (si hace clic en el mapa) -->
+                        <div class="form-group" style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 6px;">
+                            <input type="text" id="ruta-lat" readonly placeholder="Latitud mapa (opcional)" style="background: #e2eef7; font-size: 11px;">
+                            <input type="text" id="ruta-lng" readonly placeholder="Longitud mapa (opcional)" style="background: #e2eef7; font-size: 11px;">
                         </div>
 
-                        <button type="button" onclick="agregarParadaTemporal()" style="width: 100%; background: #17a2b8; color: white; border: none; padding: 8px; border-radius: 4px; cursor: pointer; font-size: 12px; margin-bottom: 15px;"><i class="fas fa-plus"></i> Agregar Parada a la Ruta</button>
+                        <button type="button" onclick="agregarParadaTemporal()" style="width: 100%; background: #0e7490; color: white; border: none; padding: 7px; border-radius: 4px; cursor: pointer; font-size: 12px; margin-bottom: 10px;"><i class="fas fa-plus"></i> Agregar Parada Extra a esta Ruta</button>
                         
-                        <div id="lista-ruta-temp" style="background: #f8f9fa; border: 1px solid #ddd; border-radius: 4px; padding: 10px; min-height: 40px; margin-bottom: 15px; font-size: 11px; max-height: 150px; overflow-y: auto;">
-                            <span style="color: #999;">Ruta vacía. Agrega la primera parada.</span>
+                        <div id="lista-ruta-temp" style="background: #f8f9fa; border: 1px solid #ddd; border-radius: 4px; padding: 8px; min-height: 36px; margin-bottom: 10px; font-size: 11px; max-height: 130px; overflow-y: auto;">
+                            <span style="color: #999;">Opcional: agrega paradas adicionales aquí, o envía directo con los datos de arriba.</span>
                         </div>
 
-                        <hr style="margin: 15px 0;">
-                        
-                        <div class="form-group" style="display: grid; grid-template-columns: 2fr 1fr; gap: 10px;">
+                        <hr style="margin: 10px 0;">
+
+                        <!-- 🛵 ASIGNACIÓN DE MOTORIZADO + ZONA TARIFARIO + DINERO EN RUTA -->
+                        <div class="form-group" style="display: grid; grid-template-columns: 1.3fr 1.2fr; gap: 10px; margin-bottom: 8px;">
                             <div>
-                                <label>Motorizado Asignado</label>
-                                <select id="ruta-chofer" style="font-size: 12px; padding: 6px;">
-                                    <option value="Jhon">Jhon (Coord. Logística)</option>
-                                    <option value="Bryan">Bryan (Ventas)</option>
+                                <label>Motorizado *</label>
+                                <select id="ruta-chofer" class="select-motorizado-dinamico" onchange="window.alCambiarMotorizadoForm('ruta')" style="font-size: 12px; padding: 7px;">
+                                    <option value="Jhon">Jhon (Fijo)</option>
+                                    <option value="Bryan">Bryan (Fijo)</option>
                                 </select>
                             </div>
                             <div>
-                                <label>Total Ruta ($)</label>
-                                <input type="number" id="ruta-pago" placeholder="Suma Auto" step="0.01" min="0" style="font-size: 12px; font-weight: bold; background: #f1f1f1;" readonly>
+                                <label style="display:flex; justify-content:space-between; align-items:center;">
+                                    <span>Zona / Tarifario</span>
+                                    <button type="button" onclick="abrirModalTarifarioZonas()" style="background:none; border:none; color:#0e7490; font-size:10px; text-decoration:underline; cursor:pointer;">Editar</button>
+                                </label>
+                                <select id="ruta-zona-tarifa" class="select-zona-tarifa-dinamico" onchange="window.aplicarZonaTarifaForm('ruta')" style="font-size: 12px; padding: 7px;">
+                                    <option value="">-- Elegir zona --</option>
+                                </select>
                             </div>
+                        </div>
+
+                        <div class="form-group" style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 8px;">
+                            <div>
+                                <label style="color:#166534; font-weight:bold;">Tarifa Motorizado (USD)</label>
+                                <input type="number" id="ruta-tarifa-motorizado" placeholder="Ej: 4.00" step="0.01" min="0" style="font-size: 13px; font-weight: bold; background: #e2f0d9; border: 1.5px solid #385723; color: #166534;">
+                            </div>
+                            <div>
+                                <label>Efectivo en Paradas ($)</label>
+                                <input type="number" id="ruta-pago" placeholder="Suma paradas" step="0.01" min="0" style="font-size: 12px; font-weight: bold; background: #f1f1f1;" readonly>
+                            </div>
+                        </div>
+
+                        <div style="display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; font-size: 11.5px; background:#f8fafc; padding:10px; border-radius:8px; border:1px solid #e2e8f0;">
+                            <label style="display:inline-flex; align-items:center; gap:6px; cursor:pointer; font-weight:600; color:#166534;">
+                                <input type="checkbox" id="ruta-parada-extra" onchange="window.toggleParadaExtraForm('ruta')"> + Parada adicional en misma ruta (+$1.50)
+                            </label>
+                            <div style="display:flex; flex-wrap:wrap; align-items:center; gap:6px;">
+                                <label style="display:inline-flex; align-items:center; gap:6px; cursor:pointer; font-weight:700; color:#92400e;">
+                                    <input type="checkbox" id="ruta-cobrar-efectivo" onchange="window.toggleOpcionesCobroFleteForm('ruta')"> ¿Debe cobrar al cliente?
+                                </label>
+                                <input type="number" step="0.01" min="0" id="ruta-monto-cobrar" placeholder="Monto" style="display:none; width:90px; padding:4px 6px; border:1px solid #f59e0b; border-radius:4px; font-size:12px;">
+                                <select id="ruta-moneda-cobrar" style="display:none; padding:4px 6px; border:1px solid #f59e0b; border-radius:4px; font-size:11px; background:#fff;">
+                                    <option value="USD">USD ($)</option>
+                                    <option value="VES">Bs (VES)</option>
+                                </select>
+                            </div>
+                            <div style="display:flex; flex-wrap:wrap; align-items:center; gap:6px;">
+                                <label style="display:inline-flex; align-items:center; gap:6px; cursor:pointer; font-weight:800; color:#991b1b;">
+                                    <input type="checkbox" id="ruta-pagar-flete" onchange="window.toggleOpcionesCobroFleteForm('ruta')"> ¿Debe pagar flete en agencia?
+                                </label>
+                                <input type="number" step="0.01" min="0" id="ruta-monto-flete" placeholder="Est. ($)" style="display:none; width:90px; padding:4px 6px; border:1px solid #ef4444; border-radius:4px; font-size:12px;">
+                            </div>
+                        </div>
+                        <div id="alerta-flete-ruta" style="display:none; margin-bottom:10px; background:#fef2f2; border:2px solid #ef4444; color:#991b1b; padding:8px 10px; border-radius:6px; font-size:11.5px; font-weight:800;">
+                            🚨 PAGAR FLETE EN ORIGEN - NO COBRO A DESTINO
                         </div>
 
                         <div style="display: flex; gap: 10px;">
                             <button type="button" id="btn-cancelar-ruta" onclick="cancelarEdicionRuta()" style="display: none; background: #6c757d; color: white; border: none; padding: 12px; border-radius: 6px; cursor: pointer; font-weight: bold; flex: 1;"><i class="fas fa-times"></i> Cancelar</button>
-                            <button type="button" id="btn-guardar-ruta" onclick="guardarRutaCompleta()" style="flex: 2; background: #25D366; color: white; border: none; padding: 12px; border-radius: 6px; cursor: pointer; font-weight: bold;"><i class="fab fa-whatsapp"></i> Guardar y Enviar</button>
+                            <button type="button" id="btn-guardar-ruta" onclick="guardarRutaCompleta()" style="flex: 2; background: #25D366; color: white; border: none; padding: 12px; border-radius: 8px; cursor: pointer; font-weight: 800; font-size: 13.5px; box-shadow: 0 3px 10px rgba(37,211,102,0.3);"><i class="fab fa-whatsapp"></i> 📲 Enviar Ubicación y Orden por WhatsApp</button>
                         </div>
                     </div>
 
-                    <!-- El Mapa -->
-                    <div style="background: white; border: 1px solid #eee; border-radius: 8px; padding: 10px; box-shadow: 0 4px 15px rgba(0,0,0,.05);">
-                        <div id="admin-map" style="height: 400px; border-radius: 6px; z-index: 1;"></div>
+                    <!-- Columna Derecha: Despachos Activos En Ruta + Mapa Referencial -->
+                    <div style="display: flex; flex-direction: column; gap: 16px;">
+                        <div class="card-form" style="margin:0;">
+                            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+                                <h3 style="margin:0; color:#385723;"><i class="fas fa-shipping-fast"></i> Despachos en Ruta (<span id="cnt-despachos-activos">0</span>)</h3>
+                                <button type="button" onclick="abrirModalCierreIAWhatsApp()" style="background:#f3e8ff; color:#6d28d9; border:1px solid #d8b4fe; padding:5px 10px; border-radius:6px; font-size:11px; font-weight:bold; cursor:pointer;">
+                                    ✨ Cerrar varios por texto WA (IA)
+                                </button>
+                            </div>
+                            <div id="despachos-en-ruta-cards" style="display:flex; flex-direction:column; gap:10px; max-height: 440px; overflow-y:auto;">
+                                <div style="text-align:center; padding:18px; color:#64748b; font-size:12px;">Cargando despachos activos...</div>
+                            </div>
+                        </div>
+
+                        <div style="background: white; border: 1px solid #eee; border-radius: 8px; padding: 10px; box-shadow: 0 4px 15px rgba(0,0,0,.05);">
+                            <div style="font-size:11px; font-weight:bold; color:#64748b; margin-bottom:6px;"><i class="fas fa-map-pin"></i> Mapa Referencial (Clic opcional para fijar coordenada exacta)</div>
+                            <div id="admin-map" style="height: 230px; border-radius: 6px; z-index: 1;"></div>
+                        </div>
                     </div>
                 </div>
 
                 <div style="margin-top: 20px;">
-                    <!-- 📅 FILTRO DE MES — RUTAS GPS -->
+                    <!-- 📅 FILTRO DE MES — HISTORIAL DESPACHOS -->
                     <div style="display:flex; align-items:center; gap:10px; margin-bottom:12px; flex-wrap:wrap;">
-                        <label style="font-weight:bold; font-size:13px; color:#555;">📅 Filtrando mes:</label>
+                        <label style="font-weight:bold; font-size:13px; color:#555;">📅 Historial del mes:</label>
                         <select id="rutas-mes-filtro" onchange="window.cargarPuntosRuta()" style="padding:6px 12px; border:1px solid #ccc; border-radius:6px; font-size:13px; background:#fff;"></select>
                         <span id="rutas-contador" style="font-size:12px; color:#888; margin-left:4px;"></span>
                     </div>
@@ -3541,14 +3631,14 @@
                         <table class="data-table">
                             <thead>
                                 <tr>
-                                    <th>Fecha</th>
-                                    <th>Motorizado</th>
-                                    <th>Tarea (Punto Activo)</th>
-                                    <th style="text-align: center; min-width: 100px;">Acción</th>
+                                    <th>Fecha / Estatus</th>
+                                    <th>Motorizado / Tarifa</th>
+                                    <th>Detalle, Alertas y Evidencia</th>
+                                    <th style="text-align: center; min-width: 170px;">Acciones</th>
                                 </tr>
                             </thead>
                             <tbody id="tabla-puntos-rutas">
-                                <tr><td colspan="4" style="text-align: center;">Cargando rutas en vivo...</td></tr>
+                                <tr><td colspan="4" style="text-align: center;">Cargando despachos...</td></tr>
                             </tbody>
                         </table>
                     </div>
@@ -4778,17 +4868,35 @@
             
             <!-- 🏍️ ZONA EXCLUSIVA PARA MOTORIZADOS (EDICIÓN) -->
             <div id="zona-motorizado" style="display: none; background: #eef2eb; padding: 12px; border-radius: 6px; border: 1px dashed #385723; margin-bottom: 15px;">
-                <label style="color: #155724; font-size: 12px; font-weight:bold;"><i class="fas fa-motorcycle"></i> Asignación de Motorizado (Cobro de Base/Viaje)</label>
-                <div style="display: flex; gap: 10px; margin-top: 5px;">
-                    <select id="edit-pedido-motorizado" style="flex: 2; padding: 8px; border: 1px solid #ccc; border-radius: 4px; font-size: 13px; background: white;">
+                <label style="color: #155724; font-size: 12px; font-weight:bold;"><i class="fas fa-motorcycle"></i> Asignación de Motorizado y Tarifa</label>
+                <div style="display: grid; grid-template-columns: 1.3fr 1.2fr 0.8fr; gap: 8px; margin-top: 6px;">
+                    <select id="edit-pedido-motorizado" class="select-motorizado-dinamico" onchange="window.alCambiarMotorizadoForm('edit')" style="padding: 8px; border: 1px solid #ccc; border-radius: 4px; font-size: 13px; background: white;">
                         <option value="">Sin motorizado (No aplica)</option>
-                        <option value="Jhon">Jhon (Logística)</option>
-                        <option value="Bryan">Bryan (Ventas)</option>
+                        <option value="Jhon">Jhon (Fijo)</option>
+                        <option value="Bryan">Bryan (Fijo)</option>
                     </select>
-                    <input type="number" step="0.01" id="edit-pedido-tarifa" placeholder="Costo Total ($)" style="flex: 1; padding: 8px; border: 1px solid #ccc; border-radius: 4px; font-size: 13px;">
+                    <select id="edit-pedido-zona-tarifa" class="select-zona-tarifa-dinamico" onchange="window.aplicarZonaTarifaForm('edit')" style="padding: 8px; border: 1px solid #ccc; border-radius: 4px; font-size: 12px; background: white;">
+                        <option value="">-- Zona / Tarifario --</option>
+                    </select>
+                    <input type="number" step="0.01" min="0" id="edit-pedido-tarifa" placeholder="Tarifa ($)" style="padding: 8px; border: 1px solid #28a745; border-radius: 4px; font-size: 13px; font-weight:bold;">
                 </div>
-                <input type="text" id="edit-pedido-ruta" placeholder="Notas (Ej: Retirar en Chacao y Boleíta)" style="width: 100%; padding: 8px; border: 1px solid #ccc; border-radius: 4px; font-size: 12px; margin-top: 8px; box-sizing: border-box;">
-                <small style="color: #666; font-size: 10px; display: block; margin-top: 5px;">Si son varios retiros, suma el costo de las bases y detalla la ruta.</small>
+                <div style="display: flex; flex-wrap: wrap; gap: 10px; margin-top: 8px; align-items: center; font-size: 11px;">
+                    <label style="display:inline-flex; align-items:center; gap:4px; cursor:pointer; font-weight:600; color:#166534;">
+                        <input type="checkbox" id="edit-pedido-parada-extra" onchange="window.toggleParadaExtraForm('edit')"> + Parada adicional (+$1.50)
+                    </label>
+                    <label style="display:inline-flex; align-items:center; gap:4px; cursor:pointer; font-weight:600; color:#92400e;">
+                        <input type="checkbox" id="edit-pedido-cobrar-efectivo" onchange="window.toggleOpcionesCobroFleteForm('edit')"> Cobrar efectivo al cliente
+                    </label>
+                    <input type="number" step="0.01" min="0" id="edit-pedido-monto-cobrar" placeholder="Monto ($)" style="display:none; width:100px; padding:4px 6px; border:1px solid #f59e0b; border-radius:4px; font-size:11px;">
+                    <label style="display:inline-flex; align-items:center; gap:4px; cursor:pointer; font-weight:700; color:#991b1b;">
+                        <input type="checkbox" id="edit-pedido-pagar-flete" onchange="window.toggleOpcionesCobroFleteForm('edit')"> Pagar flete en agencia
+                    </label>
+                    <input type="number" step="0.01" min="0" id="edit-pedido-monto-flete" placeholder="Flete ($)" style="display:none; width:100px; padding:4px 6px; border:1px solid #ef4444; border-radius:4px; font-size:11px;">
+                </div>
+                <div id="alerta-flete-edit" style="display:none; margin-top:8px; background:#fef2f2; border:1.5px solid #ef4444; color:#991b1b; padding:6px 10px; border-radius:6px; font-size:11px; font-weight:800;">
+                    🚨 PAGAR FLETE EN ORIGEN - NO COBRO A DESTINO
+                </div>
+                <input type="text" id="edit-pedido-ruta" placeholder="Dirección / Notas (Ej: Retirar en Chacao y Boleíta)" style="width: 100%; padding: 8px; border: 1px solid #ccc; border-radius: 4px; font-size: 12px; margin-top: 8px; box-sizing: border-box;">
             </div>
 
             <div class="form-group">
@@ -4929,19 +5037,261 @@
         </div>
     </div>
 
-    <!-- 💰 MODAL DE LIQUIDACIÓN SEMANAL DE MOTORIZADOS -->
+    <!-- 💰 MODAL DE LIQUIDACIÓN POTENCIADA DE MOTORIZADOS -->
     <div id="modal-liquidar-motorizados" class="modal-overlay">
-        <div class="modal-content" style="max-width: 600px;">
-            <h3 style="color: #1d6fa5;"><i class="fas fa-wallet"></i> Liquidación de Motorizados</h3>
-            <p style="font-size: 13px; color: #666; margin-top: -10px; margin-bottom: 15px;">Resumen de los viajes realizados pendientes por pago.</p>
-            
-            <div id="lista-viajes-pendientes" style="max-height: 400px; overflow-y: auto;">
+        <div class="modal-content" style="max-width: 920px; width: 96%;">
+            <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; border-bottom: 2px solid #385723; padding-bottom: 10px; margin-bottom: 12px;">
+                <div>
+                    <h3 style="color: #385723; margin: 0;"><i class="fas fa-wallet"></i> Liquidación de Motorizados</h3>
+                    <p style="font-size: 12px; color: #64748b; margin: 2px 0 0 0;">Control exacto de tarifas, reembolsos de fletes, efectivo cobrado y conversión BCV.</p>
+                </div>
+                <button type="button" onclick="document.getElementById('modal-liquidar-motorizados').style.display = 'none';" style="background:#f1f5f9; border:none; width:34px; height:34px; border-radius:50%; cursor:pointer; font-size:16px; color:#475569;">&times;</button>
+            </div>
+
+            <!-- Tabs internos -->
+            <div style="display: flex; gap: 8px; margin-bottom: 12px; border-bottom: 1px solid #e2e8f0; padding-bottom: 8px;">
+                <button type="button" id="tab-liq-pendientes" onclick="window.cambiarTabLiquidacion('pendientes')" style="background:#385723; color:#fff; border:none; padding:7px 14px; border-radius:6px; font-size:12px; font-weight:bold; cursor:pointer;">
+                    📋 Carreras por Liquidar
+                </button>
+                <button type="button" id="tab-liq-historial" onclick="window.cambiarTabLiquidacion('historial')" style="background:#e2e8f0; color:#334155; border:none; padding:7px 14px; border-radius:6px; font-size:12px; font-weight:bold; cursor:pointer;">
+                    🧾 Historial de Liquidaciones
+                </button>
+            </div>
+
+            <!-- Filtros -->
+            <div id="liq-filtros-bar" style="display: grid; grid-template-columns: 1.5fr 1fr 1fr auto; gap: 8px; align-items: end; background: #f8fafc; padding: 10px; border-radius: 8px; border: 1px solid #e2e8f0; margin-bottom: 12px;">
+                <div>
+                    <label style="font-size:11px; font-weight:bold; color:#475569; display:block;">Motorizado</label>
+                    <select id="liq-filtro-motorizado" onchange="window.renderizarLiquidacionMotorizados()" style="width:100%; padding:7px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px; background:#fff;">
+                        <option value="">Todos los motorizados</option>
+                    </select>
+                </div>
+                <div>
+                    <label style="font-size:11px; font-weight:bold; color:#475569; display:block;">Desde</label>
+                    <input type="date" id="liq-filtro-desde" onchange="window.renderizarLiquidacionMotorizados()" style="width:100%; padding:6px; border:1px solid #cbd5e1; border-radius:6px; font-size:12px;">
+                </div>
+                <div>
+                    <label style="font-size:11px; font-weight:bold; color:#475569; display:block;">Hasta</label>
+                    <input type="date" id="liq-filtro-hasta" onchange="window.renderizarLiquidacionMotorizados()" style="width:100%; padding:6px; border:1px solid #cbd5e1; border-radius:6px; font-size:12px;">
+                </div>
+                <button type="button" onclick="window.abrirLiquidacionMotorizados(true)" style="background:#1d6fa5; color:#fff; border:none; padding:8px 12px; border-radius:6px; font-size:12px; font-weight:bold; cursor:pointer;">
+                    <i class="fas fa-sync-alt"></i>
+                </button>
+            </div>
+
+            <div id="lista-viajes-pendientes" style="max-height: 55vh; overflow-y: auto;">
                 <!-- Se llena por JavaScript -->
             </div>
-            
-            <div class="modal-actions">
+
+            <div id="lista-liquidaciones-historial" style="display:none; max-height: 55vh; overflow-y: auto;">
+                <!-- Se llena por JavaScript -->
+            </div>
+
+            <div class="modal-actions" style="margin-top: 12px;">
                 <button type="button" class="btn-cancel" onclick="document.getElementById('modal-liquidar-motorizados').style.display = 'none';">Cerrar</button>
             </div>
+        </div>
+    </div>
+
+    <!-- 🏍️ MODAL: DIRECTORIO DE MOTORIZADOS -->
+    <div id="modal-gestion-motorizados" class="modal-overlay">
+        <div class="modal-content" style="max-width: 780px; width: 95%;">
+            <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:2px solid #385723; padding-bottom:10px; margin-bottom:14px;">
+                <h3 style="margin:0; color:#385723;"><i class="fas fa-users"></i> Gestión de Motorizados y Pago Móvil</h3>
+                <button type="button" onclick="document.getElementById('modal-gestion-motorizados').style.display='none';" style="background:#f1f5f9; border:none; width:32px; height:32px; border-radius:50%; cursor:pointer; font-size:16px;">&times;</button>
+            </div>
+
+            <form id="form-motorizado-crud" onsubmit="window.guardarMotorizadoCRUD(event)" style="background:#f8fafc; border:1px solid #cbd5e1; border-radius:10px; padding:12px; margin-bottom:14px;">
+                <input type="hidden" id="mot-crud-id">
+                <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap:10px; margin-bottom:10px;">
+                    <div>
+                        <label style="font-size:11px; font-weight:bold;">Nombre Completo *</label>
+                        <input type="text" id="mot-crud-nombre" required placeholder="Ej: Carlos Pérez" style="width:100%; padding:7px; border:1px solid #ccc; border-radius:5px; font-size:13px;">
+                    </div>
+                    <div>
+                        <label style="font-size:11px; font-weight:bold;">Teléfono WhatsApp *</label>
+                        <input type="text" id="mot-crud-telefono" required placeholder="Ej: 584121234567" style="width:100%; padding:7px; border:1px solid #ccc; border-radius:5px; font-size:13px;">
+                    </div>
+                    <div>
+                        <label style="font-size:11px; font-weight:bold;">Tipo</label>
+                        <select id="mot-crud-tipo" style="width:100%; padding:7px; border:1px solid #ccc; border-radius:5px; font-size:13px; background:#fff;">
+                            <option value="Externo">Externo / Por Carrera</option>
+                            <option value="Fijo">Fijo</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label style="font-size:11px; font-weight:bold;">Tarifa Base ($)</label>
+                        <input type="number" step="0.01" min="0" id="mot-crud-tarifa" placeholder="Ej: 3.50" style="width:100%; padding:7px; border:1px solid #ccc; border-radius:5px; font-size:13px;">
+                    </div>
+                </div>
+                <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap:10px; margin-bottom:10px;">
+                    <div>
+                        <label style="font-size:11px; font-weight:bold;">Banco Pago Móvil</label>
+                        <input type="text" id="mot-crud-pm-banco" placeholder="Ej: Banesco / Mercantil" style="width:100%; padding:7px; border:1px solid #ccc; border-radius:5px; font-size:12px;">
+                    </div>
+                    <div>
+                        <label style="font-size:11px; font-weight:bold;">Cédula Pago Móvil</label>
+                        <input type="text" id="mot-crud-pm-cedula" placeholder="Ej: V-12345678" style="width:100%; padding:7px; border:1px solid #ccc; border-radius:5px; font-size:12px;">
+                    </div>
+                    <div>
+                        <label style="font-size:11px; font-weight:bold;">Tlf Pago Móvil</label>
+                        <input type="text" id="mot-crud-pm-tlf" placeholder="Ej: 04121234567" style="width:100%; padding:7px; border:1px solid #ccc; border-radius:5px; font-size:12px;">
+                    </div>
+                    <div>
+                        <label style="font-size:11px; font-weight:bold;">Placa / Moto (Opcional)</label>
+                        <input type="text" id="mot-crud-placa" placeholder="Ej: AA1B23C" style="width:100%; padding:7px; border:1px solid #ccc; border-radius:5px; font-size:12px;">
+                    </div>
+                </div>
+                <div style="display:flex; gap:8px; justify-content:flex-end;">
+                    <button type="button" onclick="window.limpiarFormMotorizado()" style="background:#64748b; color:#fff; border:none; padding:8px 14px; border-radius:6px; font-size:12px; cursor:pointer;">Limpiar</button>
+                    <button type="submit" id="btn-guardar-motorizado" style="background:#385723; color:#fff; border:none; padding:8px 16px; border-radius:6px; font-size:12px; font-weight:bold; cursor:pointer;"><i class="fas fa-save"></i> Guardar Motorizado</button>
+                </div>
+            </form>
+
+            <div id="lista-motorizados-crud" style="max-height: 42vh; overflow-y: auto;"></div>
+        </div>
+    </div>
+
+    <!-- 🗺️ MODAL: TARIFARIO RÁPIDO DE ZONAS -->
+    <div id="modal-tarifario-zonas" class="modal-overlay">
+        <div class="modal-content" style="max-width: 680px; width: 95%;">
+            <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:2px solid #0e7490; padding-bottom:10px; margin-bottom:14px;">
+                <h3 style="margin:0; color:#0e7490;"><i class="fas fa-map-signs"></i> Tarifario Rápido de Zonas y Diligencias</h3>
+                <button type="button" onclick="document.getElementById('modal-tarifario-zonas').style.display='none';" style="background:#f1f5f9; border:none; width:32px; height:32px; border-radius:50%; cursor:pointer; font-size:16px;">&times;</button>
+            </div>
+
+            <form id="form-tarifa-zona" onsubmit="window.guardarZonaTarifaCRUD(event)" style="display:grid; grid-template-columns: 2fr 1fr 1fr auto; gap:8px; align-items:end; background:#f8fafc; padding:10px; border-radius:8px; border:1px solid #cbd5e1; margin-bottom:12px;">
+                <input type="hidden" id="zona-crud-id">
+                <div>
+                    <label style="font-size:11px; font-weight:bold;">Nombre Zona / Diligencia *</label>
+                    <input type="text" id="zona-crud-nombre" required placeholder="Ej: Este / Chacao / Altamira" style="width:100%; padding:7px; border:1px solid #ccc; border-radius:5px; font-size:12px;">
+                </div>
+                <div>
+                    <label style="font-size:11px; font-weight:bold;">Tarifa ($) *</label>
+                    <input type="number" step="0.01" min="0" id="zona-crud-tarifa" required placeholder="4.00" style="width:100%; padding:7px; border:1px solid #ccc; border-radius:5px; font-size:12px;">
+                </div>
+                <div>
+                    <label style="font-size:11px; font-weight:bold;">Tipo</label>
+                    <select id="zona-crud-tipo" style="width:100%; padding:7px; border:1px solid #ccc; border-radius:5px; font-size:12px; background:#fff;">
+                        <option value="Zona">Zona</option>
+                        <option value="Agencia">Agencia</option>
+                        <option value="Extra">Adicional (+)</option>
+                    </select>
+                </div>
+                <button type="submit" style="background:#0e7490; color:#fff; border:none; padding:8px 14px; border-radius:6px; font-size:12px; font-weight:bold; cursor:pointer;">Guardar</button>
+            </form>
+
+            <div id="lista-zonas-crud" style="max-height: 45vh; overflow-y: auto;"></div>
+        </div>
+    </div>
+
+    <!-- ✅ MODAL: CIERRE RÁPIDO DE ENTREGA (WHATSAPP) -->
+    <div id="modal-hibrido-carrera" class="modal-overlay">
+        <div class="modal-content" style="max-width: 560px; width: 95%;">
+            <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:2px solid #16a34a; padding-bottom:10px; margin-bottom:12px;">
+                <h3 style="margin:0; color:#166534;"><i class="fas fa-check-circle"></i> Cierre Rápido de Entrega (WhatsApp)</h3>
+                <button type="button" onclick="document.getElementById('modal-hibrido-carrera').style.display='none';" style="background:#f1f5f9; border:none; width:32px; height:32px; border-radius:50%; cursor:pointer; font-size:16px;">&times;</button>
+            </div>
+            <input type="hidden" id="hib-source">
+            <input type="hidden" id="hib-id">
+            <input type="hidden" id="hib-ruta-id">
+            <div id="hib-resumen" style="background:#f8fafc; padding:10px; border-radius:8px; border:1px solid #e2e8f0; margin-bottom:12px; font-size:12.5px;"></div>
+
+            <div style="display:grid; grid-template-columns: 1fr 1fr; gap:10px; margin-bottom:10px;">
+                <div>
+                    <label style="font-size:11px; font-weight:bold;">Estatus del Despacho</label>
+                    <select id="hib-estatus" style="width:100%; padding:8px; border:1px solid #ccc; border-radius:6px; font-size:13px; background:#fff;">
+                        <option value="En Ruta">🏍️ En Ruta</option>
+                        <option value="Entregado">✅ Entregado</option>
+                        <option value="Asignado">📌 Asignado</option>
+                    </select>
+                </div>
+                <div>
+                    <label style="font-size:11px; font-weight:bold;">Tarifa Motorizado (USD $)</label>
+                    <input type="number" step="0.01" min="0" id="hib-tarifa" style="width:100%; padding:8px; border:1px solid #28a745; border-radius:6px; font-size:13px; font-weight:bold;">
+                </div>
+            </div>
+
+            <!-- Reembolso (+) con conversión automática USD/Bs -->
+            <div style="background:#f0f9ff; border:1px solid #bae6fd; border-radius:8px; padding:10px; margin-bottom:10px;">
+                <label style="font-size:11px; font-weight:bold; color:#0369a1; display:block; margin-bottom:4px;">(+) Flete / Gasto pagado por motorizado (Reembolso)</label>
+                <div style="display:grid; grid-template-columns: 1.2fr 0.8fr 1fr; gap:6px; align-items:center;">
+                    <input type="number" step="0.01" min="0" id="hib-reembolso-val" placeholder="0.00" oninput="window.recalcularConversionCierre()" style="padding:7px; border:1px solid #7dd3fc; border-radius:5px; font-size:13px; font-weight:bold;">
+                    <select id="hib-reembolso-mon" onchange="window.recalcularConversionCierre()" style="padding:7px; border:1px solid #7dd3fc; border-radius:5px; font-size:12px; background:#fff;">
+                        <option value="USD">USD ($)</option>
+                        <option value="VES">Bs (VES)</option>
+                    </select>
+                    <div id="hib-reembolso-usd-eq" style="font-size:12px; font-weight:700; color:#0c4a6e; text-align:right;">= $0.00</div>
+                </div>
+                <input type="hidden" id="hib-reembolso">
+            </div>
+
+            <!-- Efectivo Cobrado (-) con conversión automática USD/Bs -->
+            <div style="background:#fffbeb; border:1px solid #fde68a; border-radius:8px; padding:10px; margin-bottom:10px;">
+                <label style="font-size:11px; font-weight:bold; color:#92400e; display:block; margin-bottom:4px;">(-) Efectivo cobrado al cliente por el motorizado</label>
+                <div style="display:grid; grid-template-columns: 1.2fr 0.8fr 1fr; gap:6px; align-items:center;">
+                    <input type="number" step="0.01" min="0" id="hib-efectivo-val" placeholder="0.00" oninput="window.recalcularConversionCierre()" style="padding:7px; border:1px solid #fcd34d; border-radius:5px; font-size:13px; font-weight:bold;">
+                    <select id="hib-efectivo-mon" onchange="window.recalcularConversionCierre()" style="padding:7px; border:1px solid #fcd34d; border-radius:5px; font-size:12px; background:#fff;">
+                        <option value="USD">USD ($)</option>
+                        <option value="VES">Bs (VES)</option>
+                    </select>
+                    <div id="hib-efectivo-usd-eq" style="font-size:12px; font-weight:700; color:#78350f; text-align:right;">= -$0.00</div>
+                </div>
+                <input type="hidden" id="hib-efectivo">
+            </div>
+
+            <div style="margin-bottom:10px;">
+                <label style="font-size:11px; font-weight:bold;">Nota breve opcional (ej: Nro de guía / quien recibió)</label>
+                <input type="text" id="hib-nota" placeholder="Ej: Recibido por Sr. Pedro / Guía Tealca #12345" style="width:100%; padding:8px; border:1px solid #cbd5e1; border-radius:6px; font-size:12.5px;">
+            </div>
+
+            <div style="background:#f0fdf4; border:1px dashed #86efac; border-radius:8px; padding:10px; margin-bottom:12px;">
+                <label style="font-size:11px; font-weight:bold; color:#166534; display:block; margin-bottom:6px;">
+                    <i class="fas fa-camera"></i> Foto de guía o entrega enviada por WhatsApp (Opcional)
+                </label>
+                <input type="file" id="hib-foto-input" accept="image/*" style="font-size:12px; width:100%;">
+                <div id="hib-foto-preview" style="margin-top:8px;"></div>
+            </div>
+
+            <div style="display:flex; gap:8px; justify-content:flex-end;">
+                <button type="button" onclick="document.getElementById('modal-hibrido-carrera').style.display='none';" class="btn-cancel">Cancelar</button>
+                <button type="button" id="btn-guardar-hibrido" onclick="window.guardarControlHibrido()" style="background:#16a34a; color:#fff; border:none; padding:10px 18px; border-radius:6px; font-weight:bold; cursor:pointer;"><i class="fas fa-check"></i> Confirmar Cierre</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ✨ MODAL: CERRAR VARIOS DESPACHOS POR TEXTO DE WHATSAPP (IA) -->
+    <div id="modal-cierre-ia-whatsapp" class="modal-overlay">
+        <div class="modal-content" style="max-width: 720px; width: 96%;">
+            <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:2px solid #7c3aed; padding-bottom:10px; margin-bottom:12px;">
+                <div>
+                    <h3 style="margin:0; color:#6d28d9;"><i class="fas fa-magic"></i> Cerrar Varios Despachos desde Chat WhatsApp (IA)</h3>
+                    <p style="margin:2px 0 0 0; font-size:11.5px; color:#64748b;">Pega los reportes que te envió el motorizado al final del día y la IA los cruza con sus carreras "En Ruta".</p>
+                </div>
+                <button type="button" onclick="document.getElementById('modal-cierre-ia-whatsapp').style.display='none';" style="background:#f1f5f9; border:none; width:32px; height:32px; border-radius:50%; cursor:pointer; font-size:16px;">&times;</button>
+            </div>
+
+            <div style="display:grid; grid-template-columns: 1fr 1fr; gap:10px; margin-bottom:10px;">
+                <div>
+                    <label style="font-size:11px; font-weight:bold;">Motorizado (Opcional)</label>
+                    <select id="ia-cierre-motorizado" class="select-motorizado-dinamico" style="width:100%; padding:7px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px; background:#fff;"></select>
+                </div>
+                <div>
+                    <label style="font-size:11px; font-weight:bold;">Tasa BCV para convertir Bs reportados</label>
+                    <input type="number" step="0.01" id="ia-cierre-tasa" style="width:100%; padding:7px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px; font-weight:bold;">
+                </div>
+            </div>
+
+            <div style="margin-bottom:10px;">
+                <label style="font-size:11px; font-weight:bold;">Mensajes / Reportes de WhatsApp del motorizado *</label>
+                <textarea id="ia-cierre-texto" rows="4" placeholder='Ej: "Ya entregué Chacao, pagué Bs 950 de envío en Tealca y cobré $15 en Altamira"' style="width:100%; padding:10px; border:1.5px solid #c4b5fd; border-radius:8px; font-size:14px; box-sizing:border-box;"></textarea>
+            </div>
+
+            <button type="button" id="btn-analizar-chat-mot" onclick="window.analizarChatMotorizadoIA()" style="width:100%; background:#7c3aed; color:#fff; border:none; padding:10px; border-radius:7px; font-weight:bold; font-size:13px; cursor:pointer; margin-bottom:12px;">
+                ✨ Analizar Chat y Cruzar con Despachos "En Ruta"
+            </button>
+
+            <div id="ia-cierre-resultados" style="max-height: 36vh; overflow-y: auto;"></div>
         </div>
     </div>
 
@@ -6183,7 +6533,7 @@
             }
         }, 8000);
     </script>
-    <script type="module" src="admin_logic.js?v=20261221_v14"></script>
+    <script type="module" src="admin_logic.js?v=20261221_v16"></script>
 
 
     <!-- MODAL AUDITORIA INTERNA -->
@@ -7124,7 +7474,7 @@
             </button>
         </div>
         <div style="text-align: center; font-size: 10px; color: #94a3b8; padding: 4px 12px calc(6px + env(safe-area-inset-bottom, 0px)) 12px; font-family: monospace; background: #fafafa;">
-            F&B Parts Admin PWA v2026.12.21-v14
+            F&B Parts Admin PWA v2026.12.21-v16
         </div>
     </div>
 
