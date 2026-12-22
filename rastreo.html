@@ -338,6 +338,19 @@
                         </div>
                     </div>
                 </div>
+
+                <!-- Barra de progreso de recolección / ruta local multi-parada -->
+                <div id="box-progreso-ruta-local" class="hidden mt-3 pt-3 border-t border-gray-100">
+                    <div class="flex items-center justify-between gap-2 mb-1.5 text-xs">
+                        <span class="font-bold text-[#385723] flex items-center gap-1.5">
+                            <i class="fas fa-motorcycle"></i>
+                            <span id="txt-progreso-ruta-local">Progreso de ruta: 0% (0 de 0 etapas completadas)</span>
+                        </span>
+                    </div>
+                    <div class="w-full h-2.5 bg-gray-200 rounded-full overflow-hidden">
+                        <div id="barra-progreso-ruta-local" class="h-full bg-[#385723] rounded-full transition-all duration-500" style="width: 0%;"></div>
+                    </div>
+                </div>
             </section>
 
             <!-- 2.5. MAPA DE SEDE / PUNTO DE RETIRO -->
@@ -608,6 +621,9 @@
                         if (pedidoContexto?.trackingInternacionalInterno) {
                             fusionado._trackingPrivado = pedidoContexto.trackingInternacionalInterno;
                         }
+                        if (pedidoContexto?.progresoRutaLocal && !fusionado.progresoRutaLocal) {
+                            fusionado.progresoRutaLocal = pedidoContexto.progresoRutaLocal;
+                        }
                         return fusionado;
                     }
                 }
@@ -635,7 +651,8 @@
                     estadoTexto: sanitizarTextoPublico(gItem?.ultimoDetalleRastreo || (esPrivada ? 'En tránsito logístico internacional hacia Venezuela' : `Despacho registrado vía ${agencia}`), { trackingPrivado: pedidoContexto.trackingInternacionalInterno }),
                     fechaEmision: gItem?.fecha || pedidoContexto.fecha || new Date().toLocaleDateString('es-VE'),
                     fechaActualizacion: gItem?.ultimaRevision || pedidoContexto.fechaActualizacionGuia || new Date().toISOString(),
-                    ciudadDestino: gItem?.ciudad || pedidoContexto.rutasMotorizado || 'Venezuela',
+                    ciudadDestino: gItem?.ciudad || (pedidoContexto.progresoRutaLocal ? (pedidoContexto.ciudadDestino || 'Venezuela') : (pedidoContexto.rutasMotorizado || 'Venezuela')),
+                    progresoRutaLocal: pedidoContexto.progresoRutaLocal || null,
                     historialMovimientos: gItem?.historialMovimientos || []
                 };
                 return fusionarTramoInternacionalEnDoc(docVuelo, pedidoContexto);
@@ -732,8 +749,57 @@
                                     docIntl.codigoGuiaPublica = codFBP;
                                     docIntl.pedidoId = docIntl.pedidoId || pedidoIdParam;
                                     docIntl._trackingPrivado = pedDoc.trackingInternacionalInterno || '';
+                                    if (pedDoc.progresoRutaLocal && !docIntl.progresoRutaLocal) docIntl.progresoRutaLocal = pedDoc.progresoRutaLocal;
                                 }
                                 resultados = [fusionarTramoInternacionalEnDoc(docIntl, pedDoc)];
+                            } else if (pedDoc.progresoRutaLocal || pedDoc.trackingMotorizado || pedDoc.codigoGuiaPublica) {
+                                // Pedido con ruta multi-parada local o código FBP aún sin guía de encomienda
+                                const codFBP = resolverCodigoFBPDesdeObjeto(pedDoc, pedidoIdParam);
+                                let docLocal = await obtenerDetalleGuiaIndividual(codFBP, pedDoc, null);
+                                if (!docLocal) docLocal = await obtenerDetalleGuiaIndividual(pedidoIdParam, pedDoc, null);
+                                if (!docLocal) {
+                                    const prog = pedDoc.progresoRutaLocal || { completadas: 0, totalParadas: Array.isArray(pedDoc.rutaPuntos) ? pedDoc.rutaPuntos.length : 1, porcentaje: 0, activa: true };
+                                    const pct = parseInt(prog.porcentaje || 0, 10) || 0;
+                                    const movsAnon = [];
+                                    const totalP = parseInt(prog.totalParadas || 1, 10) || 1;
+                                    const compP = parseInt(prog.completadas || 0, 10) || 0;
+                                    for (let k = compP; k >= 1; k--) {
+                                        const pctK = Math.round((k / totalP) * 100);
+                                        movsAnon.push({
+                                            paso: k,
+                                            tramo: 'nacional',
+                                            origenLocalRuta: true,
+                                            fecha: pedDoc.fechaRuta || pedDoc.fecha || '',
+                                            hora: '',
+                                            estatus: (k === totalP && pct === 100)
+                                                ? 'Entrega final / Despacho en encomienda completado (100%)'
+                                                : `Recolección logística en curso — Parada ${k} de ${totalP} (${pctK}%)`,
+                                            ubicacion: (k === totalP && pct === 100) ? (pedDoc.ciudadDestino || 'Venezuela') : 'Centro Logístico / Ruta Caracas',
+                                            oficina: 'Inversiones F&B Parts'
+                                        });
+                                    }
+                                    docLocal = {
+                                        codigoGuia: codFBP,
+                                        codigoGuiaPublica: codFBP,
+                                        numeroPedido: pedDoc.numeroPedido || null,
+                                        ordenId: pedDoc.numeroPedido || pedidoIdParam,
+                                        pedidoId: pedidoIdParam,
+                                        _trackingPrivado: pedDoc.trackingInternacionalInterno || '',
+                                        agencia: 'Inversiones F&B Parts',
+                                        courier: 'INVERSIONES F&B PARTS',
+                                        cliente: sanitizarNombreCliente(pedDoc.cliente),
+                                        estadoActual: pct === 100 ? 'entregado' : (compP > 0 ? 'en_transito' : 'en_origen'),
+                                        estadoTexto: pct === 100
+                                            ? 'Entrega final / Despacho en encomienda completado (100%)'
+                                            : (compP > 0 ? `Recolección logística en curso — ${compP} de ${totalP} etapas completadas (${pct}%)` : 'Despacho programado en ruta logística'),
+                                        fechaEmision: pedDoc.fecha || new Date().toLocaleDateString('es-VE'),
+                                        fechaActualizacion: new Date().toISOString(),
+                                        ciudadDestino: pedDoc.ciudadDestino || 'Venezuela',
+                                        progresoRutaLocal: prog,
+                                        historialMovimientos: movsAnon
+                                    };
+                                }
+                                resultados = [fusionarTramoInternacionalEnDoc(docLocal, pedDoc)];
                             }
                         }
                     }
@@ -1036,6 +1102,14 @@
 
             // REGLA 1 — Tramo Internacional o sin guía nacional aún: ocultar mapa por completo
             if (soloIntlSinGuiaNac || ultimoEvento?.tramo === 'internacional' || normEnvio.includes('logistica internacional') || esCourierInternacionalPrivado(`${courierRaw} ${agenciaRaw}`)) {
+                return { visible: false };
+            }
+
+            // REGLA 1.2 — Recolección local multi-parada en curso: mantener oculto el mapa hasta llegar a encomienda nacional o entregarse
+            const progLocal = data?.progresoRutaLocal;
+            const enRecoleccionLocalActiva = !!(progLocal && Number(progLocal.totalParadas) > 1 && Number(progLocal.completadas) < Number(progLocal.totalParadas));
+            const esEncomiendaNacionalSede = /(zoom|tealca|mrw|liberty|handling|intercargo|rlu)/.test(normEnvio);
+            if (enRecoleccionLocalActiva && !(estadoFinal === 'en_sucursal' && esEncomiendaNacionalSede)) {
                 return { visible: false };
             }
 
@@ -1393,6 +1467,22 @@
             document.getElementById('badge-estado-actual').className = `inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs sm:text-sm font-oswald font-bold uppercase tracking-wider shadow-sm pulse-active border ${badgeClasses}`;
             document.getElementById('txt-porcentaje-progreso').innerText = pctProgreso;
             document.getElementById('barra-progreso-fill').style.width = pctFill;
+
+            // Barra de progreso local multi-parada (anonimizada)
+            const boxProgLocal = document.getElementById('box-progreso-ruta-local');
+            const txtProgLocal = document.getElementById('txt-progreso-ruta-local');
+            const barProgLocal = document.getElementById('barra-progreso-ruta-local');
+            const progLocal = data?.progresoRutaLocal;
+            const totalParLocal = parseInt(progLocal?.totalParadas || 0, 10) || 0;
+            const compParLocal = Math.min(totalParLocal, Math.max(0, parseInt(progLocal?.completadas || 0, 10) || 0));
+            if (boxProgLocal && totalParLocal > 1) {
+                const pctLocal = Math.min(100, Math.max(0, parseInt(progLocal?.porcentaje ?? Math.round((compParLocal / totalParLocal) * 100), 10) || 0));
+                if (txtProgLocal) txtProgLocal.innerText = `Progreso de ruta: ${pctLocal}% (${compParLocal} de ${totalParLocal} etapas completadas)`;
+                if (barProgLocal) barProgLocal.style.width = `${pctLocal}%`;
+                boxProgLocal.classList.remove('hidden');
+            } else if (boxProgLocal) {
+                boxProgLocal.classList.add('hidden');
+            }
 
             for (let i = 1; i <= 4; i++) {
                 const node = document.getElementById(`step-${i}`);

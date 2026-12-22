@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
     <script>
-        window.FB_PWA_VERSION = '2026.12.21-v21';
+        window.FB_PWA_VERSION = '2026.12.22-v22';
         window._pwaErroresLog = window._pwaErroresLog || [];
         window.registrarErrorPWA = function(tipo, mensaje, archivo, linea) {
             try {
@@ -179,8 +179,8 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js" crossorigin="anonymous"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js" crossorigin="anonymous"></script>
 
-    <link rel="stylesheet" href="styles.css?v=20261221_v21">
-    <link rel="stylesheet" href="styles-mobile-admin.css?v=20261221_v21">
+    <link rel="stylesheet" href="styles.css?v=20261222_v22">
+    <link rel="stylesheet" href="styles-mobile-admin.css?v=20261222_v22">
 
     <style>
 
@@ -767,6 +767,12 @@
                 background-color: #eef3f0;
                 height: 100dvh;
                 overflow: hidden;
+            }
+            #tab-rutas {
+                padding-top: 10px;
+            }
+            #tab-rutas .admin-header {
+                padding-top: 6px;
             }
         }
 
@@ -1489,7 +1495,7 @@
                     </button>
                 </div>
                 <div id="sidebar-pwa-version-box" class="text-center text-[10px] text-gray-400 font-mono">
-                    PWA v<span id="sidebar-pwa-version">2026.12.21-v21</span>
+                    PWA v<span id="sidebar-pwa-version">2026.12.22-v22</span>
                 </div>
             </div>
         </aside>
@@ -3431,6 +3437,9 @@
                         <small style="color:#64748b; font-size:12px;">Cero apps para motorizados: envía orden + Maps por WhatsApp y liquida al instante.</small>
                     </div>
                     <div style="display: flex; flex-wrap: wrap; gap: 6px;">
+                        <button type="button" class="refresh-btn" style="background: #0f766e;" onclick="abrirModalPegarRutaWA()">
+                            <i class="fas fa-route"></i> 📋 Pegar Ruta WA
+                        </button>
                         <button type="button" class="refresh-btn" style="background: #7c3aed;" onclick="abrirModalCierreIAWhatsApp()">
                             <i class="fas fa-magic"></i> Cerrar por Chat IA
                         </button>
@@ -3565,10 +3574,54 @@
                             </div>
                         </div>
 
-                        <div class="form-group" style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 6px;">
+                        <!-- 🚐 RUTA EJECUTIVA INTERURBANA (€) -->
+                        <div style="margin-bottom: 10px;">
+                            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+                                <button type="button" id="btn-toggle-ruta-ejecutiva" onclick="window.toggleRutaEjecutivaPanel()" style="width:100%; background:#eef2ff; color:#3730a3; border:1px solid #c7d2fe; padding:8px 10px; border-radius:7px; font-size:12px; font-weight:800; cursor:pointer; display:flex; align-items:center; justify-content:space-between;">
+                                    <span>🚐 Ruta Ejecutiva Interurbana (€25 / paq)</span>
+                                    <span id="badge-ruta-ejecutiva-estado" style="font-size:10px; background:#e0e7ff; color:#3730a3; padding:2px 7px; border-radius:999px;">Opcional</span>
+                                </button>
+                            </div>
+                            <div id="panel-ruta-ejecutiva" style="display:none; margin-top:8px; background:#f5f3ff; border:1.5px solid #a5b4fc; border-radius:8px; padding:10px;">
+                                <div style="display:flex; flex-wrap:wrap; gap:6px; margin-bottom:8px;">
+                                    <button type="button" onclick="window.seleccionarPresetEjecutivoEUR('Valencia → Caracas')" class="btn-preset-eur" style="background:#fff; color:#3730a3; border:1px solid #a5b4fc; padding:5px 8px; border-radius:6px; font-size:11px; font-weight:700; cursor:pointer;">Valencia → Caracas</button>
+                                    <button type="button" onclick="window.seleccionarPresetEjecutivoEUR('Barquisimeto → Caracas')" class="btn-preset-eur" style="background:#fff; color:#3730a3; border:1px solid #a5b4fc; padding:5px 8px; border-radius:6px; font-size:11px; font-weight:700; cursor:pointer;">Barquisimeto → Caracas</button>
+                                    <button type="button" onclick="window.seleccionarPresetEjecutivoEUR('Maracay → Caracas')" class="btn-preset-eur" style="background:#fff; color:#3730a3; border:1px solid #a5b4fc; padding:5px 8px; border-radius:6px; font-size:11px; font-weight:700; cursor:pointer;">Maracay → Caracas</button>
+                                </div>
+                                <div style="display:grid; grid-template-columns: 1.5fr 0.8fr 0.9fr; gap:8px; align-items:end;">
+                                    <div>
+                                        <label style="font-size:11px; font-weight:bold; color:#3730a3;">Ruta Interurbana</label>
+                                        <select id="ruta-interurbana-origen" onchange="window.alCambiarOrigenInterurbano()" style="width:100%; padding:6px; border:1px solid #a5b4fc; border-radius:5px; font-size:12px; background:#fff;">
+                                            <option value="">-- Ninguna / Urbana --</option>
+                                            <option value="Valencia → Caracas">Valencia → Caracas (€25.00/paq)</option>
+                                            <option value="Barquisimeto → Caracas">Barquisimeto → Caracas (€25.00/paq)</option>
+                                            <option value="Maracay → Caracas">Maracay → Caracas (€25.00/paq)</option>
+                                            <option value="Otro Origen → Caracas">Otro Origen → Caracas</option>
+                                        </select>
+                                    </div>
+                                    <div>
+                                        <label style="font-size:11px; font-weight:bold; color:#3730a3;">Paquetes</label>
+                                        <input type="number" id="ruta-paquetes-eur" value="1" min="1" step="1" oninput="window.recalcularTarifaEjecutivaEUR()" style="width:100%; padding:6px; border:1px solid #a5b4fc; border-radius:5px; font-size:12.5px; font-weight:bold; background:#fff;">
+                                    </div>
+                                    <div>
+                                        <label style="font-size:11px; font-weight:bold; color:#3730a3;">Tarifa (€/paq)</label>
+                                        <input type="number" id="ruta-tarifa-unit-eur" value="25.00" min="0" step="0.50" oninput="window.recalcularTarifaEjecutivaEUR()" style="width:100%; padding:6px; border:1px solid #a5b4fc; border-radius:5px; font-size:12.5px; font-weight:bold; background:#fff;">
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="form-group" style="display: grid; grid-template-columns: 1.25fr 0.75fr 1fr; gap: 8px; margin-bottom: 6px;">
                             <div>
-                                <label style="color:#166534; font-weight:bold;">Tarifa Motorizado (USD)</label>
+                                <label id="label-ruta-tarifa-mon" style="color:#166534; font-weight:bold;">Tarifa Motorizado (USD $)</label>
                                 <input type="number" id="ruta-tarifa-motorizado" value="6.00" placeholder="6.00" step="0.50" min="0" oninput="window.sincronizarBotonesTarifaDinamica('ruta')" style="font-size: 14px; font-weight: bold; background: #e2f0d9; border: 1.5px solid #385723; color: #166534;">
+                            </div>
+                            <div>
+                                <label style="font-weight:bold;">Moneda</label>
+                                <select id="ruta-moneda-tarifa" onchange="window.alCambiarMonedaTarifaRuta()" style="font-size: 12px; font-weight:bold; padding: 8px 6px; border:1.5px solid #385723; background:#fff;">
+                                    <option value="USD">USD ($)</option>
+                                    <option value="EUR">EUR (€)</option>
+                                </select>
                             </div>
                             <div>
                                 <label>Efectivo en Paradas ($)</label>
@@ -3576,9 +3629,9 @@
                             </div>
                         </div>
 
-                        <!-- Botones rápidos de tarifa dinámica ($6 a $15) -->
+                        <!-- Botones rápidos de tarifa dinámica ($6 a $15 / €25+) -->
                         <div style="margin-bottom: 10px;">
-                            <div style="font-size:10.5px; color:#475569; font-weight:700; margin-bottom:5px;">⚡ Tarifa rápida acordada (mín. $6.00 – máx. habitual $15.00):</div>
+                            <div id="ruta-quick-tarifas-hint" style="font-size:10.5px; color:#475569; font-weight:700; margin-bottom:5px;">⚡ Tarifa rápida acordada (mín. $6.00 – máx. habitual $15.00):</div>
                             <div id="ruta-quick-tarifas" style="display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px;">
                                 <button type="button" data-monto="6" onclick="window.seleccionarTarifaRapida('ruta', 6)" class="btn-tarifa-rapida" style="min-height:36px; border-radius:8px; font-size:13px; font-weight:800; border:1.5px solid #385723; background:#385723; color:#fff; cursor:pointer; touch-action:manipulation;">$6</button>
                                 <button type="button" data-monto="7" onclick="window.seleccionarTarifaRapida('ruta', 7)" class="btn-tarifa-rapida" style="min-height:36px; border-radius:8px; font-size:13px; font-weight:700; border:1px solid #cbd5e1; background:#fff; color:#1e293b; cursor:pointer; touch-action:manipulation;">$7</button>
@@ -5143,14 +5196,21 @@
                     </div>
                     <div>
                         <label style="font-size:11px; font-weight:bold;">Tipo</label>
-                        <select id="mot-crud-tipo" style="width:100%; padding:7px; border:1px solid #ccc; border-radius:5px; font-size:13px; background:#fff;">
+                        <select id="mot-crud-tipo" onchange="window.alCambiarTipoMotorizadoCRUD()" style="width:100%; padding:7px; border:1px solid #ccc; border-radius:5px; font-size:13px; background:#fff;">
                             <option value="Externo">Externo / Por Carrera</option>
                             <option value="Fijo">Fijo</option>
+                            <option value="Chofer Ejecutivo">Chofer Ejecutivo (Interurbano €)</option>
                         </select>
                     </div>
                     <div>
-                        <label style="font-size:11px; font-weight:bold;">Tarifa Base ($)</label>
-                        <input type="number" step="0.50" min="0" id="mot-crud-tarifa" value="6.00" placeholder="6.00" style="width:100%; padding:7px; border:1px solid #ccc; border-radius:5px; font-size:13px;">
+                        <label id="mot-crud-tarifa-label" style="font-size:11px; font-weight:bold;">Tarifa Base ($)</label>
+                        <div style="display:flex; gap:6px;">
+                            <input type="number" step="0.50" min="0" id="mot-crud-tarifa" value="6.00" placeholder="6.00" style="width:100%; padding:7px; border:1px solid #ccc; border-radius:5px; font-size:13px;">
+                            <select id="mot-crud-moneda" onchange="window.alCambiarMonedaMotorizadoCRUD()" style="padding:7px 6px; border:1px solid #ccc; border-radius:5px; font-size:12px; background:#fff; font-weight:700;">
+                                <option value="USD">USD ($)</option>
+                                <option value="EUR">EUR (€)</option>
+                            </select>
+                        </div>
                     </div>
                 </div>
                 <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap:10px; margin-bottom:10px;">
@@ -5326,6 +5386,71 @@
             </button>
 
             <div id="ia-cierre-resultados" style="max-height: 36vh; overflow-y: auto;"></div>
+        </div>
+    </div>
+
+    <!-- 📋 MODAL: IMPORTADOR DE RUTA MULTI-PARADA DESDE WHATSAPP -->
+    <div id="modal-pegar-ruta-wa" class="modal-overlay">
+        <div class="modal-content" style="max-width: 760px; width: 96%;">
+            <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:2px solid #0f766e; padding-bottom:10px; margin-bottom:12px; gap:8px;">
+                <div>
+                    <h3 style="margin:0; color:#0f766e;"><i class="fas fa-route"></i> 📋 Pegar Ruta Multi-Parada desde WhatsApp</h3>
+                    <p style="margin:2px 0 0 0; font-size:11.5px; color:#64748b;">Convierte un mensaje con múltiples paradas (retiros y entrega final) en una tarjeta interactiva con checkboxes y avance % en rastreo público.</p>
+                </div>
+                <button type="button" onclick="document.getElementById('modal-pegar-ruta-wa').style.display='none';" style="background:#f1f5f9; border:none; width:34px; height:34px; border-radius:50%; cursor:pointer; font-size:16px; flex-shrink:0;">&times;</button>
+            </div>
+
+            <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap:10px; margin-bottom:10px;">
+                <div>
+                    <label style="font-size:11px; font-weight:bold; color:#334155;">Motorizado / Chofer *</label>
+                    <select id="pwa-ruta-motorizado" class="select-motorizado-dinamico" onchange="window.alCambiarMotorizadoModalPegarWA()" style="width:100%; padding:8px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px; background:#fff;"></select>
+                </div>
+                <div>
+                    <label style="font-size:11px; font-weight:bold; color:#334155;">Asociar a Pedido Activo (Opcional)</label>
+                    <select id="pwa-ruta-pedido" style="width:100%; padding:8px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px; background:#fff;">
+                        <option value="">-- Sin pedido asociado (Manual) --</option>
+                    </select>
+                </div>
+                <div>
+                    <label style="font-size:11px; font-weight:bold; color:#0f766e;">Tarifa Total de la Ruta *</label>
+                    <div style="display:flex; gap:6px;">
+                        <input type="number" step="0.50" min="0" id="pwa-ruta-tarifa" value="6.00" placeholder="6.00" style="width:100%; padding:8px; border:1.5px solid #0f766e; border-radius:6px; font-size:14px; font-weight:bold; background:#f0fdfa;">
+                        <select id="pwa-ruta-moneda" style="padding:8px 6px; border:1.5px solid #0f766e; border-radius:6px; font-size:12px; font-weight:bold; background:#fff;">
+                            <option value="USD">USD ($)</option>
+                            <option value="EUR">EUR (€)</option>
+                        </select>
+                    </div>
+                </div>
+            </div>
+
+            <div style="margin-bottom:10px;">
+                <label style="font-size:11px; font-weight:bold; color:#334155;">Mensaje de WhatsApp con las ubicaciones *</label>
+                <textarea id="pwa-ruta-texto" rows="5" placeholder="Pega aquí el mensaje con las ubicaciones de retiro y entrega que le enviaste al motorizado por WhatsApp..." style="width:100%; padding:10px; border:1.5px solid #99f6e4; border-radius:8px; font-size:14px; box-sizing:border-box;"></textarea>
+            </div>
+
+            <div style="display:flex; gap:8px; margin-bottom:12px; flex-wrap:wrap;">
+                <button type="button" id="btn-extraer-paradas-wa" onclick="window.extraerParadasRutaWA()" style="flex:2; min-width:200px; background:#0f766e; color:#fff; border:none; padding:10px 14px; border-radius:8px; font-weight:800; font-size:13px; cursor:pointer;">
+                    ✨ Extraer Paradas de la Ruta
+                </button>
+                <button type="button" onclick="window.agregarParadaManualWA()" style="flex:1; min-width:140px; background:#f1f5f9; color:#334155; border:1px solid #cbd5e1; padding:10px 12px; border-radius:8px; font-weight:700; font-size:12px; cursor:pointer;">
+                    + Añadir Parada
+                </button>
+            </div>
+
+            <div id="pwa-ruta-preview-box" style="display:none; background:#f8fafc; border:1px solid #cbd5e1; border-radius:10px; padding:10px; margin-bottom:12px;">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; flex-wrap:wrap; gap:6px;">
+                    <strong style="font-size:12px; color:#0f766e;">Paradas detectadas (edita el orden o marca Retiro / Entrega Final):</strong>
+                    <span id="pwa-ruta-preview-count" style="font-size:11px; font-weight:800; background:#ccfbf1; color:#0f766e; padding:2px 8px; border-radius:999px;">0 paradas</span>
+                </div>
+                <div id="pwa-ruta-lista-edit" style="max-height:32vh; overflow-y:auto; display:flex; flex-direction:column; gap:6px;"></div>
+            </div>
+
+            <div style="display:flex; gap:8px; justify-content:flex-end; flex-wrap:wrap;">
+                <button type="button" onclick="document.getElementById('modal-pegar-ruta-wa').style.display='none';" class="btn-cancel">Cancelar</button>
+                <button type="button" id="btn-guardar-ruta-wa" onclick="window.guardarRutaMultiParadaDesdeWA()" style="background:#16a34a; color:#fff; border:none; padding:10px 18px; border-radius:8px; font-weight:800; font-size:13px; cursor:pointer;">
+                    ✅ Crear en Despachos en Ruta
+                </button>
+            </div>
         </div>
     </div>
 
@@ -6633,7 +6758,7 @@
             }
         }, 8000);
     </script>
-    <script type="module" src="admin_logic.js?v=20261221_v21"></script>
+    <script type="module" src="admin_logic.js?v=20261222_v22"></script>
 
 
     <!-- MODAL AUDITORIA INTERNA -->
@@ -7574,7 +7699,7 @@
             </button>
         </div>
         <div style="text-align: center; font-size: 10px; color: #94a3b8; padding: 4px 12px calc(6px + env(safe-area-inset-bottom, 0px)) 12px; font-family: monospace; background: #fafafa;">
-            F&B Parts Admin PWA v2026.12.21-v21
+            F&B Parts Admin PWA v2026.12.22-v22
         </div>
     </div>
 
