@@ -2393,9 +2393,13 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
             }
 
             const sigNum = window.obtenerSiguienteNumeroPedidoGlobal ? await window.obtenerSiguienteNumeroPedidoGlobal() : 1;
+            const trackingNacLimpioNuevo = (trackingVal && !(window._esCourierInternacionalPrivado && window._esCourierInternacionalPrivado(envioVal)) && !['pendiente', 's/n', 'n/a', '-', '0'].includes(trackingVal.toLowerCase())) ? trackingVal : '';
+            const codigoFbpNuevo = (esEjecutivoPed || Boolean(trackingNacLimpioNuevo))
+                ? (window.formatearCodigoGuiaFBP ? window.formatearCodigoGuiaFBP(sigNum) : `FBP-${String(sigNum).padStart(6, '0')}`)
+                : '';
             const nuevoPedido = {
                 numeroPedido: sigNum,
-                codigoGuiaPublica: window.formatearCodigoGuiaFBP ? window.formatearCodigoGuiaFBP(sigNum) : `FBP-${String(sigNum).padStart(6, '0')}`,
+                ...(codigoFbpNuevo ? { guiaInternaFBP: codigoFbpNuevo, codigoGuiaPublica: codigoFbpNuevo } : {}),
                 email: SecuritySanitizer.cleanText(document.getElementById('client-email').value, 100),
                 cliente: SecuritySanitizer.cleanText(document.getElementById('client-name').value, 120),
                 total: SecuritySanitizer.sanitizeAmount(totalPedido),
@@ -2435,6 +2439,9 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
                 const docPedRef = await addDoc(collection(db, "pedidos"), nuevoPedido);
                 if (esEjecutivoPed && window.sincronizarDespachoEjecutivoEnRutas) {
                     await window.sincronizarDespachoEjecutivoEnRutas(docPedRef.id, nuevoPedido);
+                }
+                if ((esEjecutivoPed || Boolean(trackingNacLimpioNuevo)) && window.sincronizarPedidoTrackingPublico) {
+                    await window.sincronizarPedidoTrackingPublico(docPedRef.id, nuevoPedido);
                 }
                 alert("¡Pedido registrado exitosamente!");
                 e.target.reset();
@@ -3182,46 +3189,83 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
                     })();
 
                     const infoCorr = window.asegurarCorrelativoPedido ? window.asegurarCorrelativoPedido(docId, ped, numOrden) : { numCorrelativo: numOrden, codigoFBP: `FBP-${String(numOrden).padStart(6, '0')}` };
+                    const tieneTrackingIntlPriv = Boolean(String(ped.trackingInternacionalInterno || '').trim());
+                    const tieneBadgeImportacion = evIntlPed.length > 0 || tieneTrackingIntlPriv;
+                    const motObjPedRow = window.obtenerMotorizadoPorNombre && ped.motorizado ? window.obtenerMotorizadoPorNombre(ped.motorizado) : null;
+                    const esEjecutivoPedRow = ped.tipoDespacho === 'ejecutivo'
+                        || Boolean(ped.etapaEjecutivo)
+                        || ped.monedaTarifa === 'EUR'
+                        || Boolean(ped.rutaInterurbana)
+                        || Boolean(window.esChoferEjecutivoObj && window.esChoferEjecutivoObj(motObjPedRow))
+                        || Boolean(ped.progresoEjecutivo && (ped.progresoEjecutivo.activa !== false || Number(ped.progresoEjecutivo.totalEtapas || 0) >= 1))
+                        || (Array.isArray(ped.eventosEjecutivos) && ped.eventosEjecutivos.length > 0);
+                    const tieneRutaLocalRow = Boolean(
+                        (ped.progresoRutaLocal && (ped.progresoRutaLocal.activa || Number(ped.progresoRutaLocal.totalParadas || 0) >= 2))
+                        || (Array.isArray(ped.rutaPuntos) && ped.rutaPuntos.length >= 2 && ped.rutaId)
+                    );
+                    const ultGuiaValid = ped.ultimaGuiaAsignada && !['pendiente', 's/n', 'n/a', '-', '0', ''].includes(String(ped.ultimaGuiaAsignada).trim().toLowerCase()) && !esTrackingSoloPrivado(ped.ultimaGuiaAsignada, ped.agenciaEnvio || '');
+                    const tieneGuiaNacionalReal = guiasNacionalesPed.length > 0 || Boolean(trackingPublicoLimpiar) || Boolean(ultGuiaValid);
+                    const tieneTrackingActivo = tieneGuiaNacionalReal || evIntlPed.length > 0 || esEjecutivoPedRow || tieneRutaLocalRow;
+                    const codigoFbpMostrar = ped.guiaInternaFBP || ped.codigoGuiaPublica || infoCorr.codigoFBP;
+
+                    const renderBloqueImportacion = () => {
+                        if (!tieneBadgeImportacion) return '';
+                        const paisIntlEsc = SecuritySanitizer.escapeHtml(ped.paisOrigenInternacional || 'Importación');
+                        const privInfo = [ped.courierInternacionalInterno, ped.trackingInternacionalInterno].filter(Boolean).join(' ');
+                        let h = `<span style="font-size:10.5px; color:#0369a1; background:#e0f2fe; padding:1px 6px; border-radius:4px; font-weight:700; display:inline-block; margin-bottom:2px;">✈️ ${paisIntlEsc} (${evIntlPed.length} hitos)</span><br>`;
+                        if (privInfo) {
+                            h += `<span style="font-size:10px; color:#92400e; background:#fef3c7; padding:1px 5px; border-radius:4px; display:inline-block; margin-bottom:2px;">🔒 Interno: ${SecuritySanitizer.escapeHtml(privInfo)}</span><br>`;
+                        }
+                        return h;
+                    };
+
                     if (ped.envio && ped.envio.includes('Motorizado')) {
-                        let guiaReal = ped.trackingMotorizado || trackingPublicoLimpiar || 'Pendiente';
-                        if (guiaReal && guiaReal !== 'Pendiente') tieneGuiaAsignada = true;
-                        trackingHtml = `<span style="font-size:11px; color:#1d6fa5;">🏍️ Guía Moto: <b>${guiaReal}</b></span><br>`;
+                        trackingHtml += renderBloqueImportacion();
+                        if (tieneGuiaNacionalReal) {
+                            tieneGuiaAsignada = true;
+                            const numMostrar = guiasNacionalesPed.length > 0 ? guiasNacionalesPed.map(g => g.numero).join(', ') : (trackingPublicoLimpiar || ped.ultimaGuiaAsignada);
+                            trackingHtml += `<span style="font-size:11px; color:#1d6fa5;">🏍️ Guía Moto: <b>${SecuritySanitizer.escapeHtml(numMostrar)}</b></span><br>`;
+                        } else {
+                            const guiaMotoLocal = (ped.trackingMotorizado && ped.trackingMotorizado !== 'Pendiente') ? ped.trackingMotorizado : '';
+                            if (guiaMotoLocal) {
+                                trackingHtml += `<span style="font-size:11px; color:#1d6fa5;">🏍️ Guía Moto: <b>${SecuritySanitizer.escapeHtml(guiaMotoLocal)}</b></span><br>`;
+                            }
+                            if (tieneTrackingActivo) {
+                                trackingHtml += `<span style="font-size:11px; color:#0f766e; background:#f0fdfa; border:1px solid #99f6e4; padding:1px 6px; border-radius:4px; font-weight:700; display:inline-block; margin-bottom:2px;">🏷️ Guía Interna: <b>${SecuritySanitizer.escapeHtml(codigoFbpMostrar)}</b></span><br>`;
+                            } else if (!guiaMotoLocal && !tieneBadgeImportacion) {
+                                trackingHtml += `<span style="font-size:11px; color:#999;">Sin guías asignadas</span><br>`;
+                            }
+                        }
                     } else if (ped.envio && ped.envio.includes('Encomienda')) {
                         const agBruta = ped.agenciaEnvio || '';
                         const agenciaNombre = (window._esCourierInternacionalPrivado && window._esCourierInternacionalPrivado(agBruta)) ? 'Nacional' : (agBruta || 'Tealca/Zoom');
-                        if (ped.trackingMotorizado) trackingHtml += `<span style="font-size:11px; color:#1d6fa5;">🏍️ Traslado Agencia: <b>${ped.trackingMotorizado}</b></span><br>`;
-                        if (evIntlPed.length > 0 || ped.trackingInternacionalInterno || ped.codigoGuiaPublica) {
-                            const paisIntlEsc = SecuritySanitizer.escapeHtml(ped.paisOrigenInternacional || 'Importación');
-                            const privInfo = [ped.courierInternacionalInterno, ped.trackingInternacionalInterno].filter(Boolean).join(' ');
-                            trackingHtml += `<span style="font-size:10.5px; color:#0369a1; background:#e0f2fe; padding:1px 6px; border-radius:4px; font-weight:700; display:inline-block; margin-bottom:2px;">✈️ ${paisIntlEsc} (${evIntlPed.length} hitos)</span><br>`;
-                            if (privInfo) {
-                                trackingHtml += `<span style="font-size:10px; color:#92400e; background:#fef3c7; padding:1px 5px; border-radius:4px; display:inline-block; margin-bottom:2px;">🔒 Interno: ${SecuritySanitizer.escapeHtml(privInfo)}</span><br>`;
-                            }
-                        }
-                        if (trackingPublicoLimpiar || guiasNacionalesPed.length > 0) {
+                        if (ped.trackingMotorizado) trackingHtml += `<span style="font-size:11px; color:#1d6fa5;">🏍️ Traslado Agencia: <b>${SecuritySanitizer.escapeHtml(ped.trackingMotorizado)}</b></span><br>`;
+                        trackingHtml += renderBloqueImportacion();
+                        if (tieneGuiaNacionalReal) {
                             tieneGuiaAsignada = true;
-                            const numMostrar = guiasNacionalesPed.length > 0 ? guiasNacionalesPed.map(g => g.numero).join(', ') : trackingPublicoLimpiar;
+                            const numMostrar = guiasNacionalesPed.length > 0 ? guiasNacionalesPed.map(g => g.numero).join(', ') : (trackingPublicoLimpiar || ped.ultimaGuiaAsignada);
                             trackingHtml += `<span style="font-size:11px; color:#d35400;">📦 Guía ${SecuritySanitizer.escapeHtml(agenciaNombre)}: <b>${SecuritySanitizer.escapeHtml(numMostrar)}</b></span><br>`;
-                        } else if (evIntlPed.length > 0 || ped.trackingInternacionalInterno || ped.codigoGuiaPublica) {
-                            trackingHtml += `<span style="font-size:11px; color:#0f766e; background:#f0fdfa; border:1px solid #99f6e4; padding:1px 6px; border-radius:4px; font-weight:700; display:inline-block; margin-bottom:2px;">🏷️ Guía Interna: <b>${SecuritySanitizer.escapeHtml(infoCorr.codigoFBP)}</b></span><br>`;
-                            trackingHtml += `<span style="font-size:10.5px; color:#64748b;">Esperando guía nacional</span><br>`;
-                        }
-                        if (!trackingPublicoLimpiar && guiasNacionalesPed.length === 0 && !ped.trackingMotorizado && evIntlPed.length === 0 && !ped.trackingInternacionalInterno && !ped.codigoGuiaPublica) {
+                        } else if (tieneTrackingActivo) {
+                            trackingHtml += `<span style="font-size:11px; color:#0f766e; background:#f0fdfa; border:1px solid #99f6e4; padding:1px 6px; border-radius:4px; font-weight:700; display:inline-block; margin-bottom:2px;">🏷️ Guía Interna: <b>${SecuritySanitizer.escapeHtml(codigoFbpMostrar)}</b></span><br>`;
+                            trackingHtml += `<span style="font-size:10.5px; color:#64748b;">${evIntlPed.length > 0 ? 'Esperando guía nacional' : 'Seguimiento interno activo'}</span><br>`;
+                        } else if (!ped.trackingMotorizado) {
                             trackingHtml += `<span style="font-size:11px; color:#999;">Sin guías asignadas</span><br>`;
                         }
                     } else {
-                        if (evIntlPed.length > 0 || ped.trackingInternacionalInterno || ped.codigoGuiaPublica) {
-                            const paisIntlEsc = SecuritySanitizer.escapeHtml(ped.paisOrigenInternacional || 'Importación');
-                            trackingHtml += `<span style="font-size:10.5px; color:#0369a1; background:#e0f2fe; padding:1px 6px; border-radius:4px; font-weight:700; display:inline-block; margin-bottom:2px;">✈️ ${paisIntlEsc} (${evIntlPed.length} hitos)</span><br>`;
-                            trackingHtml += `<span style="font-size:11px; color:#0f766e; background:#f0fdfa; border:1px solid #99f6e4; padding:1px 6px; border-radius:4px; font-weight:700; display:inline-block; margin-bottom:2px;">🏷️ Guía Interna: <b>${SecuritySanitizer.escapeHtml(infoCorr.codigoFBP)}</b></span><br>`;
-                        } else {
-                            trackingHtml = `<span style="font-size:11px; color:#999;">Sin guía (Retiro en Local)</span><br>`;
+                        trackingHtml += renderBloqueImportacion();
+                        if (tieneGuiaNacionalReal) {
+                            tieneGuiaAsignada = true;
+                            const numMostrar = guiasNacionalesPed.length > 0 ? guiasNacionalesPed.map(g => g.numero).join(', ') : (trackingPublicoLimpiar || ped.ultimaGuiaAsignada);
+                            trackingHtml += `<span style="font-size:11px; color:#d35400;">📦 Guía: <b>${SecuritySanitizer.escapeHtml(numMostrar)}</b></span><br>`;
+                        } else if (tieneTrackingActivo) {
+                            trackingHtml += `<span style="font-size:11px; color:#0f766e; background:#f0fdfa; border:1px solid #99f6e4; padding:1px 6px; border-radius:4px; font-weight:700; display:inline-block; margin-bottom:2px;">🏷️ Guía Interna: <b>${SecuritySanitizer.escapeHtml(codigoFbpMostrar)}</b></span><br>`;
+                        } else if (!tieneBadgeImportacion) {
+                            const txtVacio = (ped.envio && ped.envio.toLowerCase().includes('retiro')) ? 'Sin guía (Retiro en Local)' : 'Sin guías asignadas';
+                            trackingHtml = `<span style="font-size:11px; color:#999;">${txtVacio}</span><br>`;
                         }
                     }
 
                     // Botón de acción de Guía + Estado Chofer Ejecutivo Interurbano (€)
-                    const motObjPedRow = window.obtenerMotorizadoPorNombre && ped.motorizado ? window.obtenerMotorizadoPorNombre(ped.motorizado) : null;
-                    const esEjecutivoPedRow = ped.tipoDespacho === 'ejecutivo' || Boolean(ped.etapaEjecutivo) || ped.monedaTarifa === 'EUR' || Boolean(ped.rutaInterurbana) || Boolean(window.esChoferEjecutivoObj && window.esChoferEjecutivoObj(motObjPedRow));
                     let ejecutivoPedHtml = '';
                     if (esEjecutivoPedRow) {
                         const etapaEjPed = ped.etapaEjecutivo || 'asignado';
@@ -3243,13 +3287,12 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
 
                     let btnGuiaAccion = '';
                     const esRetiroLocal = ped.envio && ped.envio.toLowerCase().includes('retiro');
-                    const tieneSoloIntl = !tieneGuiaAsignada && (evIntlPed.length > 0 || Boolean(ped.trackingInternacionalInterno) || Boolean(ped.codigoGuiaPublica) || esEjecutivoPedRow);
                     if (tieneGuiaAsignada) {
                         btnGuiaAccion = `
                             <button type="button" onclick="window.copiarMensajeGuiaPedido('${docId}')" style="background:#25D366; color:white; border:none; padding:8px 12px; border-radius:4px; cursor:pointer;" title="📲 Copiar Mensaje de Guía para WhatsApp"><i class="fab fa-whatsapp"></i></button>
                             <button type="button" onclick="window.copiarLinkRastreoPedido('${docId}', this)" style="background:#385723; color:white; border:none; padding:8px 12px; border-radius:4px; cursor:pointer;" title="🔗 Copiar Link de Rastreo F&B Parts"><i class="fas fa-link"></i></button>
                         `;
-                    } else if (tieneSoloIntl) {
+                    } else if (tieneTrackingActivo) {
                         btnGuiaAccion = `
                             <button type="button" onclick="window.copiarMensajeGuiaPedido('${docId}')" style="background:#25D366; color:white; border:none; padding:8px 10px; border-radius:4px; cursor:pointer;" title="📲 Copiar Mensaje con Link Público"><i class="fab fa-whatsapp"></i></button>
                             <button type="button" onclick="window.copiarLinkRastreoPedido('${docId}', this)" style="background:#0369a1; color:white; border:none; padding:8px 10px; border-radius:4px; cursor:pointer;" title="🔗 Copiar Link Público Único (?pedido=)"><i class="fas fa-link"></i></button>
@@ -5003,6 +5046,7 @@ REGLAS CRÍTICAS:
             };
             if (infoCorrAsig) {
                 updateData.numeroPedido = infoCorrAsig.numCorrelativo;
+                updateData.guiaInternaFBP = infoCorrAsig.codigoFBP;
                 updateData.codigoGuiaPublica = infoCorrAsig.codigoFBP;
             }
 
@@ -5246,7 +5290,7 @@ REGLAS CRÍTICAS:
 
             if (guias.length === 0) {
                 const infoCorrMsg = window.asegurarCorrelativoPedido ? window.asegurarCorrelativoPedido(docId, ped) : null;
-                const codFbpMsg = infoCorrMsg?.codigoFBP || ped.codigoGuiaPublica || '';
+                const codFbpMsg = ped.guiaInternaFBP || ped.codigoGuiaPublica || infoCorrMsg?.codigoFBP || '';
                 const linkPublico = infoLink?.url || (docId ? `https://www.fybparts.com/rastreo.html?pedido=${encodeURIComponent(docId)}` : 'https://www.fybparts.com/rastreo.html');
                 return `Estimado/a *${cliente}*, un saludo cordial de parte de *Inversiones F&B Parts*. 🚗⚙️\n\n` +
                        `Le informamos que su pedido ya cuenta con seguimiento logístico activo de *Inversiones F&B Parts*:\n\n` +
@@ -5277,11 +5321,8 @@ REGLAS CRÍTICAS:
         /**
          * Construye la URL de rastreo (individual si es 1 guía nacional, o unificada ?pedido= si tiene tramo internacional o multi-bulto)
          */
-        window.obtenerInfoLinkRastreo = function(docId, pedOverride = null) {
-            const ped = pedOverride || (window.pedidosDBLocal ? window.pedidosDBLocal[docId] : null);
-            if (!ped) return null;
-
-            const guiasSet = new Set();
+        window.obtenerGuiasNacionalesValidasPedido = function(ped) {
+            if (!ped) return [];
             const invalidos = ['pendiente', 's/n', 'n/a', '-', '0', ''];
             const tokensPriv = String(ped.trackingInternacionalInterno || '').toLowerCase().split(/[\s,;/]+/).filter(t => t.length >= 4);
             const esPrivLink = (n, ag) => {
@@ -5291,7 +5332,7 @@ REGLAS CRÍTICAS:
                 if (tokensPriv.includes(nL) || /^1z/i.test(nL)) return true;
                 return false;
             };
-
+            const guiasSet = new Set();
             // 1. Revisar arreglo multi-bulto guiasEnvio (solo nacionales)
             if (Array.isArray(ped.guiasEnvio) && ped.guiasEnvio.length > 0) {
                 ped.guiasEnvio.forEach(g => {
@@ -5299,7 +5340,6 @@ REGLAS CRÍTICAS:
                     if (g.tipoTramo !== 'IMPORTACION' && !esPrivLink(num, g.agencia)) guiasSet.add(num);
                 });
             }
-
             // 2. Revisar campo tracking si no pertenece a courier internacional
             if (ped.tracking && typeof ped.tracking === 'string' && !(window._esCourierInternacionalPrivado && window._esCourierInternacionalPrivado(ped.agenciaEnvio || ped.envio || ''))) {
                 ped.tracking.split(/[,;/]+/).forEach(part => {
@@ -5307,31 +5347,68 @@ REGLAS CRÍTICAS:
                     if (!esPrivLink(num, '')) guiasSet.add(num);
                 });
             }
-
-            // 3. Fallback a ultimaGuiaAsignada o trackingMotorizado si no hay guías de encomienda
+            // 3. Fallback a ultimaGuiaAsignada si es guía nacional válida
             if (guiasSet.size === 0 && ped.ultimaGuiaAsignada) {
                 const num = String(ped.ultimaGuiaAsignada).trim();
                 if (!esPrivLink(num, ped.agenciaEnvio || '')) guiasSet.add(num);
             }
-            if (guiasSet.size === 0 && ped.trackingMotorizado && typeof ped.trackingMotorizado === 'string') {
-                ped.trackingMotorizado.split(/[,;/]+/).forEach(part => {
-                    const num = part.trim();
-                    if (!esPrivLink(num, 'Motorizado')) guiasSet.add(num);
-                });
-            }
+            return Array.from(guiasSet);
+        };
 
-            const guias = Array.from(guiasSet);
+        window.tieneTrackingPublicoActivo = function(ped) {
+            if (!ped) return false;
+            if (window.obtenerGuiasNacionalesValidasPedido(ped).length > 0) return true;
             const evIntlPed = (Array.isArray(ped.eventosInternacionales) && ped.eventosInternacionales.length > 0)
                 ? ped.eventosInternacionales
                 : (Array.isArray(ped.tramoInternacionalEventos) ? ped.tramoInternacionalEventos : []);
+            if (evIntlPed.length > 0) return true;
+            const motObj = window.obtenerMotorizadoPorNombre && ped.motorizado ? window.obtenerMotorizadoPorNombre(ped.motorizado) : null;
+            const esEjecutivo = ped.tipoDespacho === 'ejecutivo'
+                || Boolean(ped.etapaEjecutivo)
+                || ped.monedaTarifa === 'EUR'
+                || Boolean(ped.rutaInterurbana)
+                || Boolean(window.esChoferEjecutivoObj && window.esChoferEjecutivoObj(motObj))
+                || Boolean(ped.progresoEjecutivo && (ped.progresoEjecutivo.activa !== false || Number(ped.progresoEjecutivo.totalEtapas || 0) >= 1))
+                || (Array.isArray(ped.eventosEjecutivos) && ped.eventosEjecutivos.length > 0);
+            if (esEjecutivo) return true;
+            const tieneRutaLocal = Boolean(
+                (ped.progresoRutaLocal && (ped.progresoRutaLocal.activa || Number(ped.progresoRutaLocal.totalParadas || 0) >= 2))
+                || (Array.isArray(ped.rutaPuntos) && ped.rutaPuntos.length >= 2 && ped.rutaId)
+            );
+            return tieneRutaLocal;
+        };
+
+        window.obtenerInfoLinkRastreo = function(docId, pedOverride = null) {
+            const ped = pedOverride || (window.pedidosDBLocal ? window.pedidosDBLocal[docId] : null);
+            if (!ped) return null;
+
+            const guias = window.obtenerGuiasNacionalesValidasPedido(ped);
+            const evIntlPed = (Array.isArray(ped.eventosInternacionales) && ped.eventosInternacionales.length > 0)
+                ? ped.eventosInternacionales
+                : (Array.isArray(ped.tramoInternacionalEventos) ? ped.tramoInternacionalEventos : []);
+            const motObj = window.obtenerMotorizadoPorNombre && ped.motorizado ? window.obtenerMotorizadoPorNombre(ped.motorizado) : null;
+            const tieneEjecutivoActivo = ped.tipoDespacho === 'ejecutivo'
+                || Boolean(ped.etapaEjecutivo)
+                || ped.monedaTarifa === 'EUR'
+                || Boolean(ped.rutaInterurbana)
+                || Boolean(window.esChoferEjecutivoObj && window.esChoferEjecutivoObj(motObj))
+                || Boolean(ped.progresoEjecutivo && (ped.progresoEjecutivo.activa !== false || Number(ped.progresoEjecutivo.totalEtapas || 0) >= 1))
+                || (Array.isArray(ped.eventosEjecutivos) && ped.eventosEjecutivos.length > 0);
+            const tieneRutaLocalActiva = Boolean(
+                (ped.progresoRutaLocal && (ped.progresoRutaLocal.activa || Number(ped.progresoRutaLocal.totalParadas || 0) >= 2))
+                || (Array.isArray(ped.rutaPuntos) && ped.rutaPuntos.length >= 2 && ped.rutaId)
+            );
+
             if (guias.length === 0) {
-                if (evIntlPed.length > 0) {
+                if (evIntlPed.length > 0 || tieneEjecutivoActivo || tieneRutaLocalActiva) {
                     const idFinal = docId || ped.id || '';
                     if (idFinal) {
                         return {
                             url: `https://www.fybparts.com/rastreo.html?pedido=${encodeURIComponent(idFinal)}`,
                             esMulti: false,
-                            soloInternacional: true,
+                            soloInternacional: evIntlPed.length > 0,
+                            soloEjecutivo: tieneEjecutivoActivo,
+                            soloRutaLocal: tieneRutaLocalActiva,
                             totalGuias: 1,
                             guias: [idFinal]
                         };
@@ -5343,7 +5420,7 @@ REGLAS CRÍTICAS:
             const tieneTramoIntl = evIntlPed.length > 0;
             const idFinal = docId || ped.id || '';
 
-            if (guias.length === 1 && !tieneTramoIntl) {
+            if (guias.length === 1 && !tieneTramoIntl && !tieneEjecutivoActivo && !tieneRutaLocalActiva) {
                 return {
                     url: `https://www.fybparts.com/rastreo.html?guia=${encodeURIComponent(guias[0])}`,
                     esMulti: false,
@@ -5352,7 +5429,7 @@ REGLAS CRÍTICAS:
                 };
             }
 
-            // Si tiene múltiples guías o tramo internacional previo, unificar bajo ?pedido=docId
+            // Si tiene múltiples guías o tramo internacional/ejecutivo/local previo, unificar bajo ?pedido=docId
             const urlMulti = idFinal
                 ? `https://www.fybparts.com/rastreo.html?pedido=${encodeURIComponent(idFinal)}`
                 : `https://www.fybparts.com/rastreo.html?guias=${encodeURIComponent(guias.join(','))}`;
@@ -5372,7 +5449,7 @@ REGLAS CRÍTICAS:
         window.copiarLinkRastreoPedido = async function(docId, btnEl) {
             const info = window.obtenerInfoLinkRastreo(docId);
             if (!info) {
-                alert("Este pedido aún no tiene un número de guía válido.");
+                alert("Este pedido aún no tiene seguimiento público activo (sin guía nacional, tramo internacional ni ruta vinculada).");
                 return;
             }
 
@@ -13418,10 +13495,12 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
                 trackingVal = `MOT${letMot}-${aleatorio}`;
             }
 
-            const infoCorrEdit = window.asegurarCorrelativoPedido ? window.asegurarCorrelativoPedido(docId, pedOriginal) : null;
+            const candidatoEdit1 = { ...pedOriginal, envio: envioVal, tracking: trackingVal, motorizado: motorizadoVal };
+            const tieneTrackingEdit1 = window.tieneTrackingPublicoActivo ? window.tieneTrackingPublicoActivo(candidatoEdit1) : false;
+            const infoCorrEdit = tieneTrackingEdit1 && window.asegurarCorrelativoPedido ? window.asegurarCorrelativoPedido(docId, pedOriginal) : null;
             const datosActualizados = {
-                numeroPedido: infoCorrEdit ? infoCorrEdit.numCorrelativo : (pedOriginal.numeroPedido || 1),
-                codigoGuiaPublica: infoCorrEdit ? infoCorrEdit.codigoFBP : (pedOriginal.codigoGuiaPublica || 'FBP-000001'),
+                numeroPedido: pedOriginal.numeroPedido || (infoCorrEdit ? infoCorrEdit.numCorrelativo : 1),
+                ...(infoCorrEdit ? { guiaInternaFBP: infoCorrEdit.codigoFBP, codigoGuiaPublica: infoCorrEdit.codigoFBP } : {}),
                 email: document.getElementById('edit-pedido-email').value.trim(),
                 cliente: document.getElementById('edit-pedido-cliente').value.trim(),
                 envio: envioVal,
@@ -13438,7 +13517,7 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
                 if (window.pedidosDBLocal && window.pedidosDBLocal[docId]) {
                     Object.assign(window.pedidosDBLocal[docId], datosActualizados);
                 }
-                if (window.sincronizarPedidoTrackingPublico) {
+                if (tieneTrackingEdit1 && window.sincronizarPedidoTrackingPublico) {
                     await window.sincronizarPedidoTrackingPublico(docId, window.pedidosDBLocal[docId] || { ...pedOriginal, ...datosActualizados });
                 }
                 window.cerrarModalPedido();
@@ -13845,10 +13924,21 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
             const pagarFleteEdit = !!document.getElementById('edit-pedido-pagar-flete')?.checked;
             const montoFleteEdit = pagarFleteEdit ? SecuritySanitizer.sanitizeAmount(document.getElementById('edit-pedido-monto-flete')?.value) : 0;
 
-            const infoCorrEdit = window.asegurarCorrelativoPedido ? window.asegurarCorrelativoPedido(docId, pedOriginal) : null;
+            const candidatoEdit2 = {
+                ...pedOriginal,
+                envio: envioVal,
+                tracking: trackingVal,
+                motorizado: motorizadoVal,
+                tipoDespacho: esEjecutivoEdit ? 'ejecutivo' : (pedOriginal.tipoDespacho || ''),
+                etapaEjecutivo: esEjecutivoEdit ? (pedOriginal.etapaEjecutivo || 'asignado') : (pedOriginal.etapaEjecutivo || ''),
+                monedaTarifa: monedaTarifaEdit,
+                rutaInterurbana: rutaInterurbanaEdit
+            };
+            const tieneTrackingEdit2 = esEjecutivoEdit || (window.tieneTrackingPublicoActivo ? window.tieneTrackingPublicoActivo(candidatoEdit2) : false);
+            const infoCorrEdit = tieneTrackingEdit2 && window.asegurarCorrelativoPedido ? window.asegurarCorrelativoPedido(docId, pedOriginal) : null;
             const datosActualizados = {
-                numeroPedido: infoCorrEdit ? infoCorrEdit.numCorrelativo : (pedOriginal.numeroPedido || 1),
-                codigoGuiaPublica: infoCorrEdit ? infoCorrEdit.codigoFBP : (pedOriginal.codigoGuiaPublica || 'FBP-000001'),
+                numeroPedido: pedOriginal.numeroPedido || (infoCorrEdit ? infoCorrEdit.numCorrelativo : 1),
+                ...(infoCorrEdit ? { guiaInternaFBP: infoCorrEdit.codigoFBP, codigoGuiaPublica: infoCorrEdit.codigoFBP } : {}),
                 email: document.getElementById('edit-pedido-email').value.trim(),
                 cliente: document.getElementById('edit-pedido-cliente').value.trim(),
                 envio: envioVal,
@@ -13896,7 +13986,7 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
                 if (esEjecutivoEdit && window.sincronizarDespachoEjecutivoEnRutas) {
                     await window.sincronizarDespachoEjecutivoEnRutas(docId, { ...pedOriginal, ...datosActualizados });
                 }
-                if (window.sincronizarPedidoTrackingPublico) {
+                if (tieneTrackingEdit2 && window.sincronizarPedidoTrackingPublico) {
                     await window.sincronizarPedidoTrackingPublico(docId, window.pedidosDBLocal[docId] || { ...pedOriginal, ...datosActualizados });
                 }
                 
@@ -14795,6 +14885,12 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
                         timestampRuta: nowMs
                     };
                     if (paradas.length >= 2) {
+                        const infoCorrRutaWA = window.asegurarCorrelativoPedido ? window.asegurarCorrelativoPedido(pedidoId, pedOriginal) : null;
+                        if (infoCorrRutaWA) {
+                            datosActualizadosPedido.numeroPedido = infoCorrRutaWA.numCorrelativo;
+                            datosActualizadosPedido.guiaInternaFBP = infoCorrRutaWA.codigoFBP;
+                            datosActualizadosPedido.codigoGuiaPublica = infoCorrRutaWA.codigoFBP;
+                        }
                         datosActualizadosPedido.progresoRutaLocal = {
                             completadas: completadasCount,
                             totalParadas: paradas.length,
@@ -17009,7 +17105,6 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
             const sigNumCambio = window.obtenerSiguienteNumeroPedidoGlobal ? await window.obtenerSiguienteNumeroPedidoGlobal() : 1;
             const nuevoPedido = {
                 numeroPedido: sigNumCambio,
-                codigoGuiaPublica: window.formatearCodigoGuiaFBP ? window.formatearCodigoGuiaFBP(sigNumCambio) : `FBP-${String(sigNumCambio).padStart(6, '0')}`,
                 cliente, email: pedOriginal.email || '', telefono: pedOriginal.telefono || '',
                 direccion, municipio: pedOriginal.municipio || '', envio, productos, total,
                 estado: 'Pendiente', fecha: fechaStr, esCambio: true, etiquetaCambio: etiqueta,
@@ -23535,7 +23630,9 @@ window.sincronizarDespachoEjecutivoEnRutas = async function(pedidoId, pedData = 
             await setDoc(doc(collection(db, 'rutas_puntos')), payloadRuta);
         }
 
+        const infoCorrEjRuta = window.asegurarCorrelativoPedido ? window.asegurarCorrelativoPedido(pedidoId, pedData) : null;
         const pedUpdSync = {
+            ...(infoCorrEjRuta ? { numeroPedido: infoCorrEjRuta.numCorrelativo, guiaInternaFBP: infoCorrEjRuta.codigoFBP, codigoGuiaPublica: infoCorrEjRuta.codigoFBP } : {}),
             rutaEjecutivaId: rutaId,
             tipoDespacho: 'ejecutivo',
             etapaEjecutivo: etapaPreservada,
@@ -23646,6 +23743,7 @@ window.sincronizarEtapaEjecutivoTrackingPublico = async function(pedidoId, pedOv
 
         const payloadPublico = {
             codigoGuia: guiaNacDocId || codigoFBP,
+            guiaInternaFBP: codigoFBP,
             codigoGuiaPublica: codigoFBP,
             numeroPedido: numCorrelativo,
             pedidoId,
@@ -23791,7 +23889,9 @@ window.avanzarEtapaEjecutivo = async function(pedidoId = '', rutaId = '', nuevaE
             const motPedObj = window.obtenerMotorizadoPorNombre && ped.motorizado ? window.obtenerMotorizadoPorNombre(ped.motorizado) : null;
             const mismoChoferEj = !ped.motorizado || window.esChoferEjecutivoObj(motPedObj) || ped.monedaTarifa === 'EUR';
 
+            const infoCorrEjAv = window.asegurarCorrelativoPedido ? window.asegurarCorrelativoPedido(pedidoId, ped) : null;
             const updPed = {
+                ...(infoCorrEjAv ? { numeroPedido: infoCorrEjAv.numCorrelativo, guiaInternaFBP: infoCorrEjAv.codigoFBP, codigoGuiaPublica: infoCorrEjAv.codigoFBP } : {}),
                 tipoDespacho: 'ejecutivo',
                 etapaEjecutivo: nuevaEtapa,
                 ejecutivoEstatus: esRecibidoFinal ? 'Entregado' : 'En Ruta',
@@ -24153,6 +24253,7 @@ window.sincronizarProgresoRutaTrackingPublico = async function(pedidoId, puntos 
 
         const payloadPublico = {
             codigoGuia: guiaNacDocId || codigoFBP,
+            guiaInternaFBP: codigoFBP,
             codigoGuiaPublica: codigoFBP,
             numeroPedido: numCorrelativo,
             pedidoId,
@@ -24232,7 +24333,9 @@ window.toggleParadaDespacho = async function(rutaId, idx, checked) {
                 completadaFecha: p.completadaFecha || '',
                 estado: (p.completada === true || p.estado === 'Completada') ? 'Completada' : 'En Ruta'
             }));
+            const infoCorrCheck = window.asegurarCorrelativoPedido ? window.asegurarCorrelativoPedido(r.pedidoId, window.pedidosDBLocal?.[r.pedidoId]) : null;
             const updPed = {
+                ...(infoCorrCheck ? { numeroPedido: infoCorrCheck.numCorrelativo, guiaInternaFBP: infoCorrCheck.codigoFBP, codigoGuiaPublica: infoCorrCheck.codigoFBP } : {}),
                 rutaPuntos: rutaPuntosLim,
                 progresoRutaLocal: {
                     completadas,
@@ -24683,7 +24786,9 @@ window.guardarRutaMultiParadaDesdeWA = async function() {
 
         if (pedidoId) {
             const resumen = paradasNorm.map(p => `${p.rawTipo} ${p.rawNota}`).join(' -> ');
+            const infoCorrImportWA = window.asegurarCorrelativoPedido ? window.asegurarCorrelativoPedido(pedidoId, pedOriginal) : null;
             const updPed = {
+                ...(infoCorrImportWA ? { numeroPedido: infoCorrImportWA.numCorrelativo, guiaInternaFBP: infoCorrImportWA.codigoFBP, codigoGuiaPublica: infoCorrImportWA.codigoFBP } : {}),
                 motorizado: chofer,
                 motorizadoId: motObj ? motObj.id : '',
                 monedaTarifa,
@@ -25892,8 +25997,8 @@ window.asegurarCorrelativoPedido = function(docId, ped = null, numVisualOpcional
         return { numCorrelativo: npExistente, codigoFBP: window.formatearCodigoGuiaFBP(npExistente) };
     }
 
-    // 2. Si ya tenía codigoGuiaPublica numérico FBP-000007
-    const matchFbp = String(pedObj.codigoGuiaPublica || '').trim().match(/^FBP-(\d+)$/i);
+    // 2. Si ya tenía guiaInternaFBP o codigoGuiaPublica numérico FBP-000007
+    const matchFbp = String(pedObj.guiaInternaFBP || pedObj.codigoGuiaPublica || '').trim().match(/^FBP-(\d+)$/i);
     if (matchFbp) {
         const n = parseInt(matchFbp[1], 10);
         if (n > 0) return { numCorrelativo: n, codigoFBP: window.formatearCodigoGuiaFBP(n) };
@@ -26581,6 +26686,7 @@ window.sincronizarPedidoTrackingPublico = async function(docId, ped) {
             const movs = window.unificarEventosInternacionalNacional(eventosIntl, [], '', eventosEjecutivo);
             const payloadIntl = {
                 codigoGuia: codigoFBP,
+                guiaInternaFBP: codigoFBP,
                 codigoGuiaPublica: codigoFBP,
                 numeroPedido: numCorrelativo,
                 pedidoId: docId,
@@ -26672,6 +26778,7 @@ window.sincronizarPedidoTrackingPublico = async function(docId, ped) {
 
             const payloadNac = {
                 codigoGuia: gObj.numero,
+                guiaInternaFBP: codigoFBP,
                 codigoGuiaPublica: codigoFBP,
                 numeroPedido: numCorrelativo,
                 pedidoId: docId,
@@ -26699,8 +26806,8 @@ window.sincronizarPedidoTrackingPublico = async function(docId, ped) {
             }
         }
 
-        // CASO C: Sin guía nacional nueva, actualizar destinatario si ya existen documentos públicos del pedido
-        if (guiasNacionales.length === 0) {
+        // CASO C: Sin guía nacional nueva, actualizar destinatario solo si el pedido tiene tracking público activo
+        if (guiasNacionales.length === 0 && window.tieneTrackingPublicoActivo && window.tieneTrackingPublicoActivo(ped)) {
             const idsRespaldo = new Set([docId, codigoFBP]);
             if (ped.trackingMotorizado && String(ped.trackingMotorizado).trim()) {
                 idsRespaldo.add(String(ped.trackingMotorizado).trim());
@@ -26760,10 +26867,11 @@ window.guardarSoloTramoInternacional = async function(triggerEl = null) {
         const lastTxt = intlData.eventos.length > 0 ? String(intlData.eventos[intlData.eventos.length - 1].estatus || '').toLowerCase() : '';
         const enCaracas = lastTxt.includes('centro logistico') || lastTxt.includes('centro logístico') || lastTxt.includes('listo para despacho') || lastTxt.includes('caracas');
 
+        const tieneHitosIntl = Array.isArray(intlData.eventos) && intlData.eventos.length > 0;
         const infoCorrIntl = window.asegurarCorrelativoPedido(docId, pedOriginal);
         const upd = {
             numeroPedido: infoCorrIntl.numCorrelativo,
-            codigoGuiaPublica: infoCorrIntl.codigoFBP,
+            ...(tieneHitosIntl ? { guiaInternaFBP: infoCorrIntl.codigoFBP, codigoGuiaPublica: infoCorrIntl.codigoFBP } : {}),
             trackingInternacionalInterno: intlData.trackingInternacionalInterno,
             courierInternacionalInterno: intlData.courierInternacionalInterno,
             paisOrigenInternacional: intlData.paisOrigen,
@@ -26824,7 +26932,10 @@ window.guardarSoloTramoInternacional = async function(triggerEl = null) {
             const idxCache = window._pedidosTodosCache.findIndex(p => p.id === docId);
             if (idxCache !== -1) Object.assign(window._pedidosTodosCache[idxCache], upd);
         }
-        await window.sincronizarPedidoTrackingPublico(docId, window.pedidosDBLocal?.[docId] || { ...pedOriginal, ...upd });
+        const pedActualizadoSync = window.pedidosDBLocal?.[docId] || { ...pedOriginal, ...upd };
+        if (tieneHitosIntl || (window.tieneTrackingPublicoActivo && window.tieneTrackingPublicoActivo(pedActualizadoSync))) {
+            await window.sincronizarPedidoTrackingPublico(docId, pedActualizadoSync);
+        }
 
         if (window.cargarPedidos) window.cargarPedidos();
 
@@ -26834,14 +26945,16 @@ window.guardarSoloTramoInternacional = async function(triggerEl = null) {
         if (typeof Swal !== 'undefined') {
             Swal.fire({
                 icon: 'success',
-                title: '✈️ Tramo Internacional Guardado (Privado)',
-                html: `<p style="font-size:13px;">Se asignó la guía interna correlativa <b>${SecuritySanitizer.escapeHtml(infoCorrIntl.codigoFBP)}</b> y se guardaron <b>${intlData.eventos.length} evento(s)</b> sanitizados desde <b>${SecuritySanitizer.escapeHtml(intlData.paisOrigen)}</b> sin exponer guía ni courier extranjero.</p><code style="font-size:11px; background:#f1f5f9; padding:6px 8px; border-radius:6px; display:block; margin-top:8px; word-break:break-all;">${linkCliente}</code>`,
-                confirmButtonText: '🔗 Copiar Link del Cliente',
+                title: tieneHitosIntl ? '✈️ Tramo Internacional Guardado (Privado)' : '🔒 Tracking Privado Guardado (Sin Hitos)',
+                html: tieneHitosIntl
+                    ? `<p style="font-size:13px;">Se asignó la guía interna correlativa <b>${SecuritySanitizer.escapeHtml(infoCorrIntl.codigoFBP)}</b> y se guardaron <b>${intlData.eventos.length} evento(s)</b> sanitizados desde <b>${SecuritySanitizer.escapeHtml(intlData.paisOrigen)}</b> sin exponer guía ni courier extranjero.</p><code style="font-size:11px; background:#f1f5f9; padding:6px 8px; border-radius:6px; display:block; margin-top:8px; word-break:break-all;">${linkCliente}</code>`
+                    : `<p style="font-size:13px;">Se guardó el registro privado de importación para uso interno. Aún no se generó link público ni guía FBP porque tiene 0 hitos públicos.</p>`,
+                confirmButtonText: tieneHitosIntl ? '🔗 Copiar Link del Cliente' : 'Entendido',
                 confirmButtonColor: '#0369a1',
-                showCancelButton: true,
+                showCancelButton: tieneHitosIntl,
                 cancelButtonText: 'Cerrar'
             }).then(res => {
-                if (res.isConfirmed && window.copiarTextoSeguro) window.copiarTextoSeguro(linkCliente);
+                if (tieneHitosIntl && res.isConfirmed && window.copiarTextoSeguro) window.copiarTextoSeguro(linkCliente);
             });
         }
     } catch (e) {

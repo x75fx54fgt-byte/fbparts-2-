@@ -577,7 +577,7 @@
         }
 
         function resolverCodigoFBPDesdeObjeto(obj, fallbackId = '') {
-            const direct = String(obj?.codigoGuiaPublica || '').trim().toUpperCase();
+            const direct = String(obj?.guiaInternaFBP || obj?.codigoGuiaPublica || '').trim().toUpperCase();
             if (/^FBP-\d{4,}$/.test(direct)) return direct;
             const numRaw = obj?.numeroPedido || obj?.correlativo || obj?.ordenId || obj?.numero || '';
             const nInt = parseInt(String(numRaw).replace(/\D+/g, ''), 10);
@@ -733,12 +733,20 @@
                 }
             } catch (e) {}
 
-            // Si tenemos el pedido en contexto, armar su ficha sanitizada al vuelo
+            // Si tenemos el pedido en contexto, armar su ficha sanitizada al vuelo solo si tiene seguimiento real activo
             if (pedidoContexto) {
                 const gItem = guiaItemPedido || (Array.isArray(pedidoContexto.guiasEnvio)
                     ? pedidoContexto.guiasEnvio.find(g => String(g.numero || '').trim().toUpperCase() === limpia.toUpperCase())
                     : null);
                 const esSoloEjecutivoVuelo = !gItem && !pedidoContexto.tracking && Boolean(pedidoContexto.progresoEjecutivo || pedidoContexto.tipoDespacho === 'ejecutivo');
+                const trackingValidoPed = Boolean(pedidoContexto.tracking && !['pendiente', 's/n', 'n/a', '-', '0', ''].includes(String(pedidoContexto.tracking).trim().toLowerCase()) && !esCourierInternacionalPrivado(pedidoContexto.agenciaEnvio || pedidoContexto.envio || ''));
+                const tieneRutaLocalVuelo = Boolean((pedidoContexto.progresoRutaLocal && (pedidoContexto.progresoRutaLocal.activa || Number(pedidoContexto.progresoRutaLocal.totalParadas || 0) >= 2)) || (Array.isArray(pedidoContexto.rutaPuntos) && pedidoContexto.rutaPuntos.length >= 2 && pedidoContexto.rutaId));
+                const intlPedCtx = Array.isArray(pedidoContexto.eventosInternacionales || pedidoContexto.tramoInternacionalEventos)
+                    ? (pedidoContexto.eventosInternacionales || pedidoContexto.tramoInternacionalEventos)
+                    : [];
+                if (!gItem && !trackingValidoPed && !esSoloEjecutivoVuelo && !tieneRutaLocalVuelo && intlPedCtx.length === 0) {
+                    return null;
+                }
                 const agRaw = esSoloEjecutivoVuelo ? 'Inversiones F&B Parts' : (gItem?.agencia || pedidoContexto.agenciaEnvio || pedidoContexto.envio || 'Encomienda');
                 const esPrivada = esSoloEjecutivoVuelo || esCourierInternacionalPrivado(agRaw) || (pedidoContexto.trackingInternacionalInterno && limpia === String(pedidoContexto.trackingInternacionalInterno).trim());
                 const agencia = esPrivada ? 'Inversiones F&B Parts' : agRaw;
@@ -862,7 +870,7 @@
                                     if (pedDoc.progresoRutaLocal && !docIntl.progresoRutaLocal) docIntl.progresoRutaLocal = pedDoc.progresoRutaLocal;
                                 }
                                 resultados = [fusionarTramoInternacionalEnDoc(docIntl, pedDoc)];
-                            } else if (pedDoc.progresoEjecutivo || (Array.isArray(pedDoc.eventosEjecutivos) && pedDoc.eventosEjecutivos.length > 0) || pedDoc.tipoDespacho === 'ejecutivo' || pedDoc.progresoRutaLocal || pedDoc.trackingMotorizado || pedDoc.codigoGuiaPublica) {
+                            } else if (pedDoc.progresoEjecutivo || (Array.isArray(pedDoc.eventosEjecutivos) && pedDoc.eventosEjecutivos.length > 0) || pedDoc.tipoDespacho === 'ejecutivo' || (pedDoc.progresoRutaLocal && (pedDoc.progresoRutaLocal.activa || Number(pedDoc.progresoRutaLocal.totalParadas || 0) >= 2)) || (Array.isArray(pedDoc.rutaPuntos) && pedDoc.rutaPuntos.length >= 2 && pedDoc.rutaId)) {
                                 // Pedido con traslado ejecutivo interurbano (sin revelar origen), ruta multi-parada local o código FBP aún sin guía de encomienda
                                 const codFBP = resolverCodigoFBPDesdeObjeto(pedDoc, pedidoIdParam);
                                 let docLocal = await obtenerDetalleGuiaIndividual(codFBP, pedDoc, null);
@@ -984,7 +992,7 @@
                             const t = String(p.tracking || '').toUpperCase().split(/[,;/]+/).map(s => s.trim());
                             const tm = String(p.trackingMotorizado || '').toUpperCase();
                             const id = String(p.id || '').toUpperCase();
-                            const cgp = String(p.codigoGuiaPublica || '').toUpperCase();
+                            const cgp = String(p.guiaInternaFBP || p.codigoGuiaPublica || '').toUpperCase();
                             const np = p.numeroPedido !== undefined && p.numeroPedido !== null ? parseInt(String(p.numeroPedido), 10) : null;
                             if (t.includes(codUp) || tm === codUp || id === codUp) return true;
                             if (cgp && (cgp === codUp || (codFBP && cgp === codFBP))) return true;
