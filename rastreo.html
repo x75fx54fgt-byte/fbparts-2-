@@ -339,6 +339,43 @@
                     </div>
                 </div>
 
+                <!-- Barra visual de 3 hitos: Traslado Logístico Central (Chofer Ejecutivo sin origen público) -->
+                <div id="box-progreso-ejecutivo" class="hidden mt-3 pt-3 border-t border-gray-100">
+                    <div class="flex items-center justify-between gap-2 mb-2 text-xs">
+                        <span class="font-bold text-[#385723] flex items-center gap-1.5">
+                            <i class="fas fa-van-shuttle"></i>
+                            <span>Progreso de Traslado Logístico Central</span>
+                        </span>
+                        <span id="txt-pct-ejecutivo" class="font-oswald font-bold text-[#385723] bg-[#eef3f0] px-2.5 py-0.5 rounded-full">0%</span>
+                    </div>
+                    <div class="w-full h-2.5 bg-gray-200 rounded-full overflow-hidden mb-3">
+                        <div id="barra-progreso-ejecutivo" class="h-full bg-[#385723] rounded-full transition-all duration-500" style="width: 0%;"></div>
+                    </div>
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px]">
+                        <div id="ej-hito-1" class="rounded-xl border border-gray-200 bg-gray-50 p-2.5 flex items-start gap-2 transition-all">
+                            <span class="ej-hito-dot w-5 h-5 rounded-full bg-gray-300 text-white flex items-center justify-center text-[10px] font-bold flex-shrink-0 mt-0.5">1</span>
+                            <div class="leading-snug">
+                                <div class="font-bold text-[#385723]">33%</div>
+                                <div class="text-gray-700 font-medium">Retirado en Depósito Principal</div>
+                            </div>
+                        </div>
+                        <div id="ej-hito-2" class="rounded-xl border border-gray-200 bg-gray-50 p-2.5 flex items-start gap-2 transition-all">
+                            <span class="ej-hito-dot w-5 h-5 rounded-full bg-gray-300 text-white flex items-center justify-center text-[10px] font-bold flex-shrink-0 mt-0.5">2</span>
+                            <div class="leading-snug">
+                                <div class="font-bold text-[#385723]">66%</div>
+                                <div class="text-gray-700 font-medium">En tránsito hacia Centro Logístico Caracas</div>
+                            </div>
+                        </div>
+                        <div id="ej-hito-3" class="rounded-xl border border-gray-200 bg-gray-50 p-2.5 flex items-start gap-2 transition-all">
+                            <span class="ej-hito-dot w-5 h-5 rounded-full bg-gray-300 text-white flex items-center justify-center text-[10px] font-bold flex-shrink-0 mt-0.5">3</span>
+                            <div class="leading-snug">
+                                <div class="font-bold text-[#385723]">100%</div>
+                                <div class="text-gray-700 font-medium">Recibido en Depósito F&amp;B Parts — Esperando para retiro y despacho</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
                 <!-- Barra de progreso de recolección / ruta local multi-parada -->
                 <div id="box-progreso-ruta-local" class="hidden mt-3 pt-3 border-t border-gray-100">
                     <div class="flex items-center justify-between gap-2 mb-1.5 text-xs">
@@ -536,6 +573,11 @@
                 .replace(/\b1Z[0-9A-Z]{10,20}\b/gi, '')
                 .replace(/\b[A-Z]{2}\d{9}[A-Z]{2}\b/gi, '');
 
+            if (contexto.ocultarOrigenEjecutivo || contexto.tramo === 'ejecutivo_interurbano') {
+                s = s
+                    .replace(/\b(valencia|barquisimeto|maracay|carabobo|lara|aragua)\b(\s*[→\->a]+\s*caracas)?/gi, 'Depósito Principal')
+                    .replace(/\[uso\s*interno\]/gi, '');
+            }
             if (contexto.trackingPrivado) {
                 const priv = String(contexto.trackingPrivado).trim();
                 if (priv.length >= 4) {
@@ -587,15 +629,27 @@
             const intlPed = Array.isArray(intlPedRaw)
                 ? intlPedRaw.map(ev => ({ ...ev, tramo: 'internacional' }))
                 : [];
-            if (intlPed.length === 0) return docData;
+            const ejPedRaw = pedidoContexto?.eventosEjecutivos;
+            const ejPed = Array.isArray(ejPedRaw)
+                ? ejPedRaw.map(ev => ({
+                    ...ev,
+                    tramo: 'ejecutivo_interurbano',
+                    origenEjecutivo: true,
+                    estatus: sanitizarTextoPublico(ev.estatus || '', { ocultarOrigenEjecutivo: true, tramo: 'ejecutivo_interurbano' }),
+                    ubicacion: sanitizarTextoPublico(ev.ubicacion || 'Depósito Principal', { ocultarOrigenEjecutivo: true, tramo: 'ejecutivo_interurbano' }),
+                    oficina: 'Inversiones F&B Parts'
+                }))
+                : [];
+
+            if (intlPed.length === 0 && ejPed.length === 0 && !pedidoContexto?.progresoEjecutivo) return docData;
 
             const baseMovs = Array.isArray(docData.historialMovimientos)
                 ? docData.historialMovimientos.map(ev => ({ ...ev, tramo: ev.tramo || 'nacional' }))
                 : [];
             const vistos = new Set(baseMovs.map(ev => `${ev.tramo}|${String(ev.fecha || '').toUpperCase()}|${String(ev.estatus || '').toUpperCase()}`));
             const combinados = [...baseMovs];
-            intlPed.forEach(ev => {
-                const k = `internacional|${String(ev.fecha || '').toUpperCase()}|${String(ev.estatus || '').toUpperCase()}`;
+            [...ejPed.reverse(), ...intlPed].forEach(ev => {
+                const k = `${ev.tramo}|${String(ev.fecha || '').toUpperCase()}|${String(ev.estatus || '').toUpperCase()}`;
                 if (!vistos.has(k)) {
                     vistos.add(k);
                     combinados.push(ev);
@@ -604,6 +658,7 @@
             return {
                 ...docData,
                 paisOrigenInternacional: docData.paisOrigenInternacional || pedidoContexto?.paisOrigenInternacional || '',
+                progresoEjecutivo: docData.progresoEjecutivo || pedidoContexto?.progresoEjecutivo || null,
                 historialMovimientos: combinados
             };
         }
@@ -624,6 +679,9 @@
                         if (pedidoContexto?.progresoRutaLocal && !fusionado.progresoRutaLocal) {
                             fusionado.progresoRutaLocal = pedidoContexto.progresoRutaLocal;
                         }
+                        if (pedidoContexto?.progresoEjecutivo && !fusionado.progresoEjecutivo) {
+                            fusionado.progresoEjecutivo = pedidoContexto.progresoEjecutivo;
+                        }
                         return fusionado;
                     }
                 }
@@ -634,10 +692,11 @@
                 const gItem = guiaItemPedido || (Array.isArray(pedidoContexto.guiasEnvio)
                     ? pedidoContexto.guiasEnvio.find(g => String(g.numero || '').trim().toUpperCase() === limpia.toUpperCase())
                     : null);
-                const agRaw = gItem?.agencia || pedidoContexto.agenciaEnvio || pedidoContexto.envio || 'Encomienda';
-                const esPrivada = esCourierInternacionalPrivado(agRaw) || (pedidoContexto.trackingInternacionalInterno && limpia === String(pedidoContexto.trackingInternacionalInterno).trim());
+                const esSoloEjecutivoVuelo = !gItem && !pedidoContexto.tracking && Boolean(pedidoContexto.progresoEjecutivo || pedidoContexto.tipoDespacho === 'ejecutivo');
+                const agRaw = esSoloEjecutivoVuelo ? 'Inversiones F&B Parts' : (gItem?.agencia || pedidoContexto.agenciaEnvio || pedidoContexto.envio || 'Encomienda');
+                const esPrivada = esSoloEjecutivoVuelo || esCourierInternacionalPrivado(agRaw) || (pedidoContexto.trackingInternacionalInterno && limpia === String(pedidoContexto.trackingInternacionalInterno).trim());
                 const agencia = esPrivada ? 'Inversiones F&B Parts' : agRaw;
-                const estadoRaw = gItem?.estadoRastreo || pedidoContexto.estado || 'EN_TRANSITO';
+                const estadoRaw = gItem?.estadoRastreo || (esSoloEjecutivoVuelo ? (pedidoContexto.etapaEjecutivo === 'recibido_fbparts' ? 'sucursal' : (pedidoContexto.etapaEjecutivo === 'asignado' || !pedidoContexto.etapaEjecutivo ? 'origen' : 'transito')) : pedidoContexto.estado) || 'EN_TRANSITO';
                 const docVuelo = {
                     codigoGuia: esPrivada ? resolverCodigoFBPDesdeObjeto(pedidoContexto, limpia) : limpia,
                     codigoGuiaPublica: resolverCodigoFBPDesdeObjeto(pedidoContexto, limpia),
@@ -648,11 +707,14 @@
                     courier: esPrivada ? 'INVERSIONES F&B PARTS' : detectarCourierTexto(agencia),
                     cliente: sanitizarNombreCliente(pedidoContexto.cliente),
                     estadoActual: mapearEstadoClave(estadoRaw),
-                    estadoTexto: sanitizarTextoPublico(gItem?.ultimoDetalleRastreo || (esPrivada ? 'En tránsito logístico internacional hacia Venezuela' : `Despacho registrado vía ${agencia}`), { trackingPrivado: pedidoContexto.trackingInternacionalInterno }),
+                    estadoTexto: sanitizarTextoPublico(gItem?.ultimoDetalleRastreo || (esSoloEjecutivoVuelo ? (pedidoContexto.progresoEjecutivo?.etiqueta || 'Traslado logístico asignado') : (esPrivada ? 'En tránsito logístico internacional hacia Venezuela' : `Despacho registrado vía ${agencia}`)), { trackingPrivado: pedidoContexto.trackingInternacionalInterno, ocultarOrigenEjecutivo: Boolean(pedidoContexto.progresoEjecutivo || pedidoContexto.tipoDespacho === 'ejecutivo') }),
                     fechaEmision: gItem?.fecha || pedidoContexto.fecha || new Date().toLocaleDateString('es-VE'),
                     fechaActualizacion: gItem?.ultimaRevision || pedidoContexto.fechaActualizacionGuia || new Date().toISOString(),
-                    ciudadDestino: gItem?.ciudad || (pedidoContexto.progresoRutaLocal ? (pedidoContexto.ciudadDestino || 'Venezuela') : (pedidoContexto.rutasMotorizado || 'Venezuela')),
+                    ciudadDestino: (pedidoContexto.progresoEjecutivo || pedidoContexto.tipoDespacho === 'ejecutivo')
+                        ? 'Venezuela'
+                        : (gItem?.ciudad || (pedidoContexto.progresoRutaLocal ? (pedidoContexto.ciudadDestino || 'Venezuela') : (pedidoContexto.rutasMotorizado || 'Venezuela'))),
                     progresoRutaLocal: pedidoContexto.progresoRutaLocal || null,
+                    progresoEjecutivo: pedidoContexto.progresoEjecutivo || null,
                     historialMovimientos: gItem?.historialMovimientos || []
                 };
                 return fusionarTramoInternacionalEnDoc(docVuelo, pedidoContexto);
@@ -752,52 +814,86 @@
                                     if (pedDoc.progresoRutaLocal && !docIntl.progresoRutaLocal) docIntl.progresoRutaLocal = pedDoc.progresoRutaLocal;
                                 }
                                 resultados = [fusionarTramoInternacionalEnDoc(docIntl, pedDoc)];
-                            } else if (pedDoc.progresoRutaLocal || pedDoc.trackingMotorizado || pedDoc.codigoGuiaPublica) {
-                                // Pedido con ruta multi-parada local o código FBP aún sin guía de encomienda
+                            } else if (pedDoc.progresoEjecutivo || (Array.isArray(pedDoc.eventosEjecutivos) && pedDoc.eventosEjecutivos.length > 0) || pedDoc.tipoDespacho === 'ejecutivo' || pedDoc.progresoRutaLocal || pedDoc.trackingMotorizado || pedDoc.codigoGuiaPublica) {
+                                // Pedido con traslado ejecutivo interurbano (sin revelar origen), ruta multi-parada local o código FBP aún sin guía de encomienda
                                 const codFBP = resolverCodigoFBPDesdeObjeto(pedDoc, pedidoIdParam);
                                 let docLocal = await obtenerDetalleGuiaIndividual(codFBP, pedDoc, null);
                                 if (!docLocal) docLocal = await obtenerDetalleGuiaIndividual(pedidoIdParam, pedDoc, null);
                                 if (!docLocal) {
-                                    const prog = pedDoc.progresoRutaLocal || { completadas: 0, totalParadas: Array.isArray(pedDoc.rutaPuntos) ? pedDoc.rutaPuntos.length : 1, porcentaje: 0, activa: true };
-                                    const pct = parseInt(prog.porcentaje || 0, 10) || 0;
-                                    const movsAnon = [];
-                                    const totalP = parseInt(prog.totalParadas || 1, 10) || 1;
-                                    const compP = parseInt(prog.completadas || 0, 10) || 0;
-                                    for (let k = compP; k >= 1; k--) {
-                                        const pctK = Math.round((k / totalP) * 100);
-                                        movsAnon.push({
-                                            paso: k,
-                                            tramo: 'nacional',
-                                            origenLocalRuta: true,
-                                            fecha: pedDoc.fechaRuta || pedDoc.fecha || '',
-                                            hora: '',
-                                            estatus: (k === totalP && pct === 100)
+                                    const esEjecutivoPed = Boolean(pedDoc.progresoEjecutivo || (Array.isArray(pedDoc.eventosEjecutivos) && pedDoc.eventosEjecutivos.length > 0) || pedDoc.tipoDespacho === 'ejecutivo');
+                                    if (esEjecutivoPed) {
+                                        const progEj = pedDoc.progresoEjecutivo || { etapa: 0, totalEtapas: 3, porcentaje: 0, etiqueta: 'Traslado logístico asignado' };
+                                        const evEj = Array.isArray(pedDoc.eventosEjecutivos)
+                                            ? pedDoc.eventosEjecutivos.map(ev => ({
+                                                ...ev,
+                                                tramo: 'ejecutivo_interurbano',
+                                                origenEjecutivo: true,
+                                                estatus: sanitizarTextoPublico(ev.estatus || '', { ocultarOrigenEjecutivo: true, tramo: 'ejecutivo_interurbano' }),
+                                                ubicacion: sanitizarTextoPublico(ev.ubicacion || 'Depósito Principal', { ocultarOrigenEjecutivo: true, tramo: 'ejecutivo_interurbano' }),
+                                                oficina: 'Inversiones F&B Parts'
+                                            })).reverse()
+                                            : [];
+                                        const etNum = parseInt(progEj.etapa || 0, 10) || 0;
+                                        docLocal = {
+                                            codigoGuia: codFBP,
+                                            codigoGuiaPublica: codFBP,
+                                            numeroPedido: pedDoc.numeroPedido || null,
+                                            ordenId: pedDoc.numeroPedido || pedidoIdParam,
+                                            pedidoId: pedidoIdParam,
+                                            _trackingPrivado: pedDoc.trackingInternacionalInterno || '',
+                                            agencia: 'Inversiones F&B Parts',
+                                            courier: 'INVERSIONES F&B PARTS',
+                                            cliente: sanitizarNombreCliente(pedDoc.cliente),
+                                            estadoActual: etNum >= 3 ? 'en_sucursal' : (etNum >= 1 ? 'en_transito' : 'en_origen'),
+                                            estadoTexto: progEj.etiqueta || 'Traslado logístico en curso',
+                                            fechaEmision: pedDoc.fecha || new Date().toLocaleDateString('es-VE'),
+                                            fechaActualizacion: new Date().toISOString(),
+                                            ciudadDestino: 'Venezuela',
+                                            progresoEjecutivo: progEj,
+                                            historialMovimientos: evEj
+                                        };
+                                    } else {
+                                        const prog = pedDoc.progresoRutaLocal || { completadas: 0, totalParadas: Array.isArray(pedDoc.rutaPuntos) ? pedDoc.rutaPuntos.length : 1, porcentaje: 0, activa: true };
+                                        const pct = parseInt(prog.porcentaje || 0, 10) || 0;
+                                        const movsAnon = [];
+                                        const totalP = parseInt(prog.totalParadas || 1, 10) || 1;
+                                        const compP = parseInt(prog.completadas || 0, 10) || 0;
+                                        for (let k = compP; k >= 1; k--) {
+                                            const pctK = Math.round((k / totalP) * 100);
+                                            movsAnon.push({
+                                                paso: k,
+                                                tramo: 'nacional',
+                                                origenLocalRuta: true,
+                                                fecha: pedDoc.fechaRuta || pedDoc.fecha || '',
+                                                hora: '',
+                                                estatus: (k === totalP && pct === 100)
+                                                    ? 'Entrega final / Despacho en encomienda completado (100%)'
+                                                    : `Recolección logística en curso — Parada ${k} de ${totalP} (${pctK}%)`,
+                                                ubicacion: (k === totalP && pct === 100) ? (pedDoc.ciudadDestino || 'Venezuela') : 'Centro Logístico / Ruta Caracas',
+                                                oficina: 'Inversiones F&B Parts'
+                                            });
+                                        }
+                                        docLocal = {
+                                            codigoGuia: codFBP,
+                                            codigoGuiaPublica: codFBP,
+                                            numeroPedido: pedDoc.numeroPedido || null,
+                                            ordenId: pedDoc.numeroPedido || pedidoIdParam,
+                                            pedidoId: pedidoIdParam,
+                                            _trackingPrivado: pedDoc.trackingInternacionalInterno || '',
+                                            agencia: 'Inversiones F&B Parts',
+                                            courier: 'INVERSIONES F&B PARTS',
+                                            cliente: sanitizarNombreCliente(pedDoc.cliente),
+                                            estadoActual: pct === 100 ? 'entregado' : (compP > 0 ? 'en_transito' : 'en_origen'),
+                                            estadoTexto: pct === 100
                                                 ? 'Entrega final / Despacho en encomienda completado (100%)'
-                                                : `Recolección logística en curso — Parada ${k} de ${totalP} (${pctK}%)`,
-                                            ubicacion: (k === totalP && pct === 100) ? (pedDoc.ciudadDestino || 'Venezuela') : 'Centro Logístico / Ruta Caracas',
-                                            oficina: 'Inversiones F&B Parts'
-                                        });
+                                                : (compP > 0 ? `Recolección logística en curso — ${compP} de ${totalP} etapas completadas (${pct}%)` : 'Despacho programado en ruta logística'),
+                                            fechaEmision: pedDoc.fecha || new Date().toLocaleDateString('es-VE'),
+                                            fechaActualizacion: new Date().toISOString(),
+                                            ciudadDestino: pedDoc.ciudadDestino || 'Venezuela',
+                                            progresoRutaLocal: prog,
+                                            historialMovimientos: movsAnon
+                                        };
                                     }
-                                    docLocal = {
-                                        codigoGuia: codFBP,
-                                        codigoGuiaPublica: codFBP,
-                                        numeroPedido: pedDoc.numeroPedido || null,
-                                        ordenId: pedDoc.numeroPedido || pedidoIdParam,
-                                        pedidoId: pedidoIdParam,
-                                        _trackingPrivado: pedDoc.trackingInternacionalInterno || '',
-                                        agencia: 'Inversiones F&B Parts',
-                                        courier: 'INVERSIONES F&B PARTS',
-                                        cliente: sanitizarNombreCliente(pedDoc.cliente),
-                                        estadoActual: pct === 100 ? 'entregado' : (compP > 0 ? 'en_transito' : 'en_origen'),
-                                        estadoTexto: pct === 100
-                                            ? 'Entrega final / Despacho en encomienda completado (100%)'
-                                            : (compP > 0 ? `Recolección logística en curso — ${compP} de ${totalP} etapas completadas (${pct}%)` : 'Despacho programado en ruta logística'),
-                                        fechaEmision: pedDoc.fecha || new Date().toLocaleDateString('es-VE'),
-                                        fechaActualizacion: new Date().toISOString(),
-                                        ciudadDestino: pedDoc.ciudadDestino || 'Venezuela',
-                                        progresoRutaLocal: prog,
-                                        historialMovimientos: movsAnon
-                                    };
                                 }
                                 resultados = [fusionarTramoInternacionalEnDoc(docLocal, pedDoc)];
                             }
@@ -852,7 +948,7 @@
                         if (codFBP) {
                             const porFBP = await obtenerDetalleGuiaIndividual(codFBP, pedMatch);
                             if (porFBP) return porFBP;
-                            if (pedMatch && Array.isArray(pedMatch.eventosInternacionales || pedMatch.tramoInternacionalEventos) && (pedMatch.eventosInternacionales || pedMatch.tramoInternacionalEventos).length > 0) {
+                            if (pedMatch && ((Array.isArray(pedMatch.eventosInternacionales || pedMatch.tramoInternacionalEventos) && (pedMatch.eventosInternacionales || pedMatch.tramoInternacionalEventos).length > 0) || pedMatch.progresoEjecutivo || (Array.isArray(pedMatch.eventosEjecutivos) && pedMatch.eventosEjecutivos.length > 0))) {
                                 const porIdPed = await obtenerDetalleGuiaIndividual(pedMatch.id, pedMatch);
                                 if (porIdPed) return porIdPed;
                             }
@@ -964,7 +1060,11 @@
                     ubicLimpia = matchFechaEnUbic[2].trim();
                 }
 
-                const tramoItem = ev.tramo === 'internacional' ? 'internacional' : (ev.tramo === 'nacional' ? 'nacional' : '');
+                const tramoItem = ev.tramo === 'internacional'
+                    ? 'internacional'
+                    : (ev.tramo === 'ejecutivo_interurbano' || ev.origenEjecutivo
+                        ? 'ejecutivo_interurbano'
+                        : (ev.tramo === 'nacional' ? 'nacional' : ''));
                 const claveUnica = `${tramoItem}|${estatusLimpio.toUpperCase()}|${fechaLimpia.toUpperCase()}|${ubicLimpia.toUpperCase()}`;
                 if (!vistos.has(claveUnica)) {
                     vistos.add(claveUnica);
@@ -980,11 +1080,12 @@
                 }
             });
 
-            // Garantizar orden cronológico más reciente arriba (y nacional encima de internacional cuando hay mezcla)
+            // Garantizar orden cronológico más reciente arriba (nacional > ejecutivo > internacional en empates)
             if (lista.length > 1) {
+                const pesoTramo = (t) => t === 'internacional' ? 0 : (t === 'ejecutivo_interurbano' ? 1 : 2);
                 lista.sort((a, b) => {
-                    const pesoA = a.tramo === 'internacional' ? 0 : 1;
-                    const pesoB = b.tramo === 'internacional' ? 0 : 1;
+                    const pesoA = pesoTramo(a.tramo);
+                    const pesoB = pesoTramo(b.tramo);
                     if (a._tsSort !== null && b._tsSort !== null) {
                         if (b._tsSort !== a._tsSort) return b._tsSort - a._tsSort;
                     }
@@ -1022,8 +1123,8 @@
                 const normUltimo = normalizarTextoRastreo(`${ultimoEvento.estatus || ''} ${ultimoEvento.ubicacion || ''} ${ultimoEvento.oficina || ''}`);
 
                 const esEntregadoHist = /\b(entregad[oa]|retirad[oa]\s+por\s+(el\s+)?cliente|entrega\s+efectiva|entrega\s+efectuada)\b/.test(normUltimo);
-                const esSucursalHist = /(tienda\s+destino|recepcion\s+en\s+tienda|oficina\s+destino|sucursal\s+destino|disponible\s+para(\s+el)?\s+retiro|listo\s+para(\s+el)?\s+retiro|en\s+taquilla|en\s+sucursal|por\s+retirar)/.test(normUltimo);
-                const esTransitoHist = /\b(en\s+transito|en\s+camino|en\s+ruta|despachad[oa]\s+a|despachad[oa]\s+hacia|salida\s+de\s+origen|traslado\s+entre)\b/.test(normUltimo);
+                const esSucursalHist = /(tienda\s+destino|recepcion\s+en\s+tienda|oficina\s+destino|sucursal\s+destino|disponible\s+para(\s+el)?\s+retiro|listo\s+para(\s+el)?\s+retiro|en\s+taquilla|en\s+sucursal|por\s+retirar|recibido\s+en\s+deposito\s+f&b\s+parts|esperando\s+para\s+retiro)/.test(normUltimo);
+                const esTransitoHist = /\b(en\s+transito|en\s+camino|en\s+ruta|despachad[oa]\s+a|despachad[oa]\s+hacia|salida\s+de\s+origen|traslado\s+entre|retirado\s+en\s+deposito\s+principal)\b/.test(normUltimo);
                 const esOrigenHist = /\b(recibido\s+en\s+oficina|recibido\s+en\s+agencia|admitido\s+en\s+agencia|recepcion\s+en\s+tienda\s+origen|recepcion\s+de\s+envio|guia\s+creada|en\s+tienda\s+origen|en\s+origen)\b/.test(normUltimo);
 
                 if (estadoInicial !== 'entregado') {
@@ -1105,10 +1206,14 @@
                 return { visible: false };
             }
 
-            // REGLA 1.2 — Recolección local multi-parada en curso: mantener oculto el mapa hasta llegar a encomienda nacional o entregarse
+            // REGLA 1.2 — Recolección local o Tramo Ejecutivo Central: mantener oculto el mapa durante el traslado hasta encomienda nacional
             const progLocal = data?.progresoRutaLocal;
             const enRecoleccionLocalActiva = !!(progLocal && Number(progLocal.totalParadas) > 1 && Number(progLocal.completadas) < Number(progLocal.totalParadas));
+            const tieneProgresoEj = !!(data?.progresoEjecutivo && Number(data.progresoEjecutivo.totalEtapas || 0) >= 1);
             const esEncomiendaNacionalSede = /(zoom|tealca|mrw|liberty|handling|intercargo|rlu)/.test(normEnvio);
+            if (ultimoEvento?.tramo === 'ejecutivo_interurbano' || (tieneProgresoEj && !esEncomiendaNacionalSede)) {
+                return { visible: false };
+            }
             if (enRecoleccionLocalActiva && !(estadoFinal === 'en_sucursal' && esEncomiendaNacionalSede)) {
                 return { visible: false };
             }
@@ -1361,7 +1466,8 @@
             document.getElementById('seccion-resultado').classList.remove('hidden');
 
             const esSoloIntl = esDocSoloInternacional(data);
-            const ctxSan = { trackingPrivado: data._trackingPrivado || '' };
+            const tieneMovEjecutivo = Boolean(data?.progresoEjecutivo || (Array.isArray(data?.historialMovimientos) && data.historialMovimientos.some(m => m && (m.tramo === 'ejecutivo_interurbano' || m.origenEjecutivo))));
+            const ctxSan = { trackingPrivado: data._trackingPrivado || '', ocultarOrigenEjecutivo: tieneMovEjecutivo };
 
             let guia = String(data.codigoGuia || 'S/N').trim();
             if (esSoloIntl && !/^FBP-\d{4,}$/i.test(guia)) {
@@ -1468,6 +1574,36 @@
             document.getElementById('txt-porcentaje-progreso').innerText = pctProgreso;
             document.getElementById('barra-progreso-fill').style.width = pctFill;
 
+            // Barra visual de 3 hitos: Traslado Logístico Central (Chofer Ejecutivo sin origen público)
+            const boxProgEj = document.getElementById('box-progreso-ejecutivo');
+            const txtPctEj = document.getElementById('txt-pct-ejecutivo');
+            const barProgEj = document.getElementById('barra-progreso-ejecutivo');
+            const progEj = data?.progresoEjecutivo;
+            const etapaEjNum = parseInt(progEj?.etapa || 0, 10) || 0;
+            if (boxProgEj && progEj && Number(progEj.totalEtapas || 3) >= 1) {
+                const pctEj = etapaEjNum >= 3 ? 100 : (etapaEjNum === 2 ? 66 : (etapaEjNum === 1 ? 33 : (parseInt(progEj.porcentaje || 0, 10) || 0)));
+                if (txtPctEj) txtPctEj.innerText = `${pctEj}%`;
+                if (barProgEj) barProgEj.style.width = `${pctEj}%`;
+                [1, 2, 3].forEach(n => {
+                    const cardH = document.getElementById(`ej-hito-${n}`);
+                    if (!cardH) return;
+                    const dot = cardH.querySelector('.ej-hito-dot');
+                    const cumplido = etapaEjNum >= n;
+                    cardH.className = cumplido
+                        ? 'rounded-xl border-2 border-[#385723] bg-[#eef3f0] p-2.5 flex items-start gap-2 transition-all'
+                        : 'rounded-xl border border-gray-200 bg-gray-50 p-2.5 flex items-start gap-2 transition-all opacity-75';
+                    if (dot) {
+                        dot.className = cumplido
+                            ? 'ej-hito-dot w-5 h-5 rounded-full bg-[#385723] text-white flex items-center justify-center text-[10px] font-bold flex-shrink-0 mt-0.5'
+                            : 'ej-hito-dot w-5 h-5 rounded-full bg-gray-300 text-white flex items-center justify-center text-[10px] font-bold flex-shrink-0 mt-0.5';
+                        dot.innerHTML = cumplido ? '<i class="fas fa-check"></i>' : String(n);
+                    }
+                });
+                boxProgEj.classList.remove('hidden');
+            } else if (boxProgEj) {
+                boxProgEj.classList.add('hidden');
+            }
+
             // Barra de progreso local multi-parada (anonimizada)
             const boxProgLocal = document.getElementById('box-progreso-ruta-local');
             const txtProgLocal = document.getElementById('txt-progreso-ruta-local');
@@ -1520,7 +1656,8 @@
             lista.forEach((item, index) => {
                 const esMasReciente = (index === 0);
                 const esIntl = item.tramo === 'internacional';
-                const esNac = item.tramo === 'nacional' || (hayMezclaTramos && !esIntl);
+                const esEj = item.tramo === 'ejecutivo_interurbano' || item.origenEjecutivo;
+                const esNac = (item.tramo === 'nacional' || (hayMezclaTramos && !esIntl)) && !esEj;
 
                 let iconClass = 'fa-truck';
                 let iconBg = 'bg-blue-100 text-blue-700';
@@ -1529,6 +1666,17 @@
                 if (esIntl && !(estLower.includes('caracas') && estLower.includes('centro logistico'))) {
                     iconClass = 'fa-plane';
                     iconBg = 'bg-sky-100 text-sky-700';
+                } else if (esEj) {
+                    if (estLower.includes('recibido en deposito') || estLower.includes('recibido en depósito')) {
+                        iconClass = 'fa-warehouse';
+                        iconBg = 'bg-emerald-100 text-emerald-700';
+                    } else if (estLower.includes('transito') || estLower.includes('tránsito')) {
+                        iconClass = 'fa-van-shuttle';
+                        iconBg = 'bg-indigo-100 text-indigo-700';
+                    } else {
+                        iconClass = 'fa-box-open';
+                        iconBg = 'bg-indigo-100 text-indigo-700';
+                    }
                 } else if (estLower.includes('entregad') || estLower.includes('recibid') || estLower.includes('recepci')) {
                     iconClass = 'fa-check-circle';
                     iconBg = 'bg-emerald-100 text-emerald-700';
@@ -1542,23 +1690,29 @@
 
                 const badgeTramo = esIntl
                     ? `<span class="bg-sky-100 text-sky-800 border border-sky-200 text-[10px] font-bold px-2 py-0.5 rounded-full">✈️ Importación Internacional</span>`
-                    : (esNac
-                        ? `<span class="bg-emerald-100 text-emerald-800 border border-emerald-200 text-[10px] font-bold px-2 py-0.5 rounded-full">🚚 Envío Nacional</span>`
-                        : '');
+                    : (esEj
+                        ? `<span class="bg-indigo-100 text-indigo-800 border border-indigo-200 text-[10px] font-bold px-2 py-0.5 rounded-full">🚐 Traslado Logístico Central</span>`
+                        : (esNac
+                            ? `<span class="bg-emerald-100 text-emerald-800 border border-emerald-200 text-[10px] font-bold px-2 py-0.5 rounded-full">🚚 Envío Nacional</span>`
+                            : ''));
 
                 const badgeReciente = esMasReciente
                     ? `<span class="bg-[#385723] text-white text-[10px] font-oswald font-bold px-2 py-0.5 rounded-full uppercase tracking-wider shadow-xs">🌟 Última Actualización</span>`
                     : '';
 
-                const ctxSan = { trackingPrivado: dataDoc?._trackingPrivado || '' };
-                const cardBorder = esMasReciente ? 'border-[#385723] shadow-sm bg-white' : (esIntl ? 'border-sky-200/80 bg-sky-50/30' : 'border-gray-200 bg-gray-50/70');
+                const ctxSan = {
+                    trackingPrivado: dataDoc?._trackingPrivado || '',
+                    ocultarOrigenEjecutivo: Boolean(esEj || dataDoc?.progresoEjecutivo),
+                    tramo: item.tramo || ''
+                };
+                const cardBorder = esMasReciente ? 'border-[#385723] shadow-sm bg-white' : (esIntl ? 'border-sky-200/80 bg-sky-50/30' : (esEj ? 'border-indigo-200/80 bg-indigo-50/30' : 'border-gray-200 bg-gray-50/70'));
                 const fechaHoraStr = [item.fecha, item.hora].filter(Boolean).join(' • ') || 'Fecha registrada';
                 const agenciaItemRaw = esIntl
                     ? 'Logística Internacional F&B Parts'
-                    : (item.oficina || dataDoc?.agencia || dataDoc?.courier || 'Red Logística Nacional');
+                    : (esEj ? 'Inversiones F&B Parts' : (item.oficina || dataDoc?.agencia || dataDoc?.courier || 'Red Logística Nacional'));
                 const agenciaItem = esIntl
                     ? 'Logística Internacional F&B Parts'
-                    : (sanitizarTextoPublico(agenciaItemRaw, { ...ctxSan, esAgencia: true }) || 'Red Logística Nacional');
+                    : (esEj ? 'Inversiones F&B Parts' : (sanitizarTextoPublico(agenciaItemRaw, { ...ctxSan, esAgencia: true }) || 'Red Logística Nacional'));
                 const estatusItemLimpio = sanitizarTextoPublico(item.estatus || '', ctxSan) || 'Movimiento logístico registrado';
                 const ubicacionLimpia = sanitizarTextoPublico(item.ubicacion || '', ctxSan);
                 const ubicacionStr = [ubicacionLimpia, agenciaItem].filter((v, idx, arr) => v && arr.indexOf(v) === idx).join(' — ');

@@ -2330,11 +2330,13 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
                 if (document.getElementById('ped-parada-extra')) document.getElementById('ped-parada-extra').checked = false;
                 if (document.getElementById('ped-cobrar-efectivo')) document.getElementById('ped-cobrar-efectivo').checked = false;
                 if (document.getElementById('ped-pagar-flete')) document.getElementById('ped-pagar-flete').checked = false;
+                if (window.aplicarEstadoPanelEjecutivo) window.aplicarEstadoPanelEjecutivo('ped', false);
                 if (window.toggleOpcionesCobroFleteForm) window.toggleOpcionesCobroFleteForm('ped');
             } else {
                 zonaMot.style.display = 'block';
                 const inTar = document.getElementById('ped-tarifa-mot');
                 if (inTar && (!inTar.value || parseFloat(inTar.value) === 0)) inTar.value = '6.00';
+                if (window.alCambiarMotorizadoForm) window.alCambiarMotorizadoForm('ped');
                 if (window.sincronizarBotonesTarifaDinamica) window.sincronizarBotonesTarifaDinamica('ped');
             }
         };
@@ -2363,9 +2365,16 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
             const motorizadoVal = SecuritySanitizer.cleanText(document.getElementById('ped-motorizado').value, 50);
             const tarifaVal = SecuritySanitizer.sanitizeAmount(document.getElementById('ped-tarifa-mot').value);
             const motObj = window.obtenerMotorizadoPorNombre ? window.obtenerMotorizadoPorNombre(motorizadoVal) : null;
+            const esEjecutivoPed = !!(motorizadoVal && (document.getElementById('ped-moneda-tarifa')?.value === 'EUR' || (window.esChoferEjecutivoObj && window.esChoferEjecutivoObj(motObj))));
+            const monedaTarifaPed = esEjecutivoPed ? 'EUR' : 'USD';
+            const rutaInterurbanaPed = esEjecutivoPed ? SecuritySanitizer.cleanText(document.getElementById('ped-ruta-interurbana')?.value || 'Valencia → Caracas', 80) : '';
+            const cantPaqPed = esEjecutivoPed ? Math.max(1, parseInt(document.getElementById('ped-paquetes-eur')?.value || '1', 10) || 1) : 1;
+            const tarifaFinalPed = esEjecutivoPed && tarifaVal <= 0 ? (cantPaqPed * 25) : tarifaVal;
             const elZonaPed = document.getElementById('ped-zona-tarifa');
             const zonaIdPed = elZonaPed ? elZonaPed.value : '';
-            const zonaNomPed = (elZonaPed && elZonaPed.selectedIndex > 0) ? elZonaPed.options[elZonaPed.selectedIndex].text.replace(/\s*\(\$.*?\)\s*$/, '').trim() : '';
+            const zonaNomPed = esEjecutivoPed
+                ? `${rutaInterurbanaPed} (${cantPaqPed} paq)`
+                : ((elZonaPed && elZonaPed.selectedIndex > 0) ? elZonaPed.options[elZonaPed.selectedIndex].text.replace(/\s*\(\$.*?\)\s*$/, '').trim() : '');
             const cobrarEfectivoPed = !!document.getElementById('ped-cobrar-efectivo')?.checked;
             const montoCobrarPed = cobrarEfectivoPed ? SecuritySanitizer.sanitizeAmount(document.getElementById('ped-monto-cobrar')?.value) : 0;
             const pagarFletePed = !!document.getElementById('ped-pagar-flete')?.checked;
@@ -2380,7 +2389,7 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
             if (!envioVal.includes('Retiro') && motorizadoVal !== '' && trackingMotVal === '') {
                 const aleatorio = Math.floor(1000 + Math.random() * 9000);
                 const letMot = motorizadoVal.substring(0,1).toUpperCase();
-                trackingMotVal = `MOT${letMot}-${aleatorio}`;
+                trackingMotVal = `${esEjecutivoPed ? 'EJE' : 'MOT'}${letMot}-${aleatorio}`;
             }
 
             const sigNum = window.obtenerSiguienteNumeroPedidoGlobal ? await window.obtenerSiguienteNumeroPedidoGlobal() : 1;
@@ -2401,9 +2410,18 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
                 motorizadoId: motObj ? motObj.id : '',
                 zonaTarifaId: zonaIdPed,
                 zonaNombre: zonaNomPed,
-                tarifaMotorizado: tarifaVal,
+                monedaTarifa: monedaTarifaPed,
+                tarifaMotorizado: tarifaFinalPed,
+                tarifaMotorizadoUSD: monedaTarifaPed === 'USD' ? tarifaFinalPed : 0,
+                tarifaMotorizadoEUR: monedaTarifaPed === 'EUR' ? tarifaFinalPed : 0,
+                cantidadPaquetes: cantPaqPed,
+                rutaInterurbana: rutaInterurbanaPed,
+                tipoDespacho: esEjecutivoPed ? 'ejecutivo' : '',
+                etapaEjecutivo: esEjecutivoPed ? 'asignado' : '',
+                ejecutivoEstatus: esEjecutivoPed ? 'En Ruta' : '',
+                ejecutivoLiquidado: false,
                 pagoMotorizadoEstatus: motorizadoVal ? 'Pendiente' : '',
-                estatusMotorizado: motorizadoVal ? 'Asignado' : '',
+                estatusMotorizado: motorizadoVal ? (esEjecutivoPed ? 'En Ruta' : 'Asignado') : '',
                 cobrarEfectivoCliente: cobrarEfectivoPed,
                 montoCobrarCliente: montoCobrarPed,
                 pagarFleteOrigen: pagarFletePed,
@@ -2414,7 +2432,10 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
             };
 
             try {
-                await addDoc(collection(db, "pedidos"), nuevoPedido);
+                const docPedRef = await addDoc(collection(db, "pedidos"), nuevoPedido);
+                if (esEjecutivoPed && window.sincronizarDespachoEjecutivoEnRutas) {
+                    await window.sincronizarDespachoEjecutivoEnRutas(docPedRef.id, nuevoPedido);
+                }
                 alert("¡Pedido registrado exitosamente!");
                 e.target.reset();
                 document.getElementById('pedidos-items-container').innerHTML = '';
@@ -3198,10 +3219,31 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
                         }
                     }
 
-                    // Botón de acción de Guía (WhatsApp si ya tiene / Asignar si no tiene)
+                    // Botón de acción de Guía + Estado Chofer Ejecutivo Interurbano (€)
+                    const motObjPedRow = window.obtenerMotorizadoPorNombre && ped.motorizado ? window.obtenerMotorizadoPorNombre(ped.motorizado) : null;
+                    const esEjecutivoPedRow = ped.tipoDespacho === 'ejecutivo' || Boolean(ped.etapaEjecutivo) || ped.monedaTarifa === 'EUR' || Boolean(ped.rutaInterurbana) || Boolean(window.esChoferEjecutivoObj && window.esChoferEjecutivoObj(motObjPedRow));
+                    let ejecutivoPedHtml = '';
+                    if (esEjecutivoPedRow) {
+                        const etapaEjPed = ped.etapaEjecutivo || 'asignado';
+                        const tarEjEur = parseFloat(ped.tarifaMotorizadoEUR || ped.tarifaMotorizado || 25) || 25;
+                        const paqEj = parseInt(ped.cantidadPaquetes || 1, 10) || 1;
+                        const rInterHtml = ped.rutaInterurbana ? `<span style="font-size:10px; color:#4338ca; background:#eef2ff; padding:1px 5px; border-radius:4px; font-weight:700; display:inline-block; margin-left:3px;">${SecuritySanitizer.escapeHtml(ped.rutaInterurbana)}</span>` : '';
+                        const botonesEtapa = window.renderizarBotonesEtapasEjecutivo
+                            ? window.renderizarBotonesEtapasEjecutivo(docId, ped.rutaEjecutivaId || ped.rutaId || '', etapaEjPed, true)
+                            : '';
+                        ejecutivoPedHtml = `
+                            <div style="margin-top:5px; padding:6px; background:#f5f3ff; border:1px solid #c7d2fe; border-radius:6px;">
+                                <div style="font-size:10.5px; font-weight:800; color:#3730a3; margin-bottom:4px;">
+                                    🚐 Ejecutivo (€${tarEjEur.toFixed(2)} • ${paqEj} paq)${rInterHtml}
+                                </div>
+                                ${botonesEtapa}
+                            </div>
+                        `;
+                    }
+
                     let btnGuiaAccion = '';
                     const esRetiroLocal = ped.envio && ped.envio.toLowerCase().includes('retiro');
-                    const tieneSoloIntl = !tieneGuiaAsignada && (evIntlPed.length > 0 || Boolean(ped.trackingInternacionalInterno) || Boolean(ped.codigoGuiaPublica));
+                    const tieneSoloIntl = !tieneGuiaAsignada && (evIntlPed.length > 0 || Boolean(ped.trackingInternacionalInterno) || Boolean(ped.codigoGuiaPublica) || esEjecutivoPedRow);
                     if (tieneGuiaAsignada) {
                         btnGuiaAccion = `
                             <button type="button" onclick="window.copiarMensajeGuiaPedido('${docId}')" style="background:#25D366; color:white; border:none; padding:8px 12px; border-radius:4px; cursor:pointer;" title="📲 Copiar Mensaje de Guía para WhatsApp"><i class="fab fa-whatsapp"></i></button>
@@ -3209,7 +3251,7 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
                         `;
                     } else if (tieneSoloIntl) {
                         btnGuiaAccion = `
-                            <button type="button" onclick="window.copiarMensajeGuiaPedido('${docId}')" style="background:#25D366; color:white; border:none; padding:8px 10px; border-radius:4px; cursor:pointer;" title="📲 Copiar Mensaje con Link Público de Importación"><i class="fab fa-whatsapp"></i></button>
+                            <button type="button" onclick="window.copiarMensajeGuiaPedido('${docId}')" style="background:#25D366; color:white; border:none; padding:8px 10px; border-radius:4px; cursor:pointer;" title="📲 Copiar Mensaje con Link Público"><i class="fab fa-whatsapp"></i></button>
                             <button type="button" onclick="window.copiarLinkRastreoPedido('${docId}', this)" style="background:#0369a1; color:white; border:none; padding:8px 10px; border-radius:4px; cursor:pointer;" title="🔗 Copiar Link Público Único (?pedido=)"><i class="fas fa-link"></i></button>
                             <button type="button" onclick="window.abrirAsignadorGuiaParaPedido('${docId}')" style="background:#d97706; color:white; border:none; padding:8px 10px; border-radius:4px; cursor:pointer;" title="📦 Gestionar Importación / Asignar Guía Nacional"><i class="fas fa-barcode"></i></button>
                         `;
@@ -3249,6 +3291,7 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
                                 <span class="badge-shipping">${ped.envio}</span><br>
                                 ${trackingHtml}
                                 <span class="${badgeClass}" style="margin-top:4px; display:inline-block;">${ped.estado || 'Pendiente'}</span>
+                                ${ejecutivoPedHtml}
                             </td>
                             <td style="display: flex; gap: 5px; justify-content: center; align-items: center; flex-wrap:wrap;">
                                 ${btnGuiaAccion}
@@ -5475,7 +5518,18 @@ REGLAS CRÍTICAS:
             document.getElementById('edit-pedido-estado').value = ped.estado || 'Pendiente';
             
             document.getElementById('edit-pedido-motorizado').value = ped.motorizado || '';
-            document.getElementById('edit-pedido-tarifa').value = (ped.tarifaMotorizado && parseFloat(ped.tarifaMotorizado) > 0) ? parseFloat(ped.tarifaMotorizado).toFixed(2) : '6.00';
+            const motObjEditOpen = window.obtenerMotorizadoPorNombre && ped.motorizado ? window.obtenerMotorizadoPorNombre(ped.motorizado) : null;
+            const esEjEditOpen = !!(ped.monedaTarifa === 'EUR' || ped.tipoDespacho === 'ejecutivo' || (window.esChoferEjecutivoObj && window.esChoferEjecutivoObj(motObjEditOpen)));
+            if (document.getElementById('edit-moneda-tarifa')) document.getElementById('edit-moneda-tarifa').value = esEjEditOpen ? 'EUR' : 'USD';
+            if (document.getElementById('edit-ruta-interurbana') && ped.rutaInterurbana) document.getElementById('edit-ruta-interurbana').value = ped.rutaInterurbana;
+            if (document.getElementById('edit-paquetes-eur')) document.getElementById('edit-paquetes-eur').value = String(ped.cantidadPaquetes || 1);
+            if (document.getElementById('edit-tarifa-unit-eur')) {
+                const paqEd = Math.max(1, parseInt(ped.cantidadPaquetes || 1, 10) || 1);
+                const tarTotEd = parseFloat(ped.tarifaMotorizadoEUR || ped.tarifaMotorizado || 25) || 25;
+                document.getElementById('edit-tarifa-unit-eur').value = esEjEditOpen ? (tarTotEd / paqEd).toFixed(2) : '25.00';
+            }
+            if (window.aplicarEstadoPanelEjecutivo) window.aplicarEstadoPanelEjecutivo('edit', esEjEditOpen, { preservarTarifa: true });
+            document.getElementById('edit-pedido-tarifa').value = (ped.tarifaMotorizado && parseFloat(ped.tarifaMotorizado) > 0) ? parseFloat(ped.tarifaMotorizado).toFixed(2) : (esEjEditOpen ? '25.00' : '6.00');
             if (window.sincronizarBotonesTarifaDinamica) window.sincronizarBotonesTarifaDinamica('edit');
             document.getElementById('edit-pedido-ruta').value = ped.rutasMotorizado || '';
             if (document.getElementById('edit-pedido-zona-tarifa')) document.getElementById('edit-pedido-zona-tarifa').value = ped.zonaTarifaId || '';
@@ -13316,7 +13370,18 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
             
             // Cargar datos del motorizado si existen
             document.getElementById('edit-pedido-motorizado').value = ped.motorizado || '';
-            document.getElementById('edit-pedido-tarifa').value = (ped.tarifaMotorizado && parseFloat(ped.tarifaMotorizado) > 0) ? parseFloat(ped.tarifaMotorizado).toFixed(2) : '6.00';
+            const motObjEditOpen = window.obtenerMotorizadoPorNombre && ped.motorizado ? window.obtenerMotorizadoPorNombre(ped.motorizado) : null;
+            const esEjEditOpen = !!(ped.monedaTarifa === 'EUR' || ped.tipoDespacho === 'ejecutivo' || (window.esChoferEjecutivoObj && window.esChoferEjecutivoObj(motObjEditOpen)));
+            if (document.getElementById('edit-moneda-tarifa')) document.getElementById('edit-moneda-tarifa').value = esEjEditOpen ? 'EUR' : 'USD';
+            if (document.getElementById('edit-ruta-interurbana') && ped.rutaInterurbana) document.getElementById('edit-ruta-interurbana').value = ped.rutaInterurbana;
+            if (document.getElementById('edit-paquetes-eur')) document.getElementById('edit-paquetes-eur').value = String(ped.cantidadPaquetes || 1);
+            if (document.getElementById('edit-tarifa-unit-eur')) {
+                const paqEd = Math.max(1, parseInt(ped.cantidadPaquetes || 1, 10) || 1);
+                const tarTotEd = parseFloat(ped.tarifaMotorizadoEUR || ped.tarifaMotorizado || 25) || 25;
+                document.getElementById('edit-tarifa-unit-eur').value = esEjEditOpen ? (tarTotEd / paqEd).toFixed(2) : '25.00';
+            }
+            if (window.aplicarEstadoPanelEjecutivo) window.aplicarEstadoPanelEjecutivo('edit', esEjEditOpen, { preservarTarifa: true });
+            document.getElementById('edit-pedido-tarifa').value = (ped.tarifaMotorizado && parseFloat(ped.tarifaMotorizado) > 0) ? parseFloat(ped.tarifaMotorizado).toFixed(2) : (esEjEditOpen ? '25.00' : '6.00');
             if (window.sincronizarBotonesTarifaDinamica) window.sincronizarBotonesTarifaDinamica('edit');
             
             window.mostrarOpcionesMotorizado();
@@ -13642,7 +13707,18 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
             document.getElementById('edit-pedido-estado').value = ped.estado || 'Pendiente';
             
             document.getElementById('edit-pedido-motorizado').value = ped.motorizado || '';
-            document.getElementById('edit-pedido-tarifa').value = (ped.tarifaMotorizado && parseFloat(ped.tarifaMotorizado) > 0) ? parseFloat(ped.tarifaMotorizado).toFixed(2) : '6.00';
+            const motObjEditOpen = window.obtenerMotorizadoPorNombre && ped.motorizado ? window.obtenerMotorizadoPorNombre(ped.motorizado) : null;
+            const esEjEditOpen = !!(ped.monedaTarifa === 'EUR' || ped.tipoDespacho === 'ejecutivo' || (window.esChoferEjecutivoObj && window.esChoferEjecutivoObj(motObjEditOpen)));
+            if (document.getElementById('edit-moneda-tarifa')) document.getElementById('edit-moneda-tarifa').value = esEjEditOpen ? 'EUR' : 'USD';
+            if (document.getElementById('edit-ruta-interurbana') && ped.rutaInterurbana) document.getElementById('edit-ruta-interurbana').value = ped.rutaInterurbana;
+            if (document.getElementById('edit-paquetes-eur')) document.getElementById('edit-paquetes-eur').value = String(ped.cantidadPaquetes || 1);
+            if (document.getElementById('edit-tarifa-unit-eur')) {
+                const paqEd = Math.max(1, parseInt(ped.cantidadPaquetes || 1, 10) || 1);
+                const tarTotEd = parseFloat(ped.tarifaMotorizadoEUR || ped.tarifaMotorizado || 25) || 25;
+                document.getElementById('edit-tarifa-unit-eur').value = esEjEditOpen ? (tarTotEd / paqEd).toFixed(2) : '25.00';
+            }
+            if (window.aplicarEstadoPanelEjecutivo) window.aplicarEstadoPanelEjecutivo('edit', esEjEditOpen, { preservarTarifa: true });
+            document.getElementById('edit-pedido-tarifa').value = (ped.tarifaMotorizado && parseFloat(ped.tarifaMotorizado) > 0) ? parseFloat(ped.tarifaMotorizado).toFixed(2) : (esEjEditOpen ? '25.00' : '6.00');
             if (window.sincronizarBotonesTarifaDinamica) window.sincronizarBotonesTarifaDinamica('edit');
             document.getElementById('edit-pedido-ruta').value = ped.rutasMotorizado || '';
             if (document.getElementById('edit-pedido-zona-tarifa')) document.getElementById('edit-pedido-zona-tarifa').value = ped.zonaTarifaId || '';
@@ -13746,9 +13822,16 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
             }
 
             const motObjEdit = window.obtenerMotorizadoPorNombre ? window.obtenerMotorizadoPorNombre(motorizadoVal) : null;
+            const esEjecutivoEdit = !!(motorizadoVal && (document.getElementById('edit-moneda-tarifa')?.value === 'EUR' || (window.esChoferEjecutivoObj && window.esChoferEjecutivoObj(motObjEdit))));
+            const monedaTarifaEdit = esEjecutivoEdit ? 'EUR' : 'USD';
+            const rutaInterurbanaEdit = esEjecutivoEdit ? SecuritySanitizer.cleanText(document.getElementById('edit-ruta-interurbana')?.value || 'Valencia → Caracas', 80) : '';
+            const cantPaqEdit = esEjecutivoEdit ? Math.max(1, parseInt(document.getElementById('edit-paquetes-eur')?.value || '1', 10) || 1) : 1;
+            const tarifaFinalEdit = esEjecutivoEdit && tarifaVal <= 0 ? (cantPaqEdit * 25) : tarifaVal;
             const elZonaEdit = document.getElementById('edit-pedido-zona-tarifa');
             const zonaIdEdit = elZonaEdit ? elZonaEdit.value : (pedOriginal.zonaTarifaId || '');
-            const zonaNomEdit = (elZonaEdit && elZonaEdit.selectedIndex > 0) ? elZonaEdit.options[elZonaEdit.selectedIndex].text.replace(/\s*\(\$.*?\)\s*$/, '').trim() : (pedOriginal.zonaNombre || '');
+            const zonaNomEdit = esEjecutivoEdit
+                ? `${rutaInterurbanaEdit} (${cantPaqEdit} paq)`
+                : ((elZonaEdit && elZonaEdit.selectedIndex > 0) ? elZonaEdit.options[elZonaEdit.selectedIndex].text.replace(/\s*\(\$.*?\)\s*$/, '').trim() : (pedOriginal.zonaNombre || ''));
             const cobrarEfectivoEdit = !!document.getElementById('edit-pedido-cobrar-efectivo')?.checked;
             const montoCobrarEdit = cobrarEfectivoEdit ? SecuritySanitizer.sanitizeAmount(document.getElementById('edit-pedido-monto-cobrar')?.value) : 0;
             const pagarFleteEdit = !!document.getElementById('edit-pedido-pagar-flete')?.checked;
@@ -13768,9 +13851,16 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
                 motorizadoId: motObjEdit ? motObjEdit.id : (pedOriginal.motorizadoId || ''),
                 zonaTarifaId: zonaIdEdit,
                 zonaNombre: zonaNomEdit,
-                tarifaMotorizado: tarifaVal,
+                monedaTarifa: monedaTarifaEdit,
+                tarifaMotorizado: tarifaFinalEdit,
+                tarifaMotorizadoUSD: monedaTarifaEdit === 'USD' ? tarifaFinalEdit : 0,
+                tarifaMotorizadoEUR: monedaTarifaEdit === 'EUR' ? tarifaFinalEdit : 0,
+                cantidadPaquetes: cantPaqEdit,
+                rutaInterurbana: rutaInterurbanaEdit,
+                tipoDespacho: esEjecutivoEdit ? 'ejecutivo' : (pedOriginal.tipoDespacho || ''),
+                etapaEjecutivo: esEjecutivoEdit ? (pedOriginal.etapaEjecutivo || 'asignado') : (pedOriginal.etapaEjecutivo || ''),
                 pagoMotorizadoEstatus: motorizadoVal ? (pedOriginal.pagoMotorizadoEstatus || 'Pendiente') : '',
-                estatusMotorizado: motorizadoVal ? (pedOriginal.estatusMotorizado || 'Asignado') : '',
+                estatusMotorizado: motorizadoVal ? (pedOriginal.estatusMotorizado || (esEjecutivoEdit ? 'En Ruta' : 'Asignado')) : '',
                 cobrarEfectivoCliente: cobrarEfectivoEdit,
                 montoCobrarCliente: montoCobrarEdit,
                 pagarFleteOrigen: pagarFleteEdit,
@@ -13794,6 +13884,9 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
 
                 if (window.pedidosDBLocal && window.pedidosDBLocal[docId]) {
                     Object.assign(window.pedidosDBLocal[docId], datosActualizados);
+                }
+                if (esEjecutivoEdit && window.sincronizarDespachoEjecutivoEnRutas) {
+                    await window.sincronizarDespachoEjecutivoEnRutas(docId, { ...pedOriginal, ...datosActualizados });
                 }
                 if (window.sincronizarPedidoTrackingPublico) {
                     await window.sincronizarPedidoTrackingPublico(docId, window.pedidosDBLocal[docId] || { ...pedOriginal, ...datosActualizados });
@@ -14547,9 +14640,10 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
             const pagarFleteOrigen = !!document.getElementById('ruta-pagar-flete')?.checked;
             const montoFleteEstimado = pagarFleteOrigen ? SecuritySanitizer.sanitizeAmount(document.getElementById('ruta-monto-flete')?.value) : 0;
 
-            const editRutaId = document.getElementById('edit-ruta-id').value;
+            const monTarGuardar = (document.getElementById('ruta-moneda-tarifa')?.value || 'USD') === 'EUR' ? 'EUR' : 'USD';
+            const esEjecutivoRuta = Boolean((window.esChoferEjecutivoObj && window.esChoferEjecutivoObj(motObj)) || (monTarGuardar === 'EUR' && rutaInterurbana));
             const codigoCorto = String(Date.now()).slice(-5);
-            const rutaIdMaster = editRutaId ? editRutaId : `DSP-${codigoCorto}`;
+            const rutaIdMaster = editRutaId ? editRutaId : `${esEjecutivoRuta ? 'EJE' : 'DSP'}-${codigoCorto}`;
             
             const btn = document.getElementById('btn-guardar-ruta');
             btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Guardando y preparando WhatsApp...'; btn.disabled = true;
@@ -14616,6 +14710,8 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
                         tarifaMotorizadoEUR: monedaTarifa === 'EUR' ? tarifaFinalMotorizado : 0,
                         rutaInterurbana,
                         cantidadPaquetes,
+                        tipoDespacho: esEjecutivoRuta ? 'ejecutivo' : '',
+                        etapaEjecutivo: esEjecutivoRuta ? 'asignado' : '',
                         pagoMotorizadoEstatus: "Pendiente",
                         estatusMotorizado: "En Ruta",
                         cobrarEfectivoCliente,
@@ -14661,6 +14757,13 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
                         tarifaMotorizadoEUR: monedaTarifa === 'EUR' ? tarifaFinalMotorizado : 0,
                         rutaInterurbana,
                         cantidadPaquetes,
+                        ...(esEjecutivoRuta ? {
+                            tipoDespacho: 'ejecutivo',
+                            etapaEjecutivo: pedOriginal.etapaEjecutivo || 'asignado',
+                            ejecutivoEstatus: 'En Ruta',
+                            ejecutivoLiquidado: pedOriginal.ejecutivoLiquidado === true,
+                            rutaEjecutivaId: rutaIdMaster
+                        } : {}),
                         pagoMotorizadoEstatus: pedOriginal.pagoMotorizadoEstatus || "Pendiente",
                         estatusMotorizado: "En Ruta",
                         cobrarEfectivoCliente,
@@ -14788,6 +14891,8 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
                             tarifaMotorizadoUSD: parseFloat(data.tarifaMotorizadoUSD) || 0,
                             rutaInterurbana: data.rutaInterurbana || '',
                             cantidadPaquetes: parseInt(data.cantidadPaquetes || 1, 10) || 1,
+                            tipoDespacho: data.tipoDespacho || '',
+                            etapaEjecutivo: data.etapaEjecutivo || '',
                             puntos: []
                         };
                     }
@@ -14826,6 +14931,8 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
                         tarifaMotorizadoUSD: parseFloat(ped.tarifaMotorizadoUSD) || 0,
                         rutaInterurbana: ped.rutaInterurbana || '',
                         cantidadPaquetes: parseInt(ped.cantidadPaquetes || 1, 10) || 1,
+                        tipoDespacho: ped.tipoDespacho || '',
+                        etapaEjecutivo: ped.etapaEjecutivo || '',
                         soloPedido: true,
                         puntos: Array.isArray(ped.rutaPuntos) && ped.rutaPuntos.length > 0
                             ? ped.rutaPuntos.map((rp, idxRp) => ({
@@ -22565,6 +22672,21 @@ window.obtenerMotorizadoPorNombre = function(nombre) {
     return window.motorizadosDirectorio.find(m => String(m.nombre || '').trim().toLowerCase() === norm) || null;
 };
 
+window.esChoferEjecutivoObj = function(mot) {
+    if (!mot) return false;
+    const t = String(mot.tipo || '').toLowerCase();
+    return t === 'ejecutivo' || t.includes('ejecutivo') || mot.monedaBase === 'EUR';
+};
+
+window.sanitizarTextoOrigenEjecutivo = function(txt) {
+    let s = String(txt || '').trim();
+    if (!s) return '';
+    return s
+        .replace(/\b(valencia|barquisimeto|maracay|carabobo|lara|aragua)\b(\s*[→\->a]+\s*caracas)?/gi, 'Depósito Principal')
+        .replace(/\s{2,}/g, ' ')
+        .trim();
+};
+
 window.obtenerTasaEURActual = function() {
     const parseNum = (v) => {
         if (typeof v === 'number') return v;
@@ -22601,7 +22723,7 @@ window.obtenerInfoTarifaRuta = function(pedLink = null, firstP = null, rutaObj =
         moneda = 'EUR';
     } else if (!monExplicit && firstP?.chofer) {
         const mot = window.obtenerMotorizadoPorNombre ? window.obtenerMotorizadoPorNombre(firstP.chofer) : null;
-        if (mot && (mot.tipo === 'Chofer Ejecutivo' || mot.monedaBase === 'EUR')) moneda = 'EUR';
+        if (window.esChoferEjecutivoObj(mot)) moneda = 'EUR';
     }
 
     const monto = moneda === 'EUR'
@@ -22626,8 +22748,8 @@ window.poblarSelectoresMotorizadosYZonas = function() {
             { nombre: 'Bryan', tipo: 'Fijo', tarifaBase: 6, monedaBase: 'USD' }
         ];
         lista.forEach(m => {
-            const esEur = m.tipo === 'Chofer Ejecutivo' || m.monedaBase === 'EUR';
-            const labelTipo = esEur ? 'Chofer Ejecutivo €' : (m.tipo || 'Externo');
+            const esEur = window.esChoferEjecutivoObj(m);
+            const labelTipo = esEur ? 'Ejecutivo €' : (m.tipo || 'Externo');
             opts += `<option value="${SecuritySanitizer.escapeHtml(m.nombre)}">${esEur ? '🚐 ' : ''}${SecuritySanitizer.escapeHtml(m.nombre)} (${SecuritySanitizer.escapeHtml(labelTipo)})</option>`;
         });
         sel.innerHTML = opts;
@@ -22866,13 +22988,81 @@ window.seleccionarPresetEjecutivoEUR = function(origen) {
     window.alCambiarOrigenInterurbano();
 };
 
+window.recalcularTarifaEjecutivaPrefix = function(prefix) {
+    if (prefix === 'ruta') {
+        window.recalcularTarifaEjecutivaEUR();
+        return;
+    }
+    const ids = window.obtenerIdsFormMoto(prefix);
+    const paqEl = document.getElementById(prefix === 'edit' ? 'edit-paquetes-eur' : 'ped-paquetes-eur');
+    const unitEl = document.getElementById(prefix === 'edit' ? 'edit-tarifa-unit-eur' : 'ped-tarifa-unit-eur');
+    const tarEl = document.getElementById(ids.tarifa);
+    const monEl = document.getElementById(prefix === 'edit' ? 'edit-moneda-tarifa' : 'ped-moneda-tarifa');
+    const paq = Math.max(1, parseInt(paqEl?.value || '1', 10) || 1);
+    const unit = parseFloat(unitEl?.value || '25') || 25;
+    if (monEl) monEl.value = 'EUR';
+    if (tarEl) tarEl.value = (paq * unit).toFixed(2);
+    window.sincronizarBotonesTarifaDinamica(prefix);
+};
+
+window.aplicarEstadoPanelEjecutivo = function(prefix, activar, opts = {}) {
+    if (prefix === 'ruta') {
+        if (document.getElementById('ruta-moneda-tarifa')) {
+            document.getElementById('ruta-moneda-tarifa').value = activar ? 'EUR' : 'USD';
+        }
+        window.toggleRutaEjecutivaPanel(activar);
+        window.alCambiarMonedaTarifaRuta(!!opts.preservarTarifa);
+        return;
+    }
+    const ids = window.obtenerIdsFormMoto(prefix);
+    const panel = document.getElementById(prefix === 'edit' ? 'edit-panel-ejecutivo' : 'ped-panel-ejecutivo');
+    const monHidden = document.getElementById(prefix === 'edit' ? 'edit-moneda-tarifa' : 'ped-moneda-tarifa');
+    const badge = document.getElementById(prefix === 'edit' ? 'edit-tarifa-mon-badge' : 'ped-tarifa-mon-badge');
+    const inputTarifa = document.getElementById(ids.tarifa);
+    const contQuick = document.getElementById(ids.quick);
+
+    if (panel) panel.style.display = activar ? 'block' : 'none';
+    if (monHidden) monHidden.value = activar ? 'EUR' : 'USD';
+    if (badge) {
+        badge.textContent = activar ? 'EUR €' : 'USD';
+        badge.style.color = activar ? '#3730a3' : '#166534';
+    }
+    if (inputTarifa) {
+        inputTarifa.style.borderColor = activar ? '#4338ca' : '#28a745';
+        inputTarifa.style.background = activar ? '#eef2ff' : '#ffffff';
+        inputTarifa.style.color = activar ? '#3730a3' : '#0f172a';
+        if (!opts.preservarTarifa) {
+            if (activar) {
+                const paq = Math.max(1, parseInt(document.getElementById(prefix === 'edit' ? 'edit-paquetes-eur' : 'ped-paquetes-eur')?.value || '1', 10) || 1);
+                const unit = parseFloat(document.getElementById(prefix === 'edit' ? 'edit-tarifa-unit-eur' : 'ped-tarifa-unit-eur')?.value || '25') || 25;
+                inputTarifa.value = (paq * unit).toFixed(2);
+            } else {
+                const vAct = parseFloat(inputTarifa.value) || 0;
+                if (vAct === 0 || Math.abs(vAct - 25) < 0.01) inputTarifa.value = '6.00';
+            }
+        }
+    }
+    if (contQuick) {
+        const montos = activar ? [25, 50, 75, 100, 125, 150] : [6, 7, 8, 10, 12, 15];
+        const sym = activar ? '€' : '$';
+        contQuick.querySelectorAll('.btn-tarifa-rapida').forEach((btn, idx) => {
+            const m = montos[idx];
+            if (m === undefined) return;
+            btn.setAttribute('data-monto', String(m));
+            btn.setAttribute('onclick', `window.seleccionarTarifaRapida('${prefix}', ${m})`);
+            btn.textContent = `${sym}${m}`;
+        });
+    }
+    window.sincronizarBotonesTarifaDinamica(prefix);
+};
+
 window.alCambiarMotorizadoForm = function(prefix) {
     const ids = window.obtenerIdsFormMoto(prefix);
     const nombre = document.getElementById(ids.mot)?.value || '';
     const mot = window.obtenerMotorizadoPorNombre(nombre);
     const inputTarifa = document.getElementById(ids.tarifa);
     const selZona = document.getElementById(ids.zona);
-    const esEjecutivoEur = !!(mot && (mot.tipo === 'Chofer Ejecutivo' || mot.monedaBase === 'EUR'));
+    const esEjecutivoEur = !!(mot && window.esChoferEjecutivoObj(mot));
 
     if (prefix === 'ruta') {
         const selMon = document.getElementById('ruta-moneda-tarifa');
@@ -22890,6 +23080,16 @@ window.alCambiarMotorizadoForm = function(prefix) {
                 inputTarifa.value = (parseFloat(mot?.tarifaBase) > 0 ? parseFloat(mot.tarifaBase) : 6.00).toFixed(2);
             }
             window.alCambiarMonedaTarifaRuta(true);
+        }
+    } else {
+        if (esEjecutivoEur) {
+            const unitEl = document.getElementById(prefix === 'edit' ? 'edit-tarifa-unit-eur' : 'ped-tarifa-unit-eur');
+            const baseEur = parseFloat(mot.tarifaBase) > 0 ? parseFloat(mot.tarifaBase) : 25.00;
+            if (unitEl) unitEl.value = baseEur.toFixed(2);
+            window.aplicarEstadoPanelEjecutivo(prefix, true);
+            return;
+        } else {
+            window.aplicarEstadoPanelEjecutivo(prefix, false, { preservarTarifa: false });
         }
     }
 
@@ -22960,7 +23160,7 @@ window.alCambiarTipoMotorizadoCRUD = function() {
     const tipo = document.getElementById('mot-crud-tipo')?.value || 'Externo';
     const selMon = document.getElementById('mot-crud-moneda');
     const inTar = document.getElementById('mot-crud-tarifa');
-    const esEj = tipo === 'Chofer Ejecutivo';
+    const esEj = tipo === 'ejecutivo' || tipo === 'Chofer Ejecutivo';
     if (selMon) selMon.value = esEj ? 'EUR' : 'USD';
     if (inTar) {
         const act = parseFloat(inTar.value) || 0;
@@ -22988,11 +23188,11 @@ window.editarMotorizadoCRUD = function(id) {
     const m = window.motorizadosDirectorio.find(x => x.id === id);
     if (!m) return;
     const priv = window.motorizadosPrivadoMap[id] || {};
-    const esEur = m.monedaBase === 'EUR' || m.tipo === 'Chofer Ejecutivo';
+    const esEur = window.esChoferEjecutivoObj(m);
     document.getElementById('mot-crud-id').value = m.id;
     document.getElementById('mot-crud-nombre').value = m.nombre || '';
     document.getElementById('mot-crud-telefono').value = m.telefono || '';
-    document.getElementById('mot-crud-tipo').value = m.tipo || 'Externo';
+    document.getElementById('mot-crud-tipo').value = esEur ? 'ejecutivo' : (m.tipo || 'Externo');
     if (document.getElementById('mot-crud-moneda')) document.getElementById('mot-crud-moneda').value = esEur ? 'EUR' : 'USD';
     document.getElementById('mot-crud-tarifa').value = (m.tarifaBase && Number(m.tarifaBase) > 0) ? Number(m.tarifaBase).toFixed(2) : (esEur ? '25.00' : '6.00');
     window.alCambiarMonedaMotorizadoCRUD();
@@ -23009,9 +23209,11 @@ window.guardarMotorizadoCRUD = async function(e) {
     if (!nombre) return;
     const existente = id ? window.motorizadosDirectorio.find(x => x.id === id) : null;
     const tokenAcceso = (existente && existente.tokenAcceso) ? existente.tokenAcceso : window.generarTokenMotorizado(nombre);
-    const tipo = SecuritySanitizer.cleanText(document.getElementById('mot-crud-tipo').value, 30) || 'Externo';
-    const monSel = document.getElementById('mot-crud-moneda')?.value || (tipo === 'Chofer Ejecutivo' ? 'EUR' : 'USD');
-    const monedaBase = monSel === 'EUR' ? 'EUR' : 'USD';
+    const tipoRaw = SecuritySanitizer.cleanText(document.getElementById('mot-crud-tipo').value, 30) || 'Externo';
+    const esEj = tipoRaw === 'ejecutivo' || tipoRaw === 'Chofer Ejecutivo';
+    const tipo = esEj ? 'ejecutivo' : tipoRaw;
+    const monSel = document.getElementById('mot-crud-moneda')?.value || (esEj ? 'EUR' : 'USD');
+    const monedaBase = (esEj || monSel === 'EUR') ? 'EUR' : 'USD';
     const tarifaRaw = document.getElementById('mot-crud-tarifa').value;
     const tarifaBase = (tarifaRaw === '' || parseFloat(tarifaRaw) <= 0) ? (monedaBase === 'EUR' ? 25.00 : 6.00) : SecuritySanitizer.sanitizeAmount(tarifaRaw);
 
@@ -23081,10 +23283,11 @@ window.renderizarListaMotorizadosCRUD = function() {
     }
     cont.innerHTML = window.motorizadosDirectorio.map(m => {
         const priv = window.motorizadosPrivadoMap[m.id] || {};
-        const esEur = m.monedaBase === 'EUR' || m.tipo === 'Chofer Ejecutivo';
+        const esEur = window.esChoferEjecutivoObj(m);
         const symMot = esEur ? '€' : '$';
         const badgeBg = esEur ? '#e0e7ff' : (m.tipo === 'Fijo' ? '#dbeafe' : '#fef3c7');
         const badgeCol = esEur ? '#3730a3' : (m.tipo === 'Fijo' ? '#1e40af' : '#92400e');
+        const labelTipo = esEur ? 'Ejecutivo €' : (m.tipo || 'Externo');
         const pmTxt = (priv.banco || priv.cedula || priv.telefono)
             ? `🏦 ${SecuritySanitizer.escapeHtml(priv.banco || '')} • ${SecuritySanitizer.escapeHtml(priv.cedula || '')} • ${SecuritySanitizer.escapeHtml(priv.telefono || '')}`
             : '<span style="color:#94a3b8;">Sin Pago Móvil registrado</span>';
@@ -23093,7 +23296,7 @@ window.renderizarListaMotorizadosCRUD = function() {
                 <div>
                     <div style="font-weight:700; font-size:13.5px; color:#0f172a;">
                         ${esEur ? '🚐' : '🛵'} ${SecuritySanitizer.escapeHtml(m.nombre)}
-                        <span style="font-size:10px; padding:2px 6px; border-radius:999px; background:${badgeBg}; color:${badgeCol}; margin-left:6px;">${SecuritySanitizer.escapeHtml(m.tipo || 'Externo')}</span>
+                        <span style="font-size:10px; padding:2px 6px; border-radius:999px; background:${badgeBg}; color:${badgeCol}; margin-left:6px;">${SecuritySanitizer.escapeHtml(labelTipo)}</span>
                         <span style="font-size:11px; color:${esEur ? '#3730a3' : '#166534'}; font-weight:800; margin-left:6px;">Base: ${symMot}${Number(m.tarifaBase || 0).toFixed(2)}</span>
                     </div>
                     <div style="font-size:11px; color:#475569; margin-top:3px;">
@@ -23182,7 +23385,463 @@ window.renderizarListaZonasCRUD = function() {
     `).join('');
 };
 
-// 📲 TARJETAS DE DESPACHOS EN RUTA (MÓVIL + ESCRITORIO WHATSAPP-FIRST + MULTI-PARADA)
+// 🚐 BLOQUE CHOFER EJECUTIVO INTERURBANO (€25/PAQ) — 3 ETAPAS SIN REVELAR CIUDAD DE ORIGEN
+window.ETAPAS_EJECUTIVO_MAP = {
+    asignado: {
+        orden: 0,
+        etapa: 0,
+        porcentaje: 0,
+        etiqueta: 'Traslado logístico asignado',
+        estadoActual: 'en_origen',
+        ubicacion: 'Depósito Principal'
+    },
+    retirado_deposito: {
+        orden: 1,
+        etapa: 1,
+        porcentaje: 33,
+        etiqueta: 'Retirado en Depósito Principal',
+        estadoActual: 'en_transito',
+        ubicacion: 'Depósito Principal'
+    },
+    en_transito_caracas: {
+        orden: 2,
+        etapa: 2,
+        porcentaje: 66,
+        etiqueta: 'En tránsito hacia Centro Logístico Caracas',
+        estadoActual: 'en_transito',
+        ubicacion: 'En ruta hacia Caracas'
+    },
+    recibido_fbparts: {
+        orden: 3,
+        etapa: 3,
+        porcentaje: 100,
+        etiqueta: 'Recibido en Depósito F&B Parts — Esperando para retiro y despacho',
+        estadoActual: 'en_sucursal',
+        ubicacion: 'Depósito F&B Parts, Caracas'
+    }
+};
+
+window.renderizarBotonesEtapasEjecutivo = function(pedidoId = '', rutaId = '', etapaActual = 'asignado', compact = false) {
+    const ordenActual = (window.ETAPAS_EJECUTIVO_MAP[etapaActual]?.orden ?? 0);
+    const steps = [
+        { key: 'retirado_deposito', orden: 1, icon: '📦', labelShort: '1. Retirado Depósito', labelFull: '1. Retirado en Depósito Principal' },
+        { key: 'en_transito_caracas', orden: 2, icon: '🚐', labelShort: '2. Tránsito CCS', labelFull: '2. En Tránsito hacia Centro Logístico Caracas' },
+        { key: 'recibido_fbparts', orden: 3, icon: '🏢', labelShort: '3. Recibido F&B', labelFull: '3. Recibido en Depósito F&B Parts' }
+    ];
+    const pEsc = SecuritySanitizer.escapeHtml(String(pedidoId || ''));
+    const rEsc = SecuritySanitizer.escapeHtml(String(rutaId || ''));
+
+    return `
+        <div style="display:flex; flex-direction:${compact ? 'row' : 'column'}; ${compact ? 'flex-wrap:wrap;' : ''} gap:${compact ? '4px' : '5px'};">
+            ${steps.map(st => {
+                const completado = ordenActual >= st.orden;
+                const siguiente = !completado && (ordenActual === st.orden - 1);
+                const bg = completado ? '#16a34a' : (siguiente ? '#eef2ff' : '#ffffff');
+                const col = completado ? '#ffffff' : (siguiente ? '#3730a3' : '#475569');
+                const brd = completado ? '#15803d' : (siguiente ? '#6366f1' : '#cbd5e1');
+                const checkTxt = completado ? ' ✓' : '';
+                const fotoHint = (st.key === 'recibido_fbparts' && !completado && !compact) ? ' (📷 Foto opc.)' : '';
+                return `
+                    <button type="button"
+                        onclick="window.avanzarEtapaEjecutivo('${pEsc}', '${rEsc}', '${st.key}')"
+                        style="background:${bg}; color:${col}; border:1.5px solid ${brd}; padding:${compact ? '4px 6px' : '7px 10px'}; border-radius:7px; font-size:${compact ? '10px' : '11.5px'}; font-weight:800; cursor:pointer; text-align:left; display:flex; align-items:center; justify-content:space-between; gap:5px; touch-action:manipulation;">
+                        <span>${st.icon} ${compact ? st.labelShort : st.labelFull}${fotoHint}</span>
+                        ${completado ? `<span style="font-size:${compact ? '9.5px' : '11px'}; font-weight:900;">✓</span>` : (siguiente ? `<span style="font-size:9.5px; opacity:0.85;">→</span>` : '')}
+                    </button>
+                `;
+            }).join('')}
+        </div>
+    `;
+};
+
+window.sincronizarDespachoEjecutivoEnRutas = async function(pedidoId, pedData = {}) {
+    if (!pedidoId) return '';
+    try {
+        const qExist = query(collection(db, 'rutas_puntos'), where('pedidoId', '==', pedidoId));
+        const snapExist = await getDocs(qExist);
+        let docEjExistente = null;
+        snapExist.forEach(d => {
+            const x = d.data();
+            if (x.tipoDespacho === 'ejecutivo' || x.etapaEjecutivo || (pedData.rutaEjecutivaId && x.rutaId === pedData.rutaEjecutivaId)) {
+                docEjExistente = { ref: d.ref, id: d.id, data: x };
+            }
+        });
+
+        const ahora = new Date();
+        const fechaHoy = ahora.toLocaleDateString('es-VE');
+        const horaSalida = ahora.toLocaleTimeString('es-VE', { hour: '2-digit', minute: '2-digit' });
+        const nowMs = Date.now();
+
+        const paq = Math.max(1, parseInt(pedData.cantidadPaquetes || 1, 10) || 1);
+        const tarifaEur = parseFloat(pedData.tarifaMotorizadoEUR || pedData.tarifaMotorizado || (paq * 25)) || (paq * 25);
+        const rutaInter = SecuritySanitizer.cleanText(pedData.rutaInterurbana || 'Valencia → Caracas', 80);
+        const repuestosTxt = Array.isArray(pedData.productos) && pedData.productos.length > 0
+            ? pedData.productos.map(p => `${p.cantidad}x ${p.nombre}`).join(', ')
+            : (pedData.repuestos || 'Repuestos F&B Parts');
+
+        const rutaId = (docEjExistente && docEjExistente.data.rutaId)
+            || pedData.rutaEjecutivaId
+            || pedData.rutaId
+            || `EJE-${String(nowMs).slice(-5)}`;
+
+        const etapaPreservada = (docEjExistente && docEjExistente.data.etapaEjecutivo) || pedData.etapaEjecutivo || 'asignado';
+        const yaRecibido = etapaPreservada === 'recibido_fbparts';
+
+        const payloadRuta = {
+            rutaId,
+            pedidoId,
+            tipoDespacho: 'ejecutivo',
+            etapaEjecutivo: etapaPreservada,
+            cliente: SecuritySanitizer.cleanText(pedData.cliente || 'Cliente', 120),
+            telefonoCliente: SecuritySanitizer.cleanPhone(pedData.telefono || pedData.telefonoCliente || ''),
+            repuestos: SecuritySanitizer.cleanText(repuestosTxt, 240),
+            orden: 1,
+            chofer: SecuritySanitizer.cleanText(pedData.motorizado || pedData.chofer || '', 60),
+            motorizadoId: pedData.motorizadoId || '',
+            zonaNombre: `${rutaInter} (${paq} paq)`,
+            monedaTarifa: 'EUR',
+            tarifaMotorizado: tarifaEur,
+            tarifaMotorizadoUSD: 0,
+            tarifaMotorizadoEUR: tarifaEur,
+            cantidadPaquetes: paq,
+            rutaInterurbana: rutaInter,
+            pagoMotorizadoEstatus: (docEjExistente && docEjExistente.data.pagoMotorizadoEstatus) || 'Pendiente',
+            estatusMotorizado: yaRecibido ? 'Entregado' : 'En Ruta',
+            estado: yaRecibido ? 'Completada' : 'En Ruta',
+            liquidado: (docEjExistente && docEjExistente.data.liquidado === true) || pedData.ejecutivoLiquidado === true,
+            nota: `[Uso interno] ${rutaInter} (${paq} paq • €${tarifaEur.toFixed(2)})`,
+            rawTipo: 'Ejecutivo',
+            rawNota: `${rutaInter} (${paq} paq)`,
+            rawPago: 'Ejecutivo €',
+            rawConfianza: 'Conocido',
+            fecha: (docEjExistente && docEjExistente.data.fecha) || pedData.fecha || fechaHoy,
+            fechaSalida: (docEjExistente && docEjExistente.data.fechaSalida) || fechaHoy,
+            horaSalida: (docEjExistente && docEjExistente.data.horaSalida) || horaSalida,
+            timestampSalida: (docEjExistente && docEjExistente.data.timestampSalida) || nowMs,
+            timestamp: (docEjExistente && docEjExistente.data.timestamp) || nowMs
+        };
+
+        if (docEjExistente) {
+            await updateDoc(docEjExistente.ref, payloadRuta);
+        } else {
+            await setDoc(doc(collection(db, 'rutas_puntos')), payloadRuta);
+        }
+
+        const pedUpdSync = {
+            rutaEjecutivaId: rutaId,
+            tipoDespacho: 'ejecutivo',
+            etapaEjecutivo: etapaPreservada,
+            monedaTarifa: 'EUR',
+            tarifaMotorizado: tarifaEur,
+            tarifaMotorizadoEUR: tarifaEur,
+            tarifaMotorizadoUSD: 0,
+            cantidadPaquetes: paq,
+            rutaInterurbana: rutaInter
+        };
+        await updateDoc(doc(db, 'pedidos', pedidoId), pedUpdSync);
+        if (window.pedidosDBLocal && window.pedidosDBLocal[pedidoId]) {
+            Object.assign(window.pedidosDBLocal[pedidoId], pedUpdSync);
+        }
+        return rutaId;
+    } catch (err) {
+        console.warn('Error sincronizando despacho ejecutivo en rutas_puntos:', err);
+        return '';
+    }
+};
+
+window.sincronizarEtapaEjecutivoTrackingPublico = async function(pedidoId, pedOverride = null) {
+    if (!pedidoId) return;
+    try {
+        let ped = pedOverride || (window.pedidosDBLocal && window.pedidosDBLocal[pedidoId]) || null;
+        if (!ped) {
+            const sp = await getDoc(doc(db, 'pedidos', pedidoId));
+            if (sp.exists()) ped = sp.data();
+        }
+        if (!ped) ped = {};
+
+        const etapaKey = ped.etapaEjecutivo || 'asignado';
+        const infoEtapa = window.ETAPAS_EJECUTIVO_MAP[etapaKey] || window.ETAPAS_EJECUTIVO_MAP.asignado;
+        const evEjRaw = Array.isArray(ped.eventosEjecutivos) ? ped.eventosEjecutivos : [];
+        const evEjLimpios = evEjRaw.map((ev, i) => ({
+            paso: ev.paso || (i + 1),
+            tramo: 'ejecutivo_interurbano',
+            origenEjecutivo: true,
+            fecha: String(ev.fecha || '').trim(),
+            hora: String(ev.hora || '').trim(),
+            estatus: window.sanitizarTextoOrigenEjecutivo(ev.estatus || infoEtapa.etiqueta),
+            ubicacion: window.sanitizarTextoOrigenEjecutivo(ev.ubicacion || infoEtapa.ubicacion),
+            oficina: 'Inversiones F&B Parts'
+        }));
+
+        const evIntlRaw = (Array.isArray(ped.eventosInternacionales) && ped.eventosInternacionales.length > 0)
+            ? ped.eventosInternacionales
+            : (Array.isArray(ped.tramoInternacionalEventos) ? ped.tramoInternacionalEventos : []);
+        const evIntlLimpios = evIntlRaw.map(ev => ({
+            ...ev,
+            tramo: 'internacional',
+            oficina: 'Logística Internacional F&B Parts'
+        }));
+
+        const infoCorr = window.asegurarCorrelativoPedido ? window.asegurarCorrelativoPedido(pedidoId, ped) : { numCorrelativo: 1, codigoFBP: 'FBP-000001' };
+        const codigoFBP = infoCorr.codigoFBP;
+        const numCorrelativo = infoCorr.numCorrelativo;
+
+        let clienteSanitizado = 'Cliente F&B';
+        if (ped.cliente) {
+            const pts = String(ped.cliente).trim().split(/\s+/);
+            clienteSanitizado = pts.length >= 2 ? `${pts[0]} ${pts[1][0]}.` : pts[0];
+        }
+
+        const tokensPrivados = String(ped.trackingInternacionalInterno || '').toLowerCase().split(/[\s,;/]+/).filter(t => t.length >= 4);
+        let guiaNacDocId = '';
+        if (Array.isArray(ped.guiasEnvio)) {
+            const gNac = ped.guiasEnvio.find(g => g.tipoTramo !== 'IMPORTACION' && !(window._esCourierInternacionalPrivado && window._esCourierInternacionalPrivado(g.agencia)) && !tokensPrivados.includes(String(g.numero || '').trim().toLowerCase()));
+            if (gNac && gNac.numero) guiaNacDocId = String(gNac.numero).trim();
+        }
+        if (!guiaNacDocId && ped.tracking && !(window._esCourierInternacionalPrivado && window._esCourierInternacionalPrivado(ped.agenciaEnvio || ped.envio || ''))) {
+            const cand = String(ped.tracking).split(/[,;/]+/)[0].trim();
+            if (cand && !tokensPrivados.includes(cand.toLowerCase()) && !/^1z/i.test(cand) && !/^EJE-/i.test(cand)) guiaNacDocId = cand;
+        }
+
+        const targetsSync = new Set([pedidoId]);
+        if (codigoFBP) targetsSync.add(codigoFBP);
+        if (guiaNacDocId) targetsSync.add(guiaNacDocId);
+
+        let prevDocBase = null;
+        for (const tId of targetsSync) {
+            try {
+                const sp = await getDoc(doc(db, 'tracking_publico', tId));
+                if (sp.exists()) { prevDocBase = sp.data(); break; }
+            } catch (_) {}
+        }
+
+        const prevMovs = Array.isArray(prevDocBase?.historialMovimientos) ? prevDocBase.historialMovimientos : [];
+        const movsNoEj = prevMovs.filter(m => m && m.tramo !== 'internacional' && m.tramo !== 'ejecutivo_interurbano' && !m.origenEjecutivo);
+
+        const evEjDesc = [...evEjLimpios].reverse();
+        const movsUnificados = window.unificarEventosInternacionalNacional
+            ? window.unificarEventosInternacionalNacional(evIntlLimpios, movsNoEj, prevDocBase?.agencia || 'Inversiones F&B Parts', evEjDesc)
+            : [...movsNoEj, ...evEjDesc, ...evIntlLimpios];
+
+        const progresoEjecutivo = infoEtapa.etapa >= 1 ? {
+            etapa: infoEtapa.etapa,
+            totalEtapas: 3,
+            porcentaje: infoEtapa.porcentaje,
+            etiqueta: infoEtapa.etiqueta
+        } : (ped.progresoEjecutivo || null);
+
+        // Si ya tiene encomienda nacional entregada, respetar estado superior; si está en etapa ejecutiva, usar estadoActual de la etapa
+        const estPrev = prevDocBase?.estadoActual || '';
+        const estadoActual = (guiaNacDocId && (estPrev === 'entregado')) ? 'entregado' : infoEtapa.estadoActual;
+        const estadoTexto = (guiaNacDocId && estPrev === 'entregado' && prevDocBase?.estadoTexto)
+            ? window.sanitizarTextoOrigenEjecutivo(prevDocBase.estadoTexto)
+            : infoEtapa.etiqueta;
+
+        const payloadPublico = {
+            codigoGuia: guiaNacDocId || codigoFBP,
+            codigoGuiaPublica: codigoFBP,
+            numeroPedido: numCorrelativo,
+            pedidoId,
+            ordenId: String(numCorrelativo),
+            agencia: (guiaNacDocId && prevDocBase?.agencia) ? prevDocBase.agencia : 'Inversiones F&B Parts',
+            courier: (guiaNacDocId && prevDocBase?.courier) ? prevDocBase.courier : 'INVERSIONES F&B PARTS',
+            cliente: prevDocBase?.cliente || clienteSanitizado,
+            estadoActual,
+            estadoTexto,
+            ciudadDestino: 'Venezuela',
+            fechaEmision: prevDocBase?.fechaEmision || ped.fecha || new Date().toLocaleDateString('es-VE'),
+            fechaActualizacion: new Date().toISOString(),
+            ...(progresoEjecutivo ? { progresoEjecutivo } : {}),
+            ...(ped.progresoRutaLocal ? { progresoRutaLocal: ped.progresoRutaLocal } : {}),
+            historialMovimientos: movsUnificados
+        };
+
+        for (const tId of targetsSync) {
+            await setDoc(doc(db, 'tracking_publico', tId), payloadPublico, { merge: true });
+        }
+    } catch (e) {
+        console.warn('Error sincronizando etapa ejecutivo a tracking_publico:', e);
+    }
+};
+
+window.avanzarEtapaEjecutivo = async function(pedidoId = '', rutaId = '', nuevaEtapa = 'retirado_deposito') {
+    const infoTarget = window.ETAPAS_EJECUTIVO_MAP[nuevaEtapa];
+    if (!infoTarget) return;
+
+    let fotoFile = null;
+    if (nuevaEtapa === 'recibido_fbparts' && typeof Swal !== 'undefined') {
+        const resModal = await Swal.fire({
+            title: '🏢 Confirmar Recepción en F&B Parts',
+            html: `
+                <p style="font-size:12.5px; color:#334155; margin-bottom:10px;">
+                    El traslado del Chofer Ejecutivo se marcará como <b>Entregado</b> (listo para liquidación en <b>€</b>), y el pedido del cliente quedará <b>"En Depósito / Listo para Despacho"</b>.
+                </p>
+                <div style="text-align:left; background:#f0fdf4; border:1px dashed #86efac; border-radius:8px; padding:10px;">
+                    <label style="font-size:11.5px; font-weight:700; color:#166534; display:block; margin-bottom:6px;">
+                        📸 Foto de entrega / bultos recibidos (Opcional)
+                    </label>
+                    <input type="file" id="swal-foto-ejecutivo" accept="image/*" style="font-size:13px; width:100%;">
+                </div>
+            `,
+            showCancelButton: true,
+            confirmButtonText: '✅ Confirmar Recepción',
+            confirmButtonColor: '#16a34a',
+            cancelButtonText: 'Cancelar',
+            preConfirm: () => {
+                const inp = document.getElementById('swal-foto-ejecutivo');
+                return (inp && inp.files && inp.files[0]) ? inp.files[0] : null;
+            }
+        });
+        if (!resModal.isConfirmed) return;
+        fotoFile = resModal.value || null;
+    }
+
+    const ahora = new Date();
+    const fechaStr = ahora.toLocaleDateString('es-VE');
+    const horaStr = ahora.toLocaleTimeString('es-VE', { hour: '2-digit', minute: '2-digit', hour12: false });
+
+    try {
+        let fotoUrl = '';
+        if (fotoFile && typeof window.subirFotoEntregaAdmin === 'function') {
+            fotoUrl = await window.subirFotoEntregaAdmin(fotoFile, pedidoId || rutaId || Date.now());
+        }
+
+        // Localizar pedido actual y sus eventos ejecutivos previos
+        let ped = pedidoId && window.pedidosDBLocal ? window.pedidosDBLocal[pedidoId] : null;
+        if (pedidoId && !ped) {
+            const sp = await getDoc(doc(db, 'pedidos', pedidoId));
+            if (sp.exists()) ped = sp.data();
+        }
+        if (!ped) ped = {};
+
+        // Construir los hitos acumulados hasta nuevaEtapa preservando fechas previas
+        const prevEvs = Array.isArray(ped.eventosEjecutivos) ? ped.eventosEjecutivos : [];
+        const etapasOrdenadas = ['retirado_deposito', 'en_transito_caracas', 'recibido_fbparts'];
+        const eventosAcumulados = [];
+        for (const kEtapa of etapasOrdenadas) {
+            const meta = window.ETAPAS_EJECUTIVO_MAP[kEtapa];
+            if (meta.orden > infoTarget.orden) break;
+            const existente = prevEvs.find(ev => ev.paso === meta.etapa || ev.etapaKey === kEtapa);
+            eventosAcumulados.push({
+                paso: meta.etapa,
+                etapaKey: kEtapa,
+                tramo: 'ejecutivo_interurbano',
+                origenEjecutivo: true,
+                fecha: (kEtapa === nuevaEtapa || !existente?.fecha) ? fechaStr : existente.fecha,
+                hora: (kEtapa === nuevaEtapa || !existente?.hora) ? horaStr : existente.hora,
+                estatus: meta.etiqueta,
+                ubicacion: meta.ubicacion,
+                oficina: 'Inversiones F&B Parts'
+            });
+        }
+
+        const esRecibidoFinal = nuevaEtapa === 'recibido_fbparts';
+        const updRuta = {
+            tipoDespacho: 'ejecutivo',
+            etapaEjecutivo: nuevaEtapa,
+            estatusMotorizado: esRecibidoFinal ? 'Entregado' : 'En Ruta',
+            estado: esRecibidoFinal ? 'Completada' : 'En Ruta',
+            ...(fotoUrl ? { fotoEntregaUrl: fotoUrl } : {}),
+            ...(esRecibidoFinal ? { fechaEntrega: fechaStr, horaEntrega: horaStr } : {})
+        };
+
+        // Actualizar documento(s) en rutas_puntos (por rutaId o pedidoId)
+        let docsRutaUpd = [];
+        if (rutaId) {
+            const sById = await getDocs(query(collection(db, 'rutas_puntos'), where('rutaId', '==', rutaId)));
+            docsRutaUpd = sById.docs;
+        }
+        if (docsRutaUpd.length === 0 && pedidoId) {
+            const sByPed = await getDocs(query(collection(db, 'rutas_puntos'), where('pedidoId', '==', pedidoId)));
+            docsRutaUpd = sByPed.docs.filter(d => {
+                const x = d.data();
+                return x.tipoDespacho === 'ejecutivo' || x.etapaEjecutivo || x.monedaTarifa === 'EUR';
+            });
+        }
+        if (docsRutaUpd.length > 0) {
+            await Promise.all(docsRutaUpd.map(d => updateDoc(d.ref, updRuta)));
+        } else if (pedidoId) {
+            const creadaRutaId = await window.sincronizarDespachoEjecutivoEnRutas(pedidoId, { ...ped, etapaEjecutivo: nuevaEtapa });
+            if (creadaRutaId) {
+                const sCreada = await getDocs(query(collection(db, 'rutas_puntos'), where('rutaId', '==', creadaRutaId)));
+                await Promise.all(sCreada.docs.map(d => updateDoc(d.ref, updRuta)));
+            }
+        }
+
+        // Actualizar pedido sin marcar jamás el pedido del cliente como "Entregado"
+        if (pedidoId) {
+            const estadoClienteActual = String(ped.estado || 'Pendiente').trim();
+            let nuevoEstadoCliente = estadoClienteActual;
+            if (esRecibidoFinal) {
+                if (estadoClienteActual !== 'Entregado' && estadoClienteActual !== 'Procesado en Reventa' && estadoClienteActual !== 'Enviado') {
+                    nuevoEstadoCliente = 'En Depósito / Listo para Despacho';
+                }
+            } else if (estadoClienteActual === 'Pendiente' || estadoClienteActual === 'Procesando') {
+                nuevoEstadoCliente = 'En camino';
+            }
+
+            const motPedObj = window.obtenerMotorizadoPorNombre && ped.motorizado ? window.obtenerMotorizadoPorNombre(ped.motorizado) : null;
+            const mismoChoferEj = !ped.motorizado || window.esChoferEjecutivoObj(motPedObj) || ped.monedaTarifa === 'EUR';
+
+            const updPed = {
+                tipoDespacho: 'ejecutivo',
+                etapaEjecutivo: nuevaEtapa,
+                ejecutivoEstatus: esRecibidoFinal ? 'Entregado' : 'En Ruta',
+                estado: nuevoEstadoCliente,
+                progresoEjecutivo: {
+                    etapa: infoTarget.etapa,
+                    totalEtapas: 3,
+                    porcentaje: infoEtapaPorcentajeSafe(infoTarget),
+                    etiqueta: infoTarget.etiqueta
+                },
+                eventosEjecutivos: eventosAcumulados,
+                ...(fotoUrl ? { fotoEntregaUrl: fotoUrl } : {}),
+                ...(esRecibidoFinal ? { fechaEntregaEjecutivo: fechaStr } : {}),
+                ...(mismoChoferEj ? { estatusMotorizado: esRecibidoFinal ? 'Entregado' : 'En Ruta' } : {})
+            };
+            if (esRecibidoFinal && mismoChoferEj) updPed.fechaEntrega = fechaStr;
+
+            await updateDoc(doc(db, 'pedidos', pedidoId), updPed);
+            if (window.pedidosDBLocal && window.pedidosDBLocal[pedidoId]) {
+                Object.assign(window.pedidosDBLocal[pedidoId], updPed);
+            }
+            await window.sincronizarEtapaEjecutivoTrackingPublico(pedidoId, { ...ped, ...updPed });
+        }
+
+        if (window.cargarPuntosRuta) await window.cargarPuntosRuta();
+        if (typeof window.cargarPedidos === 'function') {
+            window._pedidosTodosCache = null;
+            if (document.getElementById('pedidos-mes-filtro')) document.getElementById('pedidos-mes-filtro').innerHTML = '';
+            await window.cargarPedidos();
+        }
+        const modalLiq = document.getElementById('modal-liquidar-motorizados');
+        if (modalLiq && modalLiq.style.display === 'flex' && typeof window.abrirLiquidacionMotorizados === 'function') {
+            await window.abrirLiquidacionMotorizados(true);
+        }
+
+        if (typeof Swal !== 'undefined') {
+            Swal.fire({
+                toast: true,
+                position: 'top-end',
+                icon: 'success',
+                title: esRecibidoFinal
+                    ? '🏢 Recibido en Depósito F&B Parts • Enviado a Liquidar (€)'
+                    : `✅ ${infoTarget.etiqueta} (${infoTarget.porcentaje}%)`,
+                showConfirmButton: false,
+                timer: 2800
+            });
+        }
+    } catch (err) {
+        console.error('Error actualizando etapa ejecutivo:', err);
+        alert('❌ Error al actualizar etapa del Chofer Ejecutivo: ' + (err?.message || err));
+    }
+};
+
+function infoEtapaPorcentajeSafe(info) {
+    return info?.porcentaje ?? 0;
+}
+
+// 📲 TARJETAS DE DESPACHOS EN RUTA (MÓVIL + ESCRITORIO WHATSAPP-FIRST + MULTI-PARADA + EJECUTIVO)
 window._despachosActivosMap = {};
 
 window.renderizarDespachosEnRutaCards = function(rutas) {
@@ -23193,6 +23852,13 @@ window.renderizarDespachosEnRutaCards = function(rutas) {
     const activas = (rutas || []).filter(r => {
         const firstP = (r.puntos && r.puntos[0]) || {};
         const pedLink = r.pedidoId && window.pedidosDBLocal ? window.pedidosDBLocal[r.pedidoId] : null;
+        const motCard = window.obtenerMotorizadoPorNombre ? window.obtenerMotorizadoPorNombre(r.chofer) : null;
+        const esEjCard = r.tipoDespacho === 'ejecutivo' || firstP.tipoDespacho === 'ejecutivo' || Boolean(r.etapaEjecutivo || firstP.etapaEjecutivo) || window.esChoferEjecutivoObj(motCard);
+        if (esEjCard) {
+            const et = r.etapaEjecutivo || firstP.etapaEjecutivo || (pedLink && pedLink.etapaEjecutivo) || 'asignado';
+            const estEj = firstP.estatusMotorizado || (pedLink && pedLink.ejecutivoEstatus) || '';
+            return et !== 'recibido_fbparts' && estEj !== 'Entregado' && !(r.puntos && r.puntos.length > 0 && r.puntos.every(x => x.estado === 'Completada'));
+        }
         const est = (pedLink && pedLink.estatusMotorizado) || firstP.estatusMotorizado || '';
         const terminado = est === 'Entregado' || (pedLink && pedLink.estado === 'Entregado') || (r.puntos && r.puntos.length > 0 && r.puntos.every(x => x.estado === 'Completada' || x.completada === true));
         return !terminado;
@@ -23214,6 +23880,10 @@ window.renderizarDespachosEnRutaCards = function(rutas) {
         const infoTar = window.obtenerInfoTarifaRuta(pedLink, firstP, r);
         const interurbanaTxt = (pedLink && pedLink.rutaInterurbana) || firstP.rutaInterurbana || r.rutaInterurbana || '';
         const paqNum = parseInt((pedLink && pedLink.cantidadPaquetes) || firstP.cantidadPaquetes || r.cantidadPaquetes || 1, 10) || 1;
+        const motCard = window.obtenerMotorizadoPorNombre ? window.obtenerMotorizadoPorNombre(r.chofer) : null;
+        const esEjecutivoCard = r.tipoDespacho === 'ejecutivo' || firstP.tipoDespacho === 'ejecutivo' || Boolean(r.etapaEjecutivo || firstP.etapaEjecutivo) || (infoTar.moneda === 'EUR' && (Boolean(interurbanaTxt) || window.esChoferEjecutivoObj(motCard)));
+        const etapaEjActual = r.etapaEjecutivo || firstP.etapaEjecutivo || (pedLink && pedLink.etapaEjecutivo) || 'asignado';
+
         const pagarFlete = !!(pedLink ? pedLink.pagarFleteOrigen : firstP.pagarFleteOrigen);
         const cobrar = !!(pedLink ? pedLink.cobrarEfectivoCliente : firstP.cobrarEfectivoCliente);
         const montoCobrar = parseFloat((pedLink ? (pedLink.cobroClienteUSD ?? pedLink.montoCobrarCliente) : (firstP.cobroClienteUSD ?? firstP.montoCobrarCliente)) || 0);
@@ -23222,7 +23892,7 @@ window.renderizarDespachosEnRutaCards = function(rutas) {
         const idTarget = r.pedidoId || r.rutaId;
 
         const puntosOrdenados = [...(r.puntos || [])].sort((a, b) => (a.orden || 0) - (b.orden || 0));
-        const esMultiParada = puntosOrdenados.length >= 2;
+        const esMultiParada = !esEjecutivoCard && puntosOrdenados.length >= 2;
         const completadas = puntosOrdenados.filter(p => p.estado === 'Completada' || p.completada === true).length;
         const totalParadas = puntosOrdenados.length;
         const porcentaje = totalParadas > 0 ? Math.round((completadas / totalParadas) * 100) : 0;
@@ -23232,7 +23902,20 @@ window.renderizarDespachosEnRutaCards = function(rutas) {
             : 'background:#dcfce7; color:#166534; border:1px solid #86efac;';
 
         let cuerpoParadasHtml = '';
-        if (esMultiParada) {
+        if (esEjecutivoCard) {
+            const infoE = window.ETAPAS_EJECUTIVO_MAP[etapaEjActual] || window.ETAPAS_EJECUTIVO_MAP.asignado;
+            cuerpoParadasHtml = `
+                <div style="margin:8px 0; padding:8px; background:#f5f3ff; border:1px solid #c7d2fe; border-radius:8px;">
+                    <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:6px; flex-wrap:wrap;">
+                        <span style="font-size:11px; font-weight:800; color:#3730a3;">
+                            🚐 Traslado Ejecutivo • Avance: ${infoE.porcentaje}%
+                        </span>
+                        ${r.pedidoId ? `<span style="font-size:10px; color:#0f766e; font-weight:700;">🔒 Origen oculto en rastreo</span>` : ''}
+                    </div>
+                    ${window.renderizarBotonesEtapasEjecutivo(r.pedidoId || '', r.rutaId, etapaEjActual, false)}
+                </div>
+            `;
+        } else if (esMultiParada) {
             const listaCheckboxes = puntosOrdenados.map((p, idx) => {
                 const isDone = p.estado === 'Completada' || p.completada === true;
                 const tipoLow = String(p.rawTipo || p.tipo || '').toLowerCase();
@@ -23285,9 +23968,11 @@ window.renderizarDespachosEnRutaCards = function(rutas) {
             cuerpoParadasHtml = `<div style="font-size:11.5px; color:#475569; margin:5px 0;">📍 ${SecuritySanitizer.escapeHtml(destino)}</div>`;
         }
 
-        const btnAccionFinal = esMultiParada
-            ? `<button type="button" onclick="window.culminarRutaMultiParada('${SecuritySanitizer.escapeHtml(r.rutaId)}')" style="background:#16a34a; color:#fff; border:none; padding:8px; border-radius:7px; font-size:12px; font-weight:800; cursor:pointer;">✅ Culminar Ruta</button>`
-            : `<button type="button" onclick="window.abrirControlHibridoCarrera('${srcTarget}', '${SecuritySanitizer.escapeHtml(idTarget)}', '${SecuritySanitizer.escapeHtml(r.rutaId)}', 'Entregado')" style="background:#16a34a; color:#fff; border:none; padding:8px; border-radius:7px; font-size:12px; font-weight:800; cursor:pointer;">✅ Marcar Entregado</button>`;
+        const btnAccionFinal = esEjecutivoCard
+            ? `<button type="button" onclick="window.avanzarEtapaEjecutivo('${SecuritySanitizer.escapeHtml(r.pedidoId || '')}', '${SecuritySanitizer.escapeHtml(r.rutaId)}', 'recibido_fbparts')" style="background:#3730a3; color:#fff; border:none; padding:8px; border-radius:7px; font-size:11.5px; font-weight:800; cursor:pointer;">🏢 Recibido F&B (📷)</button>`
+            : (esMultiParada
+                ? `<button type="button" onclick="window.culminarRutaMultiParada('${SecuritySanitizer.escapeHtml(r.rutaId)}')" style="background:#16a34a; color:#fff; border:none; padding:8px; border-radius:7px; font-size:12px; font-weight:800; cursor:pointer;">✅ Culminar Ruta</button>`
+                : `<button type="button" onclick="window.abrirControlHibridoCarrera('${srcTarget}', '${SecuritySanitizer.escapeHtml(idTarget)}', '${SecuritySanitizer.escapeHtml(r.rutaId)}', 'Entregado')" style="background:#16a34a; color:#fff; border:none; padding:8px; border-radius:7px; font-size:12px; font-weight:800; cursor:pointer;">✅ Marcar Entregado</button>`);
 
         return `
             <div style="background:#fff; border:1px solid #cbd5e1; border-left:4px solid ${color}; border-radius:10px; padding:10px 12px; box-shadow:0 2px 6px rgba(15,23,42,0.04);">
@@ -23692,7 +24377,7 @@ window.alCambiarMotorizadoModalPegarWA = function() {
     const selMon = document.getElementById('pwa-ruta-moneda');
     const inTar = document.getElementById('pwa-ruta-tarifa');
     if (!selMon || !inTar) return;
-    if (mot && (mot.tipo === 'Chofer Ejecutivo' || mot.monedaBase === 'EUR')) {
+    if (mot && window.esChoferEjecutivoObj(mot)) {
         selMon.value = 'EUR';
         inTar.value = (parseFloat(mot.tarifaBase) > 0 ? parseFloat(mot.tarifaBase) : 25.00).toFixed(2);
     } else {
@@ -24531,29 +25216,42 @@ window.abrirLiquidacionMotorizados = async function(recargarBD = true, preselecc
         } catch(e) {}
     }
 
-    // Construir lista unificada de carreras entregadas NO liquidadas (pedidos + rutas_puntos manuales)
+    // Construir lista unificada de carreras entregadas NO liquidadas (pedidos + rutas_puntos ejecutivas/manuales)
     const carreras = [];
     const pedidosConCarrera = new Set();
+    const rutasYaIncluidas = new Set();
 
     Object.keys(window.pedidosDBLocal || {}).forEach(docId => {
         const p = window.pedidosDBLocal[docId];
         if (!p.motorizado || (p.cliente && p.cliente.includes('RUTA MAESTRA MULTIPARADA'))) return;
-        const yaLiquidado = p.liquidado === true || p.pagoMotorizadoEstatus === 'Pagado';
+        const motPed = window.obtenerMotorizadoPorNombre ? window.obtenerMotorizadoPorNombre(p.motorizado) : null;
+        const esEjPed = p.tipoDespacho === 'ejecutivo' || p.monedaTarifa === 'EUR' || window.esChoferEjecutivoObj(motPed);
+        const yaLiquidado = esEjPed
+            ? (p.ejecutivoLiquidado === true || p.liquidado === true || p.pagoMotorizadoEstatus === 'Pagado')
+            : (p.liquidado === true || p.pagoMotorizadoEstatus === 'Pagado');
         if (yaLiquidado) return;
-        const esEntregado = p.estatusMotorizado === 'Entregado' || p.estado === 'Entregado' || p.rutaEstado === 'Completada';
+        const esEntregado = esEjPed
+            ? (p.etapaEjecutivo === 'recibido_fbparts' || p.ejecutivoEstatus === 'Entregado' || p.estatusMotorizado === 'Entregado')
+            : (p.estatusMotorizado === 'Entregado' || p.estado === 'Entregado' || p.rutaEstado === 'Completada');
         if (!esEntregado) return;
 
         pedidosConCarrera.add(docId);
-        const dateObj = window.parseFechaSegura ? window.parseFechaSegura(p.fechaEntrega || p.fechaRuta || p.fecha) : null;
+        if (p.rutaEjecutivaId) rutasYaIncluidas.add(p.rutaEjecutivaId);
+        if (p.rutaId) rutasYaIncluidas.add(p.rutaId);
+        if (p.trackingMotorizado) rutasYaIncluidas.add(p.trackingMotorizado);
+
+        const dateObj = window.parseFechaSegura ? window.parseFechaSegura(p.fechaEntregaEjecutivo || p.fechaEntrega || p.fechaRuta || p.fecha) : null;
         const infoT = window.obtenerInfoTarifaRuta ? window.obtenerInfoTarifaRuta(p) : { moneda: 'USD', simbolo: '$', monto: parseFloat(p.tarifaMotorizadoUSD || p.tarifaMotorizado) || 0 };
         carreras.push({
             uid: `ped_${docId}`,
             source: 'pedidos',
             id: docId,
-            rutaId: p.rutaId || p.trackingMotorizado || '',
+            pedidoId: docId,
+            tipoDespacho: p.tipoDespacho || (esEjPed ? 'ejecutivo' : ''),
+            rutaId: p.rutaEjecutivaId || p.rutaId || p.trackingMotorizado || '',
             motorizado: p.motorizado,
-            motorizadoId: p.motorizadoId || (window.obtenerMotorizadoPorNombre(p.motorizado)?.id || p.motorizado),
-            fecha: p.fechaEntrega || p.fechaRuta || p.fecha || '',
+            motorizadoId: p.motorizadoId || (motPed?.id || p.motorizado),
+            fecha: p.fechaEntregaEjecutivo || p.fechaEntrega || p.fechaRuta || p.fecha || '',
             fechaObj: dateObj,
             cliente: p.cliente || 'Cliente',
             destino: p.zonaNombre || p.rutasMotorizado || p.direccion || 'Entrega',
@@ -24575,9 +25273,10 @@ window.abrirLiquidacionMotorizados = async function(recargarBD = true, preselecc
         const gruposManual = {};
         snapRutas.forEach(d => {
             const r = d.data();
-            if (r.pedidoId && pedidosConCarrera.has(r.pedidoId)) return;
-            if (r.pedidoId) return; // evitar duplicado con pedidos
             const rId = r.rutaId || d.id;
+            const esEjDoc = r.tipoDespacho === 'ejecutivo' || Boolean(r.etapaEjecutivo) || r.monedaTarifa === 'EUR';
+            if (r.pedidoId && !esEjDoc) return; // evitar duplicado para carreras normales vinculadas a pedido
+            if (r.pedidoId && esEjDoc && (rutasYaIncluidas.has(rId) || (pedidosConCarrera.has(r.pedidoId) && !r.rutaId))) return;
             if (!gruposManual[rId]) gruposManual[rId] = [];
             gruposManual[rId].push({ docId: d.id, ...r });
         });
@@ -24587,7 +25286,7 @@ window.abrirLiquidacionMotorizados = async function(recargarBD = true, preselecc
             if (!f.chofer) return;
             const yaLiquidado = f.liquidado === true || f.pagoMotorizadoEstatus === 'Pagado';
             if (yaLiquidado) return;
-            const esEntregado = f.estatusMotorizado === 'Entregado' || arr.every(x => x.estado === 'Completada');
+            const esEntregado = f.estatusMotorizado === 'Entregado' || f.etapaEjecutivo === 'recibido_fbparts' || arr.every(x => x.estado === 'Completada');
             if (!esEntregado) return;
             const dateObj = window.parseFechaSegura ? window.parseFechaSegura(f.fechaEntrega || f.fecha) : null;
             const infoT = window.obtenerInfoTarifaRuta
@@ -24597,6 +25296,8 @@ window.abrirLiquidacionMotorizados = async function(recargarBD = true, preselecc
                 uid: `ruta_${rId}`,
                 source: 'rutas_puntos',
                 id: rId,
+                pedidoId: f.pedidoId || '',
+                tipoDespacho: f.tipoDespacho || '',
                 docIds: arr.map(x => x.docId),
                 rutaId: rId,
                 motorizado: f.chofer,
@@ -24976,13 +25677,19 @@ window.registrarLiquidacionMotorizado = async function(nombreChofer) {
                 efectivoCobradoMotorizado: item.efectivo
             };
             if (item.source === 'pedidos') {
-                await updateDoc(doc(db, 'pedidos', item.id), upd);
+                await updateDoc(doc(db, 'pedidos', item.id), {
+                    ...upd,
+                    ...(item.tipoDespacho === 'ejecutivo' ? { ejecutivoLiquidado: true } : {})
+                });
                 if (item.rutaId) {
                     const sR = await getDocs(query(collection(db, 'rutas_puntos'), where('rutaId', '==', item.rutaId)));
                     await Promise.all(sR.docs.map(d => updateDoc(d.ref, upd)));
                 }
             } else if (item.docIds) {
                 await Promise.all(item.docIds.map(dId => updateDoc(doc(db, 'rutas_puntos', dId), upd)));
+                if (item.pedidoId && item.tipoDespacho === 'ejecutivo') {
+                    await updateDoc(doc(db, 'pedidos', item.pedidoId), { ejecutivoLiquidado: true });
+                }
             }
         }
 
@@ -25656,7 +26363,7 @@ Responde ÚNICAMENTE con un JSON válido con esta estructura exacta:
     }
 };
 
-window.unificarEventosInternacionalNacional = function(eventosIntl = [], eventosNac = [], agenciaNac = '') {
+window.unificarEventosInternacionalNacional = function(eventosIntl = [], eventosNac = [], agenciaNac = '', eventosEjecutivo = []) {
     const mapIntl = (Array.isArray(eventosIntl) ? eventosIntl : []).map((ev, i) => ({
         paso: ev.paso || (i + 1),
         tramo: 'internacional',
@@ -25667,9 +26374,22 @@ window.unificarEventosInternacionalNacional = function(eventosIntl = [], eventos
         oficina: 'Logística Internacional F&B Parts'
     }));
 
+    const mapEjecutivo = (Array.isArray(eventosEjecutivo) ? eventosEjecutivo : []).map((ev, i) => ({
+        paso: ev.paso || (i + 1),
+        tramo: 'ejecutivo_interurbano',
+        origenEjecutivo: true,
+        fecha: String(ev.fecha || '').trim(),
+        hora: String(ev.hora || '').trim(),
+        ubicacion: window.sanitizarTextoOrigenEjecutivo ? window.sanitizarTextoOrigenEjecutivo(ev.ubicacion || 'Depósito Principal') : String(ev.ubicacion || 'Depósito Principal').trim(),
+        estatus: window.sanitizarTextoOrigenEjecutivo ? window.sanitizarTextoOrigenEjecutivo(ev.estatus || 'Traslado logístico') : String(ev.estatus || 'Traslado logístico').trim(),
+        oficina: 'Inversiones F&B Parts'
+    }));
+
     const mapNac = (Array.isArray(eventosNac) ? eventosNac : []).map((ev, i) => ({
         paso: ev.paso || (i + 1),
         tramo: ev.tramo || 'nacional',
+        ...(ev.origenLocalRuta ? { origenLocalRuta: true } : {}),
+        ...(ev.origenEjecutivo ? { origenEjecutivo: true } : {}),
         fecha: String(ev.fecha || '').trim(),
         hora: String(ev.hora || '').trim(),
         ubicacion: String(ev.ubicacion || 'Venezuela').trim(),
@@ -25679,7 +26399,7 @@ window.unificarEventosInternacionalNacional = function(eventosIntl = [], eventos
 
     const vistos = new Set();
     const out = [];
-    [...mapNac, ...mapIntl].forEach(ev => {
+    [...mapNac, ...mapEjecutivo, ...mapIntl].forEach(ev => {
         const key = `${ev.tramo}|${ev.fecha.toUpperCase()}|${ev.estatus.toUpperCase()}`;
         if (!vistos.has(key)) {
             vistos.add(key);
@@ -25781,15 +26501,26 @@ window.sincronizarPedidoTrackingPublico = async function(docId, ped) {
             try { await deleteDoc(doc(db, 'tracking_publico', legacyFbpPrefix)); } catch (_) {}
         }
 
+        const eventosEjRaw = Array.isArray(ped.eventosEjecutivos) ? ped.eventosEjecutivos : [];
+        const eventosEjecutivo = eventosEjRaw.map((ev, i) => ({
+            ...ev,
+            paso: ev.paso || (i + 1),
+            tramo: 'ejecutivo_interurbano',
+            origenEjecutivo: true,
+            estatus: window.sanitizarTextoOrigenEjecutivo ? window.sanitizarTextoOrigenEjecutivo(ev.estatus) : ev.estatus,
+            ubicacion: window.sanitizarTextoOrigenEjecutivo ? window.sanitizarTextoOrigenEjecutivo(ev.ubicacion) : ev.ubicacion,
+            oficina: 'Inversiones F&B Parts'
+        }));
+
         // CASO A: Solo Tramo Internacional (aún sin guía nacional en Venezuela)
         if (guiasNacionales.length === 0 && eventosIntl.length > 0) {
             const enCentroLogistico = estLow.includes('casillero') || estLow.includes('sucursal') || lastIntlTxt.includes('centro logistico') || lastIntlTxt.includes('centro logístico') || lastIntlTxt.includes('listo para despacho') || lastIntlTxt.includes('caracas');
-            const estadoActual = enCentroLogistico ? 'en_sucursal' : 'en_transito';
-            const estadoTexto = enCentroLogistico
+            const estadoActual = ped.etapaEjecutivo === 'recibido_fbparts' ? 'en_sucursal' : (enCentroLogistico ? 'en_sucursal' : 'en_transito');
+            const estadoTexto = ped.progresoEjecutivo?.etiqueta || (enCentroLogistico
                 ? 'Recibido en Centro Logístico F&B Parts — Caracas (Listo para envío nacional)'
-                : 'En tránsito logístico internacional hacia Venezuela';
+                : 'En tránsito logístico internacional hacia Venezuela');
 
-            const movs = window.unificarEventosInternacionalNacional(eventosIntl, [], '');
+            const movs = window.unificarEventosInternacionalNacional(eventosIntl, [], '', eventosEjecutivo);
             const payloadIntl = {
                 codigoGuia: codigoFBP,
                 codigoGuiaPublica: codigoFBP,
@@ -25805,6 +26536,7 @@ window.sincronizarPedidoTrackingPublico = async function(docId, ped) {
                 ciudadDestino: 'Venezuela',
                 fechaEmision: ped.fecha || new Date().toLocaleDateString('es-VE'),
                 fechaActualizacion: new Date().toISOString(),
+                ...(ped.progresoEjecutivo ? { progresoEjecutivo: ped.progresoEjecutivo } : {}),
                 ...(ped.progresoRutaLocal ? { progresoRutaLocal: ped.progresoRutaLocal } : {}),
                 historialMovimientos: movs
             };
@@ -25813,17 +26545,30 @@ window.sincronizarPedidoTrackingPublico = async function(docId, ped) {
             return;
         }
 
-        // CASO B: Tiene Guía(s) Nacional(es) — Fusionar tramo internacional + tramo nacional sin perder eventos de extensión
+        // CASO A2: Solo Tramo Ejecutivo Interurbano (aún sin guía nacional en Venezuela ni internacional)
+        if (guiasNacionales.length === 0 && (eventosEjecutivo.length > 0 || ped.progresoEjecutivo || ped.tipoDespacho === 'ejecutivo')) {
+            if (window.sincronizarEtapaEjecutivoTrackingPublico) {
+                await window.sincronizarEtapaEjecutivoTrackingPublico(docId, ped);
+            }
+            return;
+        }
+
+        // CASO B: Tiene Guía(s) Nacional(es) — Fusionar tramo internacional + tramo ejecutivo + tramo nacional sin perder eventos de extensión
         for (const gObj of guiasNacionales) {
             let movsExistentesNac = [];
+            let movsEjPrev = [];
             let prevDoc = null;
             try {
                 const snapPrev = await getDoc(doc(db, 'tracking_publico', gObj.numero));
                 if (snapPrev.exists()) {
                     prevDoc = snapPrev.data();
-                    if (Array.isArray(prevDoc.historialMovimientos)) {
-                        movsExistentesNac = prevDoc.historialMovimientos.filter(m => m.tramo !== 'internacional' && !(window._esCourierInternacionalPrivado && window._esCourierInternacionalPrivado(`${m.oficina || ''} ${m.estatus || ''}`)));
-                    }
+                } else {
+                    const spPed = await getDoc(doc(db, 'tracking_publico', docId));
+                    if (spPed.exists()) prevDoc = spPed.data();
+                }
+                if (prevDoc && Array.isArray(prevDoc.historialMovimientos)) {
+                    movsExistentesNac = prevDoc.historialMovimientos.filter(m => m.tramo !== 'internacional' && m.tramo !== 'ejecutivo_interurbano' && !m.origenEjecutivo && !(window._esCourierInternacionalPrivado && window._esCourierInternacionalPrivado(`${m.oficina || ''} ${m.estatus || ''}`)));
+                    movsEjPrev = prevDoc.historialMovimientos.filter(m => m && (m.tramo === 'ejecutivo_interurbano' || m.origenEjecutivo));
                 }
             } catch(ePrev) {}
 
@@ -25836,7 +26581,7 @@ window.sincronizarPedidoTrackingPublico = async function(docId, ped) {
                     estatus: estLow.includes('entregad')
                         ? 'Entregado al cliente (Confirmado por F&B Parts)'
                         : `Despacho nacional registrado vía ${gObj.agencia}`,
-                    ubicacion: ped.rutasMotorizado ? ped.rutasMotorizado.toUpperCase() : 'Caracas, Venezuela',
+                    ubicacion: (ped.tipoDespacho === 'ejecutivo' || ped.rutaInterurbana) ? 'Caracas, Venezuela' : (ped.rutasMotorizado ? window.sanitizarTextoOrigenEjecutivo(ped.rutasMotorizado).toUpperCase() : 'Caracas, Venezuela'),
                     oficina: gObj.agencia
                 });
             }
@@ -25851,7 +26596,8 @@ window.sincronizarPedidoTrackingPublico = async function(docId, ped) {
                     movsNacCombinados.push(ml);
                 }
             });
-            const movsUnificados = window.unificarEventosInternacionalNacional(eventosIntl, movsNacCombinados, gObj.agencia);
+            const movsEjCombinados = eventosEjecutivo.length > 0 ? [...eventosEjecutivo].reverse() : movsEjPrev;
+            const movsUnificados = window.unificarEventosInternacionalNacional(eventosIntl, movsNacCombinados, gObj.agencia, movsEjCombinados);
 
             let estadoClaveSync = (prevDoc && !(window._esCourierInternacionalPrivado && window._esCourierInternacionalPrivado(prevDoc.agencia || prevDoc.courier || ''))) ? (prevDoc.estadoActual || 'en_transito') : 'en_transito';
             if (estLow.includes('entregad')) estadoClaveSync = 'entregado';
@@ -25860,8 +26606,9 @@ window.sincronizarPedidoTrackingPublico = async function(docId, ped) {
 
             const estadoTextoPrev = prevDoc?.estadoTexto && !(window._esCourierInternacionalPrivado && window._esCourierInternacionalPrivado(prevDoc.estadoTexto)) ? prevDoc.estadoTexto : '';
             const progRutaSync = ped.progresoRutaLocal || prevDoc?.progresoRutaLocal || null;
-            const ciudadPublicaSegura = progRutaSync
-                ? (ped.ciudadDestino || prevDoc?.ciudadDestino || 'Venezuela')
+            const progEjSync = ped.progresoEjecutivo || prevDoc?.progresoEjecutivo || null;
+            const ciudadPublicaSegura = (progRutaSync || progEjSync || ped.tipoDespacho === 'ejecutivo' || ped.rutaInterurbana)
+                ? (window.sanitizarTextoOrigenEjecutivo(ped.ciudadDestino || prevDoc?.ciudadDestino || 'Venezuela') || 'Venezuela')
                 : (ped.rutasMotorizado ? ped.rutasMotorizado.toUpperCase() : (prevDoc?.ciudadDestino || 'Venezuela'));
 
             const payloadNac = {
@@ -25880,6 +26627,7 @@ window.sincronizarPedidoTrackingPublico = async function(docId, ped) {
                 fechaActualizacion: new Date().toISOString(),
                 ciudadDestino: ciudadPublicaSegura,
                 ...(progRutaSync ? { progresoRutaLocal: progRutaSync } : {}),
+                ...(progEjSync ? { progresoEjecutivo: progEjSync } : {}),
                 historialMovimientos: movsUnificados
             };
 
