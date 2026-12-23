@@ -5649,10 +5649,18 @@ REGLAS CRÍTICAS:
                 else if (estLowSync.includes('retiro') || estLowSync.includes('sucursal') || estLowSync.includes('casillero')) estadoClaveSync = 'en_sucursal';
                 else if (estLowSync.includes('pendiente')) estadoClaveSync = 'en_origen';
 
+                const destFallback = window.formatearDestinatarioPublico
+                    ? window.formatearDestinatarioPublico(
+                        datosActualizados.cliente,
+                        window.obtenerRifClientePorNombre ? window.obtenerRifClientePorNombre(datosActualizados.cliente, datosActualizados) : ''
+                    )
+                    : (datosActualizados.cliente || 'Cliente F&B');
                 for (const gCod of guiasSync) {
                     if (gCod.toLowerCase() === 'pendiente') continue;
                     const payloadPublico = {
                         codigoGuia: gCod,
+                        destinatario: destFallback,
+                        cliente: destFallback,
                         estadoActual: estadoClaveSync,
                         estadoTexto: estadoClaveSync === 'entregado'
                             ? 'Entregado al cliente (Confirmado por F&B Parts)'
@@ -23586,11 +23594,10 @@ window.sincronizarEtapaEjecutivoTrackingPublico = async function(pedidoId, pedOv
         const codigoFBP = infoCorr.codigoFBP;
         const numCorrelativo = infoCorr.numCorrelativo;
 
-        let clienteSanitizado = 'Cliente F&B';
-        if (ped.cliente) {
-            const pts = String(ped.cliente).trim().split(/\s+/);
-            clienteSanitizado = pts.length >= 2 ? `${pts[0]} ${pts[1][0]}.` : pts[0];
-        }
+        const rifClienteEj = window.obtenerRifClientePorNombre ? window.obtenerRifClientePorNombre(ped.cliente, ped) : (ped.rif || '');
+        const clienteSanitizado = window.formatearDestinatarioPublico
+            ? window.formatearDestinatarioPublico(ped.cliente, rifClienteEj)
+            : (ped.cliente ? String(ped.cliente).trim() : 'Cliente F&B');
 
         const tokensPrivados = String(ped.trackingInternacionalInterno || '').toLowerCase().split(/[\s,;/]+/).filter(t => t.length >= 4);
         let guiaNacDocId = '';
@@ -23645,7 +23652,8 @@ window.sincronizarEtapaEjecutivoTrackingPublico = async function(pedidoId, pedOv
             ordenId: String(numCorrelativo),
             agencia: (guiaNacDocId && prevDocBase?.agencia) ? prevDocBase.agencia : 'Inversiones F&B Parts',
             courier: (guiaNacDocId && prevDocBase?.courier) ? prevDocBase.courier : 'INVERSIONES F&B PARTS',
-            cliente: prevDocBase?.cliente || clienteSanitizado,
+            destinatario: clienteSanitizado,
+            cliente: clienteSanitizado,
             estadoActual,
             estadoTexto,
             ciudadDestino: 'Venezuela',
@@ -24038,11 +24046,10 @@ window.sincronizarProgresoRutaTrackingPublico = async function(pedidoId, puntos 
         const codigoFBP = infoCorr.codigoFBP;
         const numCorrelativo = infoCorr.numCorrelativo;
 
-        let clienteSanitizado = 'Cliente F&B';
-        if (ped.cliente) {
-            const pts = String(ped.cliente).trim().split(/\s+/);
-            clienteSanitizado = pts.length >= 2 ? `${pts[0]} ${pts[1][0]}.` : pts[0];
-        }
+        const rifClienteLoc = window.obtenerRifClientePorNombre ? window.obtenerRifClientePorNombre(ped.cliente, ped) : (ped.rif || '');
+        const clienteSanitizado = window.formatearDestinatarioPublico
+            ? window.formatearDestinatarioPublico(ped.cliente, rifClienteLoc)
+            : (ped.cliente ? String(ped.cliente).trim() : 'Cliente F&B');
 
         // Resolver ciudad destino pública sin exponer direcciones privadas de retiro
         const ciudadDestLim = SecuritySanitizer.cleanText(ped.ciudadDestino || 'Venezuela', 60) || 'Venezuela';
@@ -24152,7 +24159,8 @@ window.sincronizarProgresoRutaTrackingPublico = async function(pedidoId, puntos 
             ordenId: String(numCorrelativo),
             agencia: agNac || prevDocBase?.agencia || 'Inversiones F&B Parts',
             courier: (agNac ? agNac.toUpperCase() : (prevDocBase?.courier || 'INVERSIONES F&B PARTS')),
-            cliente: prevDocBase?.cliente || clienteSanitizado,
+            destinatario: clienteSanitizado,
+            cliente: clienteSanitizado,
             paisOrigenInternacional: ped.paisOrigenInternacional || prevDocBase?.paisOrigenInternacional || '',
             estadoActual,
             estadoTexto,
@@ -26409,6 +26417,57 @@ window.unificarEventosInternacionalNacional = function(eventosIntl = [], eventos
     return out;
 };
 
+window.esEmpresaOEntidadPublica = function(nombre, rif = '') {
+    const rifNorm = String(rif || '').trim().toUpperCase();
+    if (/^[JG](?:-|\s|\d|$)/.test(rifNorm)) return true;
+
+    const raw = String(nombre || '').trim().replace(/\s+/g, ' ');
+    if (!raw) return false;
+    const norm = raw
+        .toUpperCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '');
+
+    const regexSiglas = /(?:^|[\s,./(;-])(C\.?\s*A\.?|S\.?\s*A\.?|S\.?\s*R\.?\s*L\.?|C\.?\s*POR\s*A\.?|S\.?\s*A\.?\s*S\.?|F\.?\s*P\.?|LTDA\.?|L\.?\s*T\.?\s*D\.?\s*A\.?)(?=$|[\s,.)/;-])/i;
+    if (regexSiglas.test(norm)) return true;
+
+    const regexPalabras = /\b(SEGUROS?|ASEGURADORAS?|SERVICIOS?|INVERSIONES|COMERCIAL(?:IZADORA)?|CORPORACION|GRUPO|TALLER(?:ES)?|AUTO(?:MOTRIZ|PARTES|REPUESTOS|MOBILE?S?)?|REPUESTOS?|INDUSTRIAS?|DISTRIBUIDORAS?|SUMINISTROS?|IMPORTADORA|CONSTRUCTORA|CLINICA|HOSPITAL|FARMACIA|CONDOMINIO|ASOCIACION|FUNDACION|BANCO|TRANSPORTE(?:S)?|LOGISTICA|MANTENIMIENTO|TECNOLOGIA|CONSUL(?:TORA|TORES)|FERRETERIA|MOTORS?|PARTS)\b/i;
+    return regexPalabras.test(norm);
+};
+
+window.obtenerRifClientePorNombre = function(nombre, ped = null) {
+    const rifPed = String(ped?.rif || ped?.clienteRif || ped?.cedulaRif || '').trim();
+    if (rifPed) return rifPed;
+    if (ped?.clienteId && window.clientesDBLocal?.[ped.clienteId]?.rif) {
+        return String(window.clientesDBLocal[ped.clienteId].rif).trim();
+    }
+    const nomUp = String(nombre || '').trim().replace(/\s+/g, ' ').toUpperCase();
+    if (!nomUp || !window.clientesDBLocal) return '';
+    for (const key in window.clientesDBLocal) {
+        const cli = window.clientesDBLocal[key];
+        if (!cli) continue;
+        const cliNom = String(cli.nombre || '').trim().replace(/\s+/g, ' ').toUpperCase();
+        if (cliNom && cliNom === nomUp && cli.rif) {
+            return String(cli.rif).trim();
+        }
+    }
+    return '';
+};
+
+window.formatearDestinatarioPublico = function(nombre, rif = '') {
+    const limpio = String(nombre || '').trim().replace(/\s+/g, ' ');
+    if (!limpio) return 'Cliente F&B';
+    if (window.esEmpresaOEntidadPublica(limpio, rif)) {
+        return limpio.toUpperCase();
+    }
+    const pts = limpio.split(/\s+/);
+    if (pts.length >= 2) {
+        const inicial = pts[1].replace(/^[^A-Za-zÁÉÍÓÚÜÑáéíóúüñ0-9]/, '').charAt(0) || pts[1].charAt(0);
+        return inicial ? `${pts[0]} ${inicial.toUpperCase()}.` : pts[0];
+    }
+    return pts[0];
+};
+
 window.sincronizarPedidoTrackingPublico = async function(docId, ped) {
     if (!docId || !ped) return;
     try {
@@ -26438,11 +26497,10 @@ window.sincronizarPedidoTrackingPublico = async function(docId, ped) {
         }));
         const paisOrigen = ped.paisOrigenInternacional || 'Origen Internacional';
 
-        let clienteSanitizado = 'Cliente F&B';
-        if (ped.cliente) {
-            const pts = String(ped.cliente).trim().split(/\s+/);
-            clienteSanitizado = pts.length >= 2 ? `${pts[0]} ${pts[1][0]}.` : pts[0];
-        }
+        const rifCliente = window.obtenerRifClientePorNombre ? window.obtenerRifClientePorNombre(ped.cliente, ped) : (ped.rif || '');
+        const clienteSanitizado = window.formatearDestinatarioPublico
+            ? window.formatearDestinatarioPublico(ped.cliente, rifCliente)
+            : (ped.cliente ? String(ped.cliente).trim() : 'Cliente F&B');
 
         // Recoger SOLO guías nacionales venezolanas (nunca DHL/UPS/USPS/FedEx ni códigos privados)
         const guiasNacionales = [];
@@ -26529,6 +26587,7 @@ window.sincronizarPedidoTrackingPublico = async function(docId, ped) {
                 ordenId: String(numCorrelativo),
                 agencia: 'Inversiones F&B Parts',
                 courier: 'INVERSIONES F&B PARTS',
+                destinatario: clienteSanitizado,
                 cliente: clienteSanitizado,
                 paisOrigenInternacional: paisOrigen,
                 estadoActual,
@@ -26619,6 +26678,7 @@ window.sincronizarPedidoTrackingPublico = async function(docId, ped) {
                 ordenId: String(numCorrelativo),
                 agencia: gObj.agencia,
                 courier: String(gObj.agencia || 'ENCOMIENDA').toUpperCase(),
+                destinatario: clienteSanitizado,
                 cliente: clienteSanitizado,
                 paisOrigenInternacional: paisOrigen,
                 estadoActual: estadoClaveSync,
@@ -26636,6 +26696,27 @@ window.sincronizarPedidoTrackingPublico = async function(docId, ped) {
             if (gObj === guiasNacionales[0]) {
                 await setDoc(doc(db, 'tracking_publico', docId), payloadNac);
                 await setDoc(doc(db, 'tracking_publico', codigoFBP), payloadNac);
+            }
+        }
+
+        // CASO C: Sin guía nacional nueva, actualizar destinatario si ya existen documentos públicos del pedido
+        if (guiasNacionales.length === 0) {
+            const idsRespaldo = new Set([docId, codigoFBP]);
+            if (ped.trackingMotorizado && String(ped.trackingMotorizado).trim()) {
+                idsRespaldo.add(String(ped.trackingMotorizado).trim());
+            }
+            for (const targetPubId of idsRespaldo) {
+                if (!targetPubId) continue;
+                try {
+                    const snapPub = await getDoc(doc(db, 'tracking_publico', targetPubId));
+                    if (snapPub.exists()) {
+                        await setDoc(doc(db, 'tracking_publico', targetPubId), {
+                            destinatario: clienteSanitizado,
+                            cliente: clienteSanitizado,
+                            fechaActualizacion: new Date().toISOString()
+                        }, { merge: true });
+                    }
+                } catch (_) {}
             }
         }
     } catch (e) {

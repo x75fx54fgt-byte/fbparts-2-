@@ -493,15 +493,27 @@ async function sincronizarTrackingPublico({ codigoGuia, codigoGuiaPublica, numer
 
         const carrierPublico = esSoloInternacional ? 'Inversiones F&B Parts' : carrierNombreRaw;
 
-        let clienteSanitizado = 'Cliente F&B';
-        if (pedido?.cliente) {
-            const parts = pedido.cliente.trim().split(/\s+/);
+        const esEmpresaPublica = (nom, r = '') => {
+            const rifN = String(r || '').trim().toUpperCase();
+            if (/^[JG](?:-|\s|\d|$)/.test(rifN)) return true;
+            const rawN = String(nom || '').trim().replace(/\s+/g, ' ');
+            if (!rawN) return false;
+            const nNorm = rawN.toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+            if (/(?:^|[\s,./(;-])(C\.?\s*A\.?|S\.?\s*A\.?|S\.?\s*R\.?\s*L\.?|C\.?\s*POR\s*A\.?|S\.?\s*A\.?\s*S\.?|F\.?\s*P\.?|LTDA\.?|L\.?\s*T\.?\s*D\.?\s*A\.?)(?=$|[\s,.)/;-])/i.test(nNorm)) return true;
+            return /\b(SEGUROS?|ASEGURADORAS?|SERVICIOS?|INVERSIONES|COMERCIAL(?:IZADORA)?|CORPORACION|GRUPO|TALLER(?:ES)?|AUTO(?:MOTRIZ|PARTES|REPUESTOS|MOBILE?S?)?|REPUESTOS?|INDUSTRIAS?|DISTRIBUIDORAS?|SUMINISTROS?|IMPORTADORA|CONSTRUCTORA|CLINICA|HOSPITAL|FARMACIA|CONDOMINIO|ASOCIACION|FUNDACION|BANCO|TRANSPORTE(?:S)?|LOGISTICA|MANTENIMIENTO|TECNOLOGIA|CONSUL(?:TORA|TORES)|FERRETERIA|MOTORS?|PARTS)\b/i.test(nNorm);
+        };
+        const formatearDestinatarioPublico = (nom, r = '') => {
+            const limpio = String(nom || '').trim().replace(/\s+/g, ' ');
+            if (!limpio) return 'Cliente F&B';
+            if (esEmpresaPublica(limpio, r)) return limpio.toUpperCase();
+            const parts = limpio.split(/\s+/);
             if (parts.length >= 2) {
-                clienteSanitizado = `${parts[0]} ${parts[1][0]}.`;
-            } else {
-                clienteSanitizado = parts[0];
+                const ini = parts[1].replace(/^[^A-Za-zÁÉÍÓÚÜÑáéíóúüñ0-9]/, '').charAt(0) || parts[1].charAt(0);
+                return ini ? `${parts[0]} ${ini.toUpperCase()}.` : parts[0];
             }
-        }
+            return parts[0];
+        };
+        const clienteSanitizado = formatearDestinatarioPublico(pedido?.cliente, pedido?.rif || pedido?.clienteRif || '');
 
         let estadoClave = 'en_transito';
         const estatusEstandar = (datosEstructurados?.estadoEstandar || normalizado?.estado || '').toUpperCase();
@@ -584,6 +596,7 @@ async function sincronizarTrackingPublico({ codigoGuia, codigoGuiaPublica, numer
             pedidoId: pedido?.id || '',
             courier: courierTipo,
             agencia: carrierPublico,
+            destinatario: clienteSanitizado,
             cliente: clienteSanitizado,
             paisOrigenInternacional: pedido?.paisOrigenInternacional || '',
             estadoActual: estadoClave,

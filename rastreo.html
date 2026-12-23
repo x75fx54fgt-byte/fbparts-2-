@@ -253,7 +253,7 @@
                 <div class="mt-4 grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-3 border-t border-gray-100 text-xs">
                     <div class="bg-gray-50 rounded-xl p-2.5">
                         <div class="text-[10px] uppercase font-bold text-gray-400">Destinatario</div>
-                        <div id="txt-cliente-nombre" class="font-semibold text-gray-800 truncate mt-0.5">Cliente F&amp;B</div>
+                        <div id="txt-cliente-nombre" class="font-semibold text-gray-800 break-words leading-snug mt-0.5">Cliente F&amp;B</div>
                     </div>
                     <div class="bg-gray-50 rounded-xl p-2.5">
                         <div class="text-[10px] uppercase font-bold text-gray-400">Fecha de Despacho</div>
@@ -532,10 +532,40 @@
             return res;
         }
 
-        function sanitizarNombreCliente(nombre) {
-            if (!nombre) return 'Cliente F&B';
-            const p = String(nombre).trim().split(/\s+/);
-            return p.length >= 2 ? `${p[0]} ${p[1][0]}.` : p[0];
+        function esEmpresaOEntidadPublica(nombre, rif = '') {
+            const rifNorm = String(rif || '').trim().toUpperCase();
+            if (/^[JG](?:-|\s|\d|$)/.test(rifNorm)) return true;
+
+            const raw = String(nombre || '').trim().replace(/\s+/g, ' ');
+            if (!raw) return false;
+            const norm = raw
+                .toUpperCase()
+                .normalize('NFD')
+                .replace(/[\u0300-\u036f]/g, '');
+
+            const regexSiglas = /(?:^|[\s,./(;-])(C\.?\s*A\.?|S\.?\s*A\.?|S\.?\s*R\.?\s*L\.?|C\.?\s*POR\s*A\.?|S\.?\s*A\.?\s*S\.?|F\.?\s*P\.?|LTDA\.?|L\.?\s*T\.?\s*D\.?\s*A\.?)(?=$|[\s,.)/;-])/i;
+            if (regexSiglas.test(norm)) return true;
+
+            const regexPalabras = /\b(SEGUROS?|ASEGURADORAS?|SERVICIOS?|INVERSIONES|COMERCIAL(?:IZADORA)?|CORPORACION|GRUPO|TALLER(?:ES)?|AUTO(?:MOTRIZ|PARTES|REPUESTOS|MOBILE?S?)?|REPUESTOS?|INDUSTRIAS?|DISTRIBUIDORAS?|SUMINISTROS?|IMPORTADORA|CONSTRUCTORA|CLINICA|HOSPITAL|FARMACIA|CONDOMINIO|ASOCIACION|FUNDACION|BANCO|TRANSPORTE(?:S)?|LOGISTICA|MANTENIMIENTO|TECNOLOGIA|CONSUL(?:TORA|TORES)|FERRETERIA|MOTORS?|PARTS)\b/i;
+            return regexPalabras.test(norm);
+        }
+
+        function formatearDestinatarioPublico(nombre, rif = '') {
+            const limpio = String(nombre || '').trim().replace(/\s+/g, ' ');
+            if (!limpio) return 'Cliente F&B';
+            if (esEmpresaOEntidadPublica(limpio, rif)) {
+                return limpio.toUpperCase();
+            }
+            const p = limpio.split(/\s+/);
+            if (p.length >= 2) {
+                const inicial = p[1].replace(/^[^A-Za-zÁÉÍÓÚÜÑáéíóúüñ0-9]/, '').charAt(0) || p[1].charAt(0);
+                return inicial ? `${p[0]} ${inicial.toUpperCase()}.` : p[0];
+            }
+            return p[0];
+        }
+
+        function sanitizarNombreCliente(nombre, rif = '') {
+            return formatearDestinatarioPublico(nombre, rif);
         }
 
         function mapearEstadoClave(raw) {
@@ -673,6 +703,22 @@
                     const docData = parseFirestoreDoc(await respT.json());
                     if (docData) {
                         const fusionado = fusionarTramoInternacionalEnDoc(docData, pedidoContexto);
+                        const destDocActual = String(docData.destinatario || docData.cliente || '').trim();
+                        if (pedidoContexto && pedidoContexto.cliente) {
+                            const rifPed = pedidoContexto.rif || pedidoContexto.clienteRif || pedidoContexto.cedulaRif || docData.rif || '';
+                            const esEmpPed = esEmpresaOEntidadPublica(pedidoContexto.cliente, rifPed);
+                            const destCalculado = formatearDestinatarioPublico(pedidoContexto.cliente, rifPed);
+                            if (esEmpPed && (!docData.destinatario || destDocActual.length < destCalculado.length || /\s[A-ZÁÉÍÓÚÜÑ]\.$/.test(destDocActual))) {
+                                fusionado.destinatario = destCalculado;
+                                fusionado.cliente = destCalculado;
+                            } else if (!destDocActual) {
+                                fusionado.destinatario = destCalculado;
+                                fusionado.cliente = destCalculado;
+                            }
+                        } else if (destDocActual && esEmpresaOEntidadPublica(destDocActual, docData.rif || '')) {
+                            fusionado.destinatario = destDocActual.toUpperCase();
+                            fusionado.cliente = fusionado.destinatario;
+                        }
                         if (pedidoContexto?.trackingInternacionalInterno) {
                             fusionado._trackingPrivado = pedidoContexto.trackingInternacionalInterno;
                         }
@@ -705,7 +751,8 @@
                     _trackingPrivado: pedidoContexto.trackingInternacionalInterno || '',
                     agencia,
                     courier: esPrivada ? 'INVERSIONES F&B PARTS' : detectarCourierTexto(agencia),
-                    cliente: sanitizarNombreCliente(pedidoContexto.cliente),
+                    destinatario: formatearDestinatarioPublico(pedidoContexto.cliente, pedidoContexto.rif || pedidoContexto.clienteRif || pedidoContexto.cedulaRif || ''),
+                    cliente: formatearDestinatarioPublico(pedidoContexto.cliente, pedidoContexto.rif || pedidoContexto.clienteRif || pedidoContexto.cedulaRif || ''),
                     estadoActual: mapearEstadoClave(estadoRaw),
                     estadoTexto: sanitizarTextoPublico(gItem?.ultimoDetalleRastreo || (esSoloEjecutivoVuelo ? (pedidoContexto.progresoEjecutivo?.etiqueta || 'Traslado logístico asignado') : (esPrivada ? 'En tránsito logístico internacional hacia Venezuela' : `Despacho registrado vía ${agencia}`)), { trackingPrivado: pedidoContexto.trackingInternacionalInterno, ocultarOrigenEjecutivo: Boolean(pedidoContexto.progresoEjecutivo || pedidoContexto.tipoDespacho === 'ejecutivo') }),
                     fechaEmision: gItem?.fecha || pedidoContexto.fecha || new Date().toLocaleDateString('es-VE'),
@@ -776,9 +823,9 @@
                             } else if (Array.isArray(pedDoc.eventosInternacionales || pedDoc.tramoInternacionalEventos) && (pedDoc.eventosInternacionales || pedDoc.tramoInternacionalEventos).length > 0) {
                                 // Pedido en Tramo Internacional aún sin guía nacional
                                 const codFBP = resolverCodigoFBPDesdeObjeto(pedDoc, pedidoIdParam);
-                                let docIntl = await obtenerDetalleGuiaIndividual(codFBP, null, null);
+                                let docIntl = await obtenerDetalleGuiaIndividual(codFBP, pedDoc, null);
                                 if (!docIntl) {
-                                    docIntl = await obtenerDetalleGuiaIndividual(pedidoIdParam, null, null);
+                                    docIntl = await obtenerDetalleGuiaIndividual(pedidoIdParam, pedDoc, null);
                                 }
                                 if (!docIntl) {
                                     const evIntlRaw = pedDoc.eventosInternacionales || pedDoc.tramoInternacionalEventos;
@@ -795,7 +842,8 @@
                                         _trackingPrivado: pedDoc.trackingInternacionalInterno || '',
                                         agencia: 'Inversiones F&B Parts',
                                         courier: 'INVERSIONES F&B PARTS',
-                                        cliente: sanitizarNombreCliente(pedDoc.cliente),
+                                        destinatario: formatearDestinatarioPublico(pedDoc.cliente, pedDoc.rif || pedDoc.clienteRif || pedDoc.cedulaRif || ''),
+                                        cliente: formatearDestinatarioPublico(pedDoc.cliente, pedDoc.rif || pedDoc.clienteRif || pedDoc.cedulaRif || ''),
                                         paisOrigenInternacional: pedDoc.paisOrigenInternacional || 'Origen Internacional',
                                         estadoActual: enCentro ? 'en_sucursal' : 'en_transito',
                                         estadoTexto: enCentro
@@ -843,7 +891,8 @@
                                             _trackingPrivado: pedDoc.trackingInternacionalInterno || '',
                                             agencia: 'Inversiones F&B Parts',
                                             courier: 'INVERSIONES F&B PARTS',
-                                            cliente: sanitizarNombreCliente(pedDoc.cliente),
+                                            destinatario: formatearDestinatarioPublico(pedDoc.cliente, pedDoc.rif || pedDoc.clienteRif || pedDoc.cedulaRif || ''),
+                                            cliente: formatearDestinatarioPublico(pedDoc.cliente, pedDoc.rif || pedDoc.clienteRif || pedDoc.cedulaRif || ''),
                                             estadoActual: etNum >= 3 ? 'en_sucursal' : (etNum >= 1 ? 'en_transito' : 'en_origen'),
                                             estadoTexto: progEj.etiqueta || 'Traslado logístico en curso',
                                             fechaEmision: pedDoc.fecha || new Date().toLocaleDateString('es-VE'),
@@ -882,7 +931,8 @@
                                             _trackingPrivado: pedDoc.trackingInternacionalInterno || '',
                                             agencia: 'Inversiones F&B Parts',
                                             courier: 'INVERSIONES F&B PARTS',
-                                            cliente: sanitizarNombreCliente(pedDoc.cliente),
+                                            destinatario: formatearDestinatarioPublico(pedDoc.cliente, pedDoc.rif || pedDoc.clienteRif || pedDoc.cedulaRif || ''),
+                                            cliente: formatearDestinatarioPublico(pedDoc.cliente, pedDoc.rif || pedDoc.clienteRif || pedDoc.cedulaRif || ''),
                                             estadoActual: pct === 100 ? 'entregado' : (compP > 0 ? 'en_transito' : 'en_origen'),
                                             estadoTexto: pct === 100
                                                 ? 'Entrega final / Despacho en encomienda completado (100%)'
@@ -1505,7 +1555,7 @@
                 bannerAcento.className = "absolute top-0 left-0 right-0 h-1.5 bg-[#385723]";
             }
 
-            document.getElementById('txt-cliente-nombre').innerText = data.cliente || 'Cliente F&B';
+            document.getElementById('txt-cliente-nombre').innerText = data.destinatario || data.cliente || 'Cliente F&B';
             document.getElementById('txt-fecha-emision').innerText = data.fechaEmision || 'Reciente';
             document.getElementById('txt-ciudad-destino').innerText = sanitizarTextoPublico(data.ciudadDestino || 'Venezuela', ctxSan) || 'Venezuela';
 
