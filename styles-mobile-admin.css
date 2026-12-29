@@ -1460,36 +1460,180 @@
     border: 1px solid #86efac;
 }
 
+.despacho-edit-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    background: #e0f2fe;
+    color: #0369a1;
+    border: 1px solid #7dd3fc;
+    border-radius: 8px;
+    padding: 6px 10px;
+    font-size: 12px;
+    font-weight: 800;
+    cursor: pointer;
+    min-height: 34px;
+    white-space: nowrap;
+}
+
+.despacho-edit-btn:active {
+    background: #bae6fd;
+}
+
+.despacho-precio-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    border-radius: 999px;
+    padding: 5px 10px;
+    font-size: 12px;
+    font-weight: 800;
+    cursor: pointer;
+    min-height: 32px;
+    white-space: nowrap;
+    transition: transform 0.1s ease;
+}
+
+.despacho-precio-btn:active {
+    transform: scale(0.97);
+}
+
+.btn-tarifa-var-chip {
+    background: #ffffff;
+    color: #0f766e;
+    border: 1px solid #5eead4;
+    border-radius: 8px;
+    padding: 5px 10px;
+    font-size: 12px;
+    font-weight: 800;
+    cursor: pointer;
+    min-height: 32px;
+}
+
+.btn-tarifa-var-chip:active {
+    background: #ccfbf1;
+}
+
+.btn-tarifa-var-chip.btn-tarifa-var-neg {
+    color: #b91c1c;
+    border-color: #fca5a5;
+    background: #fef2f2;
+}
+
+.pwa-consejo-banner,
+.despacho-consejo-bar {
+    background: #fffbeb;
+    border: 1px solid #fcd34d;
+    border-radius: 10px;
+    padding: 10px 12px;
+    color: #78350f;
+    font-size: 12px;
+    line-height: 1.4;
+}
+
+.despacho-consejo-acciones {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 7px;
+}
+
+.despacho-consejo-chip {
+    background: #ffffff;
+    color: #92400e;
+    border: 1px solid #f59e0b;
+    border-radius: 8px;
+    padding: 5px 10px;
+    font-size: 11.5px;
+    font-weight: 800;
+    cursor: pointer;
+    min-height: 32px;
+}
+
+.despacho-consejo-chip-primary {
+    background: #0284c7;
+    color: #ffffff;
+    border-color: #0284c7;
+}
+
+.despacho-consejo-chip-muted {
+    background: #f8fafc;
+    color: #64748b;
+    border-color: #cbd5e1;
+}
+
+#despachos-en-ruta-cards,
+.despacho-ruta-card,
+.despacho-parada-item {
+    max-height: none !important;
+    height: auto !important;
+    overflow: visible !important;
+}
+
 @media (max-width: 768px) {
-    #modal-pegar-ruta-wa .modal-content {
+    #tab-rutas.active,
+    #tab-rutas .card-form,
+    #despachos-en-ruta-cards,
+    .despacho-ruta-card,
+    .despacho-parada-item {
+        max-height: none !important;
+        height: auto !important;
+        overflow: visible !important;
+    }
+
+    #tab-rutas.active {
+        padding-bottom: calc(120px + var(--safe-bottom, 0px)) !important;
+    }
+
+    #despachos-en-ruta-cards {
+        padding-bottom: 18px !important;
+    }
+
+    #modal-pegar-ruta-wa .modal-content,
+    #modal-editar-despacho-ruta .modal-content,
+    #modal-tarifario-zonas .modal-content {
         max-height: 92dvh !important;
         overflow-y: auto !important;
         -webkit-overflow-scrolling: touch !important;
+        padding-bottom: calc(20px + var(--safe-bottom, 0px)) !important;
     }
 
-    #pwa-ruta-preview-box {
-        overflow: visible !important;
-        max-height: none !important;
-    }
-
-    #pwa-ruta-lista-edit {
+    #pwa-ruta-preview-box,
+    #pwa-ruta-lista-edit,
+    #edit-desp-paradas-section,
+    #edit-desp-paradas-lista {
         overflow: visible !important;
         max-height: none !important;
     }
 
     .pwa-parada-edit-card input,
     .pwa-parada-edit-card select,
-    .pwa-parada-edit-card textarea {
+    .pwa-parada-edit-card textarea,
+    #modal-editar-despacho-ruta input,
+    #modal-editar-despacho-ruta select,
+    #modal-editar-despacho-ruta textarea {
         font-size: 16px !important;
-        min-height: 40px;
+        min-height: 42px;
     }
 
-    .pwa-parada-edit-card textarea {
-        min-height: 60px;
+    .pwa-parada-edit-card textarea,
+    #modal-editar-despacho-ruta textarea {
+        min-height: 62px;
     }
 
     .pwa-parada-two-col {
         grid-template-columns: 1fr;
     }
-}
 
+    .despacho-edit-btn,
+    .despacho-precio-btn,
+    .btn-tarifa-var-chip,
+    .despacho-consejo-chip {
+        min-height: 38px;
+        font-size: 12.5px;
+    }
+
+    .tarifas-ref-grid {
+        grid-template-columns: 1fr !important;
+    }
+}

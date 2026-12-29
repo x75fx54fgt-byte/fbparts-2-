@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
     <script>
-        window.FB_PWA_VERSION = '2026.12.29-v28';
+        window.FB_PWA_VERSION = '2026.12.29-v29';
         window._pwaErroresLog = window._pwaErroresLog || [];
         window.registrarErrorPWA = function(tipo, mensaje, archivo, linea) {
             try {
@@ -182,8 +182,8 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js" crossorigin="anonymous"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js" crossorigin="anonymous"></script>
 
-    <link rel="stylesheet" href="styles.css?v=20261229_v28">
-    <link rel="stylesheet" href="styles-mobile-admin.css?v=20261229_v28">
+    <link rel="stylesheet" href="styles.css?v=20261229_v29">
+    <link rel="stylesheet" href="styles-mobile-admin.css?v=20261229_v29">
 
     <style>
 
@@ -1499,7 +1499,7 @@
                     </button>
                 </div>
                 <div id="sidebar-pwa-version-box" class="text-center text-[10px] text-gray-400 font-mono">
-                    PWA v<span id="sidebar-pwa-version">2026.12.29-v28</span>
+                    PWA v<span id="sidebar-pwa-version">2026.12.29-v29</span>
                 </div>
             </div>
         </aside>
@@ -3777,7 +3777,7 @@
                                     ✨ Cerrar varios por texto WA (IA)
                                 </button>
                             </div>
-                            <div id="despachos-en-ruta-cards" style="display:flex; flex-direction:column; gap:10px; max-height: 440px; overflow-y:auto;">
+                            <div id="despachos-en-ruta-cards" style="display:flex; flex-direction:column; gap:12px; overflow:visible;">
                                 <div style="text-align:center; padding:18px; color:#64748b; font-size:12px;">Cargando despachos activos...</div>
                             </div>
                         </div>
@@ -5664,6 +5664,32 @@
                 </div>
             </div>
 
+            <div id="tarifas-ref-box" style="background:#f0fdfa; border:1.5px solid #99f6e4; border-radius:10px; padding:12px; margin-bottom:14px;">
+                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
+                    <strong style="font-size:12.5px; color:#0f766e;"><i class="fas fa-sliders-h"></i> Referencias de Tarifa Local y Paradas Adicionales (USD)</strong>
+                    <span style="font-size:10.5px; color:#115e59;">El Consejero IA usa estos valores sin quemar precios fijos</span>
+                </div>
+                <div class="tarifas-ref-grid" style="display:grid; grid-template-columns:repeat(3, minmax(120px, 1fr)); gap:8px; align-items:end;">
+                    <div>
+                        <label for="ref-tarifa-base-local" style="display:block; font-size:11px; font-weight:bold; color:#0f766e; margin-bottom:3px;">Tarifa Base Local ($)</label>
+                        <input type="number" step="0.50" min="0" id="ref-tarifa-base-local" value="6.00" style="width:100%; padding:8px; border:1px solid #5eead4; border-radius:6px; font-size:13px; font-weight:bold; background:#fff; box-sizing:border-box;">
+                    </div>
+                    <div>
+                        <label for="ref-extra-parada-cercana" style="display:block; font-size:11px; font-weight:bold; color:#0f766e; margin-bottom:3px;">Extra Parada Cercana ($)</label>
+                        <input type="number" step="0.50" min="0" id="ref-extra-parada-cercana" value="2.50" style="width:100%; padding:8px; border:1px solid #5eead4; border-radius:6px; font-size:13px; font-weight:bold; background:#fff; box-sizing:border-box;">
+                    </div>
+                    <div>
+                        <label for="ref-extra-parada-distante" style="display:block; font-size:11px; font-weight:bold; color:#0f766e; margin-bottom:3px;">Extra Parada Distante ($)</label>
+                        <input type="number" step="0.50" min="0" id="ref-extra-parada-distante" value="6.00" style="width:100%; padding:8px; border:1px solid #5eead4; border-radius:6px; font-size:13px; font-weight:bold; background:#fff; box-sizing:border-box;">
+                    </div>
+                </div>
+                <div style="display:flex; justify-content:flex-end; margin-top:8px;">
+                    <button type="button" id="btn-guardar-tarifas-ref" onclick="window.guardarConfigTarifasRef()" style="background:#0f766e; color:#fff; border:none; padding:7px 14px; border-radius:6px; font-size:12px; font-weight:800; cursor:pointer;">
+                        💾 Guardar Referencias IA
+                    </button>
+                </div>
+            </div>
+
             <form id="form-tarifa-zona" onsubmit="window.guardarZonaTarifaCRUD(event)" style="display:grid; grid-template-columns: 2fr 1fr 1fr auto; gap:8px; align-items:end; background:#f8fafc; padding:10px; border-radius:8px; border:1px solid #cbd5e1; margin-bottom:12px;">
                 <input type="hidden" id="zona-crud-id">
                 <div>
@@ -5822,19 +5848,26 @@
                     </select>
                 </div>
                 <div>
-                    <label style="font-size:11px; font-weight:bold; color:#0f766e;">Tarifa Total de la Ruta *</label>
+                    <label style="font-size:11px; font-weight:bold; color:#0f766e;" for="pwa-ruta-tarifa">Tarifa Total de la Ruta *</label>
                     <div style="display:flex; gap:6px;">
-                        <input type="number" step="0.50" min="0" id="pwa-ruta-tarifa" value="6.00" placeholder="6.00" style="width:100%; padding:8px; border:1.5px solid #0f766e; border-radius:6px; font-size:14px; font-weight:bold; background:#f0fdfa;">
-                        <select id="pwa-ruta-moneda" style="padding:8px 6px; border:1.5px solid #0f766e; border-radius:6px; font-size:12px; font-weight:bold; background:#fff;">
+                        <input type="number" step="0.01" min="0" id="pwa-ruta-tarifa" value="6.00" placeholder="6.00" oninput="window.alEditarTarifaManualPegarWA()" style="width:100%; padding:8px; border:1.5px solid #0f766e; border-radius:6px; font-size:14px; font-weight:bold; background:#f0fdfa;">
+                        <select id="pwa-ruta-moneda" onchange="window.alCambiarMonedaModalPegarWA()" style="padding:8px 6px; border:1.5px solid #0f766e; border-radius:6px; font-size:12px; font-weight:bold; background:#fff;">
                             <option value="USD">USD ($)</option>
                             <option value="EUR">EUR (€)</option>
                         </select>
                     </div>
+                    <div id="pwa-tarifa-quick-row" class="pwa-tarifa-quick-row" style="display:flex; gap:5px; flex-wrap:wrap; margin-top:6px;">
+                        <button type="button" onclick="window.ajustarTarifaPegarWA(2.5)" class="btn-tarifa-var-chip">+$2.50</button>
+                        <button type="button" onclick="window.ajustarTarifaPegarWA(3.0)" class="btn-tarifa-var-chip">+$3.00</button>
+                        <button type="button" onclick="window.ajustarTarifaPegarWA(6.0)" class="btn-tarifa-var-chip">+$6.00</button>
+                    </div>
                 </div>
             </div>
 
+            <div id="pwa-consejo-tarifa-banner" class="pwa-consejo-banner" style="display:none; margin-bottom:10px;"></div>
+
             <div style="margin-bottom:10px;">
-                <label style="font-size:11px; font-weight:bold; color:#334155;">Mensaje de WhatsApp con las ubicaciones *</label>
+                <label style="font-size:11px; font-weight:bold; color:#334155;" for="pwa-ruta-texto">Mensaje de WhatsApp con las ubicaciones *</label>
                 <textarea id="pwa-ruta-texto" rows="5" placeholder="Pega aquí el mensaje de WhatsApp (link de Maps + piezas + estado de pago + teléfono)..." style="width:100%; padding:10px; border:1.5px solid #99f6e4; border-radius:8px; font-size:14px; box-sizing:border-box;"></textarea>
             </div>
 
@@ -5861,6 +5894,81 @@
                 <button type="button" onclick="document.getElementById('modal-pegar-ruta-wa').style.display='none';" class="btn-cancel">Cancelar</button>
                 <button type="button" id="btn-guardar-ruta-wa" onclick="window.guardarRutaMultiParadaDesdeWA()" style="background:#16a34a; color:#fff; border:none; padding:10px 18px; border-radius:8px; font-weight:800; font-size:13px; cursor:pointer;">
                     ✅ Crear en Despachos en Ruta
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ========================================== -->
+    <!-- MODAL EDICIÓN EN VIVO: DESPACHO EN RUTA -->
+    <!-- ========================================== -->
+    <div id="modal-editar-despacho-ruta" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="titulo-modal-editar-despacho" onclick="if(event.target===this) window.cerrarModalEditarDespachoRuta()">
+        <div class="modal-content" style="max-width:740px; width:96%; max-height:92vh; overflow-y:auto;">
+            <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:2px solid #0284c7; padding-bottom:10px; margin-bottom:14px; gap:8px;">
+                <h3 id="titulo-modal-editar-despacho" style="margin:0; color:#0369a1; font-size:16px;"><i class="fas fa-pen"></i> Editar Despacho, Tarifa y Paradas</h3>
+                <button type="button" aria-label="Cerrar editor de despacho" onclick="window.cerrarModalEditarDespachoRuta()" style="background:#f1f5f9; border:none; width:34px; height:34px; border-radius:50%; cursor:pointer; font-size:18px; font-weight:bold; color:#334155;">&times;</button>
+            </div>
+
+            <input type="hidden" id="edit-desp-ruta-id">
+            <input type="hidden" id="edit-desp-solo-pedido" value="0">
+            <input type="hidden" id="edit-desp-pedido-orig" value="">
+
+            <div class="grid-form-compacta" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(210px, 1fr)); gap:10px; margin-bottom:12px;">
+                <div>
+                    <label for="edit-desp-chofer" style="font-size:11px; font-weight:bold; color:#0369a1;">Motorizado / Chofer *</label>
+                    <select id="edit-desp-chofer" class="select-motorizado-dinamico" onchange="window.alCambiarChoferEdicionRuta()" style="width:100%; padding:8px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px; background:#fff;"></select>
+                </div>
+                <div>
+                    <label for="edit-desp-pedido" style="font-size:11px; font-weight:bold; color:#0369a1;">Pedido Asociado</label>
+                    <select id="edit-desp-pedido" onchange="window.alCambiarPedidoEdicionRuta()" style="width:100%; padding:8px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px; background:#fff;">
+                        <option value="">-- Sin pedido vinculado (Solo ruta) --</option>
+                    </select>
+                </div>
+                <div>
+                    <label for="edit-desp-cliente" style="font-size:11px; font-weight:bold; color:#0369a1;">Cliente / Referencia</label>
+                    <input type="text" id="edit-desp-cliente" placeholder="Nombre del cliente o referencia..." style="width:100%; padding:8px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px; box-sizing:border-box;">
+                </div>
+            </div>
+
+            <div style="background:#f0f9ff; border:1.5px solid #bae6fd; border-radius:10px; padding:12px; margin-bottom:12px;">
+                <label for="edit-desp-tarifa" style="display:block; font-size:11px; font-weight:800; color:#0369a1; margin-bottom:6px; text-transform:uppercase;">
+                    💰 Tarifa Total Acordada (Editable libremente con decimales)
+                </label>
+                <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                    <input type="number" step="0.01" min="0" id="edit-desp-tarifa" placeholder="0.00" oninput="window.actualizarPreviewTarifaEdicionRuta()" style="flex:1; min-width:130px; padding:10px; border:1.5px solid #0284c7; border-radius:8px; font-size:16px; font-weight:800; color:#0c4a6e; background:#ffffff;">
+                    <select id="edit-desp-moneda" onchange="window.alCambiarMonedaEdicionRuta()" style="padding:10px 8px; border:1.5px solid #0284c7; border-radius:8px; font-size:13px; font-weight:800; color:#0369a1; background:#ffffff;">
+                        <option value="USD">USD ($)</option>
+                        <option value="EUR">EUR (€)</option>
+                    </select>
+                </div>
+                <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:8px; align-items:center;">
+                    <span style="font-size:11px; font-weight:700; color:#475569;">Ajuste rápido:</span>
+                    <button type="button" onclick="window.ajustarTarifaEdicionRuta(-1)" class="btn-tarifa-var-chip btn-tarifa-var-neg">-1</button>
+                    <button type="button" onclick="window.ajustarTarifaEdicionRuta(1)" class="btn-tarifa-var-chip">+1</button>
+                    <button type="button" onclick="window.ajustarTarifaEdicionRuta(2.5)" class="btn-tarifa-var-chip">+2.50</button>
+                    <button type="button" onclick="window.ajustarTarifaEdicionRuta(3)" class="btn-tarifa-var-chip">+3.00</button>
+                    <button type="button" onclick="window.ajustarTarifaEdicionRuta(6)" class="btn-tarifa-var-chip">+6.00</button>
+                </div>
+                <div id="edit-desp-consejo-ref" style="display:none; margin-top:8px;"></div>
+            </div>
+
+            <div id="edit-desp-paradas-section" style="background:#f8fafc; border:1px solid #cbd5e1; border-radius:10px; padding:10px; margin-bottom:14px;">
+                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+                    <div>
+                        <strong style="font-size:12.5px; color:#0f172a;">📍 Paradas de la Ruta</strong>
+                        <div style="font-size:11px; color:#64748b;">Las paradas ya completadas conservan su check y hora.</div>
+                    </div>
+                    <button type="button" onclick="window.agregarParadaEdicionRuta()" style="background:#e0f2fe; color:#0369a1; border:1px solid #7dd3fc; padding:7px 12px; border-radius:8px; font-size:12px; font-weight:800; cursor:pointer;">
+                        + Añadir Parada
+                    </button>
+                </div>
+                <div id="edit-desp-paradas-lista" style="display:flex; flex-direction:column; gap:10px;"></div>
+            </div>
+
+            <div style="display:flex; gap:8px; justify-content:flex-end; flex-wrap:wrap;">
+                <button type="button" onclick="window.cerrarModalEditarDespachoRuta()" class="btn-cancel">Cancelar</button>
+                <button type="button" id="btn-guardar-edicion-despacho" onclick="window.guardarEdicionDespachoRuta()" style="background:#0284c7; color:#fff; border:none; padding:10px 18px; border-radius:8px; font-weight:800; font-size:13px; cursor:pointer;">
+                    💾 Guardar Cambios en Vivo
                 </button>
             </div>
         </div>
@@ -7466,7 +7574,7 @@
             }
         }, 8000);
     </script>
-    <script type="module" src="admin_logic.js?v=20261229_v28"></script>
+    <script type="module" src="admin_logic.js?v=20261229_v29"></script>
 
 
     <!-- MODAL AUDITORIA INTERNA -->
@@ -8407,7 +8515,7 @@
             </button>
         </div>
         <div style="text-align: center; font-size: 10px; color: #94a3b8; padding: 4px 12px calc(6px + env(safe-area-inset-bottom, 0px)) 12px; font-family: monospace; background: #fafafa;">
-            F&B Parts Admin PWA v2026.12.29-v28
+            F&B Parts Admin PWA v2026.12.29-v29
         </div>
     </div>
 

@@ -3,7 +3,7 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
         import { getFirestore, collection, getDocs, getDoc, setDoc, addDoc, doc, updateDoc, deleteDoc, query, where, arrayUnion, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
         import { getStorage, ref as storageRef, uploadBytes, getDownloadURL } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-storage.js";
         import { getMessaging, getToken, onMessage, isSupported } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-messaging.js";
-        import { initContabilidadModule } from "./contabilidad_fiscal.js?v=20261229_v28";
+        import { initContabilidadModule } from "./contabilidad_fiscal.js?v=20261229_v29";
 
         // 🤫 Silenciar banner promocional de Puter.js en consola
         if (typeof puter !== 'undefined') puter.quiet = true;
@@ -15573,11 +15573,15 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
                             cantidadPaquetes: parseInt(data.cantidadPaquetes || 1, 10) || 1,
                             tipoDespacho: data.tipoDespacho || '',
                             etapaEjecutivo: data.etapaEjecutivo || '',
+                            tarifaConfirmadaManual: data.tarifaConfirmadaManual === true,
                             puntos: []
                         };
                     }
                     if (data.cliente && !window.rutasAgrupadasLocal[rId].cliente) {
                         window.rutasAgrupadasLocal[rId].cliente = data.cliente;
+                    }
+                    if (data.tarifaConfirmadaManual === true) {
+                        window.rutasAgrupadasLocal[rId].tarifaConfirmadaManual = true;
                     }
                     window.rutasAgrupadasLocal[rId].puntos.push({ idDoc: docSnap.id, ...data });
 
@@ -15613,6 +15617,7 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
                         cantidadPaquetes: parseInt(ped.cantidadPaquetes || 1, 10) || 1,
                         tipoDespacho: ped.tipoDespacho || '',
                         etapaEjecutivo: ped.etapaEjecutivo || '',
+                        tarifaConfirmadaManual: ped.tarifaConfirmadaManual === true,
                         soloPedido: true,
                         puntos: Array.isArray(ped.rutaPuntos) && ped.rutaPuntos.length > 0
                             ? ped.rutaPuntos.map((rp, idxRp) => ({
@@ -23499,6 +23504,24 @@ window.restaurarTarifarioEscalaReal = async function(silencioso = false) {
     }
 };
 
+window.tarifasMotorizadosRef = window.tarifasMotorizadosRef || {
+    tarifaBaseLocal: 6.00,
+    extraParadaCercana: 2.50,
+    extraParadaDistante: 6.00
+};
+
+window.getTarifasMotorizadosRef = function() {
+    const r = window.tarifasMotorizadosRef || {};
+    const baseNum = parseFloat(r.tarifaBaseLocal);
+    const cercanaNum = parseFloat(r.extraParadaCercana);
+    const distanteNum = parseFloat(r.extraParadaDistante);
+    return {
+        tarifaBaseLocal: (!isNaN(baseNum) && baseNum > 0) ? Math.round(baseNum * 100) / 100 : 6.00,
+        extraParadaCercana: (!isNaN(cercanaNum) && cercanaNum >= 0) ? Math.round(cercanaNum * 100) / 100 : 2.50,
+        extraParadaDistante: (!isNaN(distanteNum) && distanteNum >= 0) ? Math.round(distanteNum * 100) / 100 : 6.00
+    };
+};
+
 window.cargarMotorizadosYTarifario = async function() {
     try {
         // 1. Motorizados
@@ -23552,6 +23575,38 @@ window.cargarMotorizadosYTarifario = async function() {
         window.tarifarioZonasLocal = [];
         snapZonas2.forEach(d => window.tarifarioZonasLocal.push({ id: d.id, ...d.data() }));
         window.tarifarioZonasLocal.sort((a, b) => (a.orden || 99) - (b.orden || 99));
+
+        // 3. Parámetros de Referencia Variables para Paradas Múltiples / Consejero IA (configuracion/tarifas_motorizados)
+        try {
+            const refTarDoc = doc(db, 'configuracion', 'tarifas_motorizados');
+            const snapTarRef = await getDoc(refTarDoc);
+            if (snapTarRef.exists()) {
+                const dRef = snapTarRef.data() || {};
+                const b = parseFloat(dRef.tarifaBaseLocal);
+                const c = parseFloat(dRef.extraParadaCercana);
+                const dist = parseFloat(dRef.extraParadaDistante);
+                window.tarifasMotorizadosRef = {
+                    tarifaBaseLocal: (!isNaN(b) && b > 0) ? Math.round(b * 100) / 100 : 6.00,
+                    extraParadaCercana: (!isNaN(c) && c >= 0) ? Math.round(c * 100) / 100 : 2.50,
+                    extraParadaDistante: (!isNaN(dist) && dist >= 0) ? Math.round(dist * 100) / 100 : 6.00
+                };
+            } else if (auth.currentUser) {
+                const initRef = {
+                    tarifaBaseLocal: 6.00,
+                    extraParadaCercana: 2.50,
+                    extraParadaDistante: 6.00,
+                    updatedAt: new Date().toISOString()
+                };
+                await setDoc(refTarDoc, initRef, { merge: true });
+                window.tarifasMotorizadosRef = {
+                    tarifaBaseLocal: 6.00,
+                    extraParadaCercana: 2.50,
+                    extraParadaDistante: 6.00
+                };
+            }
+        } catch (eTarRef) {
+            console.warn('Aviso configuracion/tarifas_motorizados:', eTarRef);
+        }
 
         window.poblarSelectoresMotorizadosYZonas();
         window.sincronizarBotonesTarifaDinamica('ruta');
@@ -24013,8 +24068,67 @@ window.renderizarListaMotorizadosCRUD = function() {
 // 🗺️ CRUD TARIFARIO DE ZONAS
 window.abrirModalTarifarioZonas = async function() {
     await window.cargarMotorizadosYTarifario();
+    const refs = window.getTarifasMotorizadosRef ? window.getTarifasMotorizadosRef() : {
+        tarifaBaseLocal: 6.00,
+        extraParadaCercana: 2.50,
+        extraParadaDistante: 6.00
+    };
+    const inBase = document.getElementById('ref-tarifa-base-local');
+    const inCerc = document.getElementById('ref-extra-parada-cercana');
+    const inDist = document.getElementById('ref-extra-parada-distante');
+    if (inBase) inBase.value = refs.tarifaBaseLocal.toFixed(2);
+    if (inCerc) inCerc.value = refs.extraParadaCercana.toFixed(2);
+    if (inDist) inDist.value = refs.extraParadaDistante.toFixed(2);
     window.renderizarListaZonasCRUD();
     document.getElementById('modal-tarifario-zonas').style.display = 'flex';
+};
+
+window.guardarConfigTarifasRef = async function() {
+    const tarifaBaseLocal = Math.max(0, Math.round((SecuritySanitizer.sanitizeAmount(document.getElementById('ref-tarifa-base-local')?.value) || 0) * 100) / 100);
+    const extraParadaCercana = Math.max(0, Math.round((SecuritySanitizer.sanitizeAmount(document.getElementById('ref-extra-parada-cercana')?.value) || 0) * 100) / 100);
+    const extraParadaDistante = Math.max(0, Math.round((SecuritySanitizer.sanitizeAmount(document.getElementById('ref-extra-parada-distante')?.value) || 0) * 100) / 100);
+
+    const btn = document.getElementById('btn-guardar-tarifas-ref');
+    const oldTxt = btn ? btn.textContent : '';
+    if (btn) { btn.disabled = true; btn.textContent = 'Guardando...'; }
+
+    try {
+        const payload = {
+            tarifaBaseLocal: tarifaBaseLocal > 0 ? tarifaBaseLocal : 6.00,
+            extraParadaCercana,
+            extraParadaDistante,
+            updatedAt: new Date().toISOString()
+        };
+        await setDoc(doc(db, 'configuracion', 'tarifas_motorizados'), payload, { merge: true });
+        window.tarifasMotorizadosRef = {
+            tarifaBaseLocal: payload.tarifaBaseLocal,
+            extraParadaCercana: payload.extraParadaCercana,
+            extraParadaDistante: payload.extraParadaDistante
+        };
+        if (window.renderizarDespachosEnRutaCards && window.rutasAgrupadasLocal) {
+            window.renderizarDespachosEnRutaCards(Object.values(window.rutasAgrupadasLocal));
+        }
+        if (window.actualizarConsejoTarifaPegarWA) {
+            window.actualizarConsejoTarifaPegarWA(window._pwaUltimoConsejoIA);
+        }
+        if (typeof Swal !== 'undefined') {
+            Swal.fire({
+                toast: true,
+                position: 'top-end',
+                icon: 'success',
+                title: '✅ Referencias de tarifa guardadas en Firebase',
+                showConfirmButton: false,
+                timer: 2400
+            });
+        } else {
+            alert('✅ Referencias de tarifa guardadas.');
+        }
+    } catch (e) {
+        console.error('Error guardando configuracion/tarifas_motorizados:', e);
+        alert('❌ Error guardando referencias de tarifa: ' + (e?.message || e));
+    } finally {
+        if (btn) { btn.disabled = false; btn.textContent = oldTxt; }
+    }
 };
 
 window.guardarZonaTarifaCRUD = async function(e) {
@@ -24576,6 +24690,12 @@ window.renderizarDespachosEnRutaCards = function(rutas) {
         return;
     }
 
+    const refsTar = window.getTarifasMotorizadosRef ? window.getTarifasMotorizadosRef() : {
+        tarifaBaseLocal: 6.00,
+        extraParadaCercana: 2.50,
+        extraParadaDistante: 6.00
+    };
+
     cont.innerHTML = activas.map(r => {
         const firstP = (r.puntos && r.puntos[0]) || {};
         const pedLink = r.pedidoId && window.pedidosDBLocal ? window.pedidosDBLocal[r.pedidoId] : null;
@@ -24607,7 +24727,10 @@ window.renderizarDespachosEnRutaCards = function(rutas) {
             : 'background:#dcfce7; color:#166534; border:1px solid #86efac;';
 
         const esc = (v) => SecuritySanitizer.escapeHtml(String(v ?? ''));
+        const limpiarTxt = window.limpiarUrlDeTextoParada ? window.limpiarUrlDeTextoParada : (t => String(t || '').replace(/https?:\/\/[^\s]+/gi, '').trim());
+        const tituloEntregaFn = window.tituloEntregaLimpioWA ? window.tituloEntregaLimpioWA : (c => c ? `ENTREGA FINAL — ${c}` : 'ENTREGA FINAL AL CLIENTE');
 
+        let retirosCount = 0;
         let cuerpoParadasHtml = '';
         if (esEjecutivoCard) {
             const infoE = window.ETAPAS_EJECUTIVO_MAP[etapaEjActual] || window.ETAPAS_EJECUTIVO_MAP.asignado;
@@ -24627,18 +24750,29 @@ window.renderizarDespachosEnRutaCards = function(rutas) {
                 const isDone = p.estado === 'Completada' || p.completada === true;
                 const tipoLow = String(p.rawTipo || p.tipo || '').toLowerCase();
                 const esEntrega = tipoLow.includes('entrega') || (esMultiParada && !tipoLow.includes('retiro') && idx === totalParadas - 1);
+                if (!esEntrega) retirosCount++;
                 const tipoLabel = esEntrega ? 'Entrega Final' : 'Retiro';
                 const tipoPillStyle = esEntrega
                     ? 'background:#dcfce7; color:#166534; border:1px solid #86efac;'
                     : 'background:#e0f2fe; color:#0369a1; border:1px solid #bae6fd;';
                 const horaDone = p.completadaHora ? ` ✓ ${esc(p.completadaHora)}` : '';
 
-                const descPrincipal = p.descripcion || p.rawNota || p.nota || p.direccionPrivada || `Parada ${idx + 1}`;
-                const ubicExtra = (p.ubicacion && p.ubicacion !== descPrincipal) ? p.ubicacion : '';
+                const rawDesc = p.descripcion || p.rawNota || p.nota || p.direccionPrivada || '';
+                let descPrincipal = limpiarTxt(rawDesc);
+                if (!descPrincipal) {
+                    descPrincipal = esEntrega ? tituloEntregaFn(r.cliente || '') : `Retiro #${idx + 1}`;
+                }
+                const ubicClean = limpiarTxt(p.ubicacion || '');
+                const ubicExtra = (ubicClean && ubicClean.toLowerCase() !== descPrincipal.toLowerCase()) ? ubicClean : '';
 
-                const pagoEst = p.pagoEstado || (
-                    p.rawPago === 'Pagado' ? 'pagado' : (p.rawPago === 'Por Pagar' ? 'pagar_en_sitio' : (p.rawPago === 'Cobrar Cliente' ? 'cobrar_cliente' : 'no_especificado'))
-                );
+                let pagoEst = p.pagoEstado || '';
+                if (!pagoEst) {
+                    if (esEntrega && !p.pagoDetalle) {
+                        pagoEst = 'no_especificado';
+                    } else {
+                        pagoEst = p.rawPago === 'Pagado' ? 'pagado' : (p.rawPago === 'Por Pagar' ? 'pagar_en_sitio' : (p.rawPago === 'Cobrar Cliente' ? 'cobrar_cliente' : 'no_especificado'));
+                    }
+                }
                 let pagoBadgeHtml = '';
                 if (pagoEst === 'pagado') {
                     pagoBadgeHtml = `<span class="despacho-pago-badge is-pagado">✅ ${esc(p.pagoDetalle || 'Pago realizado')}</span>`;
@@ -24662,7 +24796,7 @@ window.renderizarDespachosEnRutaCards = function(rutas) {
                 return `
                     <div class="despacho-parada-card ${isDone ? 'is-done' : ''}">
                         ${checkboxHtml}
-                        <div style="flex:1; min-width:0;">
+                        <div class="despacho-parada-item" style="flex:1; min-width:0;">
                             <div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap; margin-bottom:4px;">
                                 <span style="font-size:10.5px; font-weight:800; color:#475569;">#${idx + 1}</span>
                                 <span style="font-size:9.5px; font-weight:800; padding:1px 6px; border-radius:999px; ${tipoPillStyle}">${tipoLabel}</span>
@@ -24684,7 +24818,7 @@ window.renderizarDespachosEnRutaCards = function(rutas) {
             }).join('');
 
             const progresoHeaderHtml = esMultiParada ? `
-                <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:5px;">
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:5px; flex-wrap:wrap;">
                     <span style="background:#f0fdf4; color:#166534; border:1px solid #86efac; font-size:11px; font-weight:800; padding:2px 8px; border-radius:999px;">
                         📍 ${completadas} / ${totalParadas} paradas (${porcentaje}%)
                     </span>
@@ -24704,8 +24838,32 @@ window.renderizarDespachosEnRutaCards = function(rutas) {
                 </div>
             `;
         } else {
-            const destino = puntosOrdenados.map(p => p.rawNota || p.nota).filter(Boolean).join(' • ') || r.cliente || 'Destino';
-            cuerpoParadasHtml = `<div style="font-size:11.5px; color:#475569; margin:5px 0;">📍 ${SecuritySanitizer.escapeHtml(destino)}</div>`;
+            const destinoRaw = puntosOrdenados.map(p => limpiarTxt(p.rawNota || p.nota)).filter(Boolean).join(' • ') || r.cliente || 'Destino';
+            cuerpoParadasHtml = `<div style="font-size:11.5px; color:#475569; margin:5px 0;">📍 ${SecuritySanitizer.escapeHtml(destinoRaw)}</div>`;
+        }
+
+        const confManual = Boolean(
+            (pedLink && pedLink.tarifaConfirmadaManual === true)
+            || firstP.tarifaConfirmadaManual === true
+            || r.tarifaConfirmadaManual === true
+            || puntosOrdenados.some(pt => pt.tarifaConfirmadaManual === true)
+        );
+        let consejoCardHtml = '';
+        if (!esEjecutivoCard && infoTar.moneda === 'USD' && retirosCount >= 2 && !confManual && infoTar.monto <= (refsTar.tarifaBaseLocal + 0.001)) {
+            const deltaCercana = Math.round(refsTar.extraParadaCercana * 100) / 100;
+            const distanteTotal = Math.round((retirosCount * refsTar.extraParadaDistante) * 100) / 100;
+            consejoCardHtml = `
+                <div class="despacho-consejo-bar" style="margin:8px 0;">
+                    <div><strong>🤖 Consejo IA:</strong> ${retirosCount} retiros detectados — Ajustar tarifa:</div>
+                    <div class="despacho-consejo-acciones">
+                        <button type="button" class="despacho-consejo-chip" onclick="window.ajustarTarifaRapidaCard('${esc(r.rutaId)}', 'delta', ${deltaCercana})">+$${deltaCercana.toFixed(2)}</button>
+                        <button type="button" class="despacho-consejo-chip" onclick="window.ajustarTarifaRapidaCard('${esc(r.rutaId)}', 'delta', 3)">+$3.00</button>
+                        ${Math.abs(distanteTotal - infoTar.monto) > 0.01 ? `<button type="button" class="despacho-consejo-chip despacho-consejo-chip-primary" onclick="window.ajustarTarifaRapidaCard('${esc(r.rutaId)}', 'exact', ${distanteTotal})">$${distanteTotal.toFixed(2)}</button>` : ''}
+                        <button type="button" class="despacho-consejo-chip" onclick="window.abrirModalEditarDespachoRuta('${esc(r.rutaId)}')">Monto manual</button>
+                        <button type="button" class="despacho-consejo-chip despacho-consejo-chip-muted" onclick="window.ignorarConsejoTarifaCard('${esc(r.rutaId)}')">Ignorar</button>
+                    </div>
+                </div>
+            `;
         }
 
         const btnAccionFinal = esEjecutivoCard
@@ -24715,17 +24873,25 @@ window.renderizarDespachosEnRutaCards = function(rutas) {
                 : `<button type="button" onclick="window.abrirControlHibridoCarrera('${srcTarget}', '${SecuritySanitizer.escapeHtml(idTarget)}', '${SecuritySanitizer.escapeHtml(r.rutaId)}', 'Entregado')" style="background:#16a34a; color:#fff; border:none; padding:8px; border-radius:7px; font-size:12px; font-weight:800; cursor:pointer;">✅ Marcar Entregado</button>`);
 
         return `
-            <div style="background:#fff; border:1px solid #cbd5e1; border-left:4px solid ${color}; border-radius:10px; padding:10px 12px; box-shadow:0 2px 6px rgba(15,23,42,0.04);">
-                <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
-                    <div>
+            <div class="despacho-ruta-card" style="background:#fff; border:1px solid #cbd5e1; border-left:4px solid ${color}; border-radius:10px; padding:12px; box-shadow:0 2px 6px rgba(15,23,42,0.04);">
+                <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px; flex-wrap:wrap;">
+                    <div style="flex:1; min-width:160px;">
                         <span style="background:${color}; color:#fff; font-size:10px; font-weight:800; padding:2px 7px; border-radius:999px;">${infoTar.moneda === 'EUR' ? '🚐' : '🏍️'} ${SecuritySanitizer.escapeHtml(r.chofer || 'Sin chofer')}</span>
                         <span style="background:#dbeafe; color:#1e40af; font-size:10px; font-weight:700; padding:2px 7px; border-radius:999px; margin-left:4px;">En Ruta</span>
                         ${interurbanaTxt ? `<span style="background:#eef2ff; color:#3730a3; font-size:10px; font-weight:800; padding:2px 7px; border-radius:999px; margin-left:4px;">${SecuritySanitizer.escapeHtml(interurbanaTxt)} (${paqNum} paq)</span>` : ''}
-                        <div style="font-weight:700; font-size:13.5px; color:#0f172a; margin-top:4px;">${SecuritySanitizer.escapeHtml(r.cliente || 'Despacho')}</div>
+                        <div style="font-weight:700; font-size:13.5px; color:#0f172a; margin-top:4px; word-break:break-word;">${SecuritySanitizer.escapeHtml(r.cliente || 'Despacho')}</div>
                     </div>
-                    <strong style="${tarifaStyle} padding:4px 8px; border-radius:7px; font-size:13px; white-space:nowrap;">${infoTar.simbolo}${infoTar.monto.toFixed(2)}</strong>
+                    <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
+                        <button type="button" class="despacho-edit-btn" onclick="window.abrirModalEditarDespachoRuta('${esc(r.rutaId)}')" title="Editar ruta, monto y paradas">
+                            <i class="fas fa-pen"></i> Editar
+                        </button>
+                        <button type="button" class="despacho-precio-btn" style="${tarifaStyle}" onclick="window.abrirModalEditarDespachoRuta('${esc(r.rutaId)}')" title="Toca para ajustar tarifa (${infoTar.moneda})">
+                            ${infoTar.simbolo}${infoTar.monto.toFixed(2)}
+                        </button>
+                    </div>
                 </div>
                 ${cuerpoParadasHtml}
+                ${consejoCardHtml}
                 ${pagarFlete ? `<div style="background:#fef2f2; border:1.5px solid #ef4444; color:#991b1b; font-size:10.5px; font-weight:800; padding:4px 8px; border-radius:6px; margin-bottom:6px;">🚨 PAGAR FLETE EN ORIGEN - NO COBRO A DESTINO</div>` : ''}
                 ${cobrar ? `<div style="background:#fffbeb; border:1px solid #f59e0b; color:#92400e; font-size:10.5px; font-weight:700; padding:4px 8px; border-radius:6px; margin-bottom:6px;">💵 COBRAR AL CLIENTE: $${montoCobrar.toFixed(2)}</div>` : ''}
                 <div style="display:grid; grid-template-columns: ${esMultiParada ? '1fr 1.3fr auto' : '1fr 1.3fr'}; gap:8px; margin-top:8px;">
@@ -24762,6 +24928,686 @@ window.abrirMapsParada = function(rutaId, idx) {
         : encodeURIComponent((dir || 'Caracas') + ', Venezuela');
     window.abrirEnlaceExternoSeguro(`https://www.google.com/maps/search/?api=1&query=${q}`, '🗺️ Abrir ubicación en Maps');
 };
+
+// ✏️ EDITOR EN VIVO DE DESPACHOS EN RUTA (MONTO + PARADAS SIN PERDER AVANCE)
+window._editDespachoParadasBorrador = [];
+
+window.cerrarModalEditarDespachoRuta = function() {
+    const modal = document.getElementById('modal-editar-despacho-ruta');
+    if (modal) modal.style.display = 'none';
+};
+
+window.abrirModalEditarDespachoRuta = async function(rutaId) {
+    const ruta = (window._despachosActivosMap && window._despachosActivosMap[rutaId])
+        || (window.rutasAgrupadasLocal && window.rutasAgrupadasLocal[rutaId]);
+    if (!ruta) {
+        alert('⚠️ No se encontraron los datos de este despacho. Intenta actualizar la lista.');
+        return;
+    }
+
+    if (!Array.isArray(window.motorizadosDirectorio) || window.motorizadosDirectorio.length === 0) {
+        await window.cargarMotorizadosYTarifario();
+    } else if (window.poblarSelectoresMotorizadosYZonas) {
+        window.poblarSelectoresMotorizadosYZonas();
+    }
+
+    const firstP = (ruta.puntos && ruta.puntos[0]) || {};
+    const pedLink = ruta.pedidoId && window.pedidosDBLocal ? window.pedidosDBLocal[ruta.pedidoId] : null;
+    const infoTar = window.obtenerInfoTarifaRuta(pedLink, firstP, ruta);
+
+    document.getElementById('edit-desp-ruta-id').value = ruta.rutaId;
+    document.getElementById('edit-desp-solo-pedido').value = ruta.soloPedido ? '1' : '0';
+    document.getElementById('edit-desp-pedido-orig').value = ruta.pedidoId || '';
+
+    const selChofer = document.getElementById('edit-desp-chofer');
+    if (selChofer) {
+        const chVal = ruta.chofer || firstP.chofer || '';
+        if (chVal && !Array.from(selChofer.options).some(o => o.value === chVal)) {
+            const optExtra = document.createElement('option');
+            optExtra.value = chVal;
+            optExtra.textContent = chVal;
+            selChofer.appendChild(optExtra);
+        }
+        if (chVal) selChofer.value = chVal;
+    }
+
+    const selPed = document.getElementById('edit-desp-pedido');
+    if (selPed) {
+        selPed.innerHTML = '<option value="">-- Sin pedido vinculado (Solo ruta) --</option>';
+        const excluidos = new Set(['Cancelado']);
+        Object.keys(window.pedidosDBLocal || {}).forEach(docId => {
+            const ped = window.pedidosDBLocal[docId];
+            if (!ped || ped.cliente === '📍 RUTA MAESTRA MULTIPARADA') return;
+            const est = (ped.estado || 'Pendiente').trim();
+            if (excluidos.has(est) && docId !== ruta.pedidoId) return;
+            if ((est === 'Entregado' || est === 'Completado') && docId !== ruta.pedidoId) return;
+            const opt = document.createElement('option');
+            opt.value = docId;
+            opt.textContent = `📦 [${est}] ${ped.cliente || 'Sin nombre'} ($${Number(ped.total || 0).toFixed(2)})`;
+            selPed.appendChild(opt);
+        });
+        selPed.value = ruta.pedidoId || '';
+    }
+
+    const inCli = document.getElementById('edit-desp-cliente');
+    if (inCli) inCli.value = ruta.cliente || pedLink?.cliente || '';
+
+    const inTar = document.getElementById('edit-desp-tarifa');
+    const selMon = document.getElementById('edit-desp-moneda');
+    if (selMon) selMon.value = infoTar.moneda || 'USD';
+    if (inTar) inTar.value = (infoTar.monto > 0 ? infoTar.monto : (infoTar.moneda === 'EUR' ? 25 : 6)).toFixed(2);
+
+    const ordenados = [...(ruta.puntos || [])].sort((a, b) => (a.orden || 0) - (b.orden || 0));
+    const clienteNom = ruta.cliente || pedLink?.cliente || '';
+    const esMulti = ordenados.length >= 2;
+
+    window._editDespachoParadasBorrador = ordenados.map((p, idx) => {
+        const tipoLow = String(p.rawTipo || p.tipo || '').toLowerCase();
+        const esEnt = tipoLow.includes('entrega') || (esMulti && !tipoLow.includes('retiro') && idx === ordenados.length - 1);
+        const norm = window.normalizarObjetoParadaWA({
+            ...p,
+            tipo: esEnt ? 'entrega' : 'retiro',
+            pagoEstado: p.pagoEstado || (
+                esEnt && !p.pagoDetalle
+                    ? 'no_especificado'
+                    : (p.rawPago === 'Pagado' ? 'pagado' : (p.rawPago === 'Por Pagar' ? 'pagar_en_sitio' : (p.rawPago === 'Cobrar Cliente' ? 'cobrar_cliente' : 'no_especificado')))
+            )
+        }, idx, { clienteNombre: clienteNom });
+        norm.idDoc = p.idDoc || '';
+        norm.completada = p.estado === 'Completada' || p.completada === true;
+        norm.completadaHora = p.completadaHora || '';
+        norm.completadaFecha = p.completadaFecha || '';
+        norm.comprobanteUrl = p.comprobanteUrl || '';
+        norm.subChofer = p.subChofer || '';
+        norm.lat = p.lat || 0;
+        norm.lng = p.lng || 0;
+        return norm;
+    });
+
+    window.renderizarParadasEdicionRuta();
+    window.actualizarPreviewTarifaEdicionRuta();
+
+    const modal = document.getElementById('modal-editar-despacho-ruta');
+    if (modal) modal.style.display = 'flex';
+};
+
+window.alCambiarChoferEdicionRuta = function() {
+    const nombre = document.getElementById('edit-desp-chofer')?.value || '';
+    const mot = window.obtenerMotorizadoPorNombre ? window.obtenerMotorizadoPorNombre(nombre) : null;
+    const selMon = document.getElementById('edit-desp-moneda');
+    if (mot && selMon) {
+        selMon.value = window.esChoferEjecutivoObj(mot) ? 'EUR' : 'USD';
+        window.alCambiarMonedaEdicionRuta();
+    }
+};
+
+window.alCambiarMonedaEdicionRuta = function() {
+    window.actualizarPreviewTarifaEdicionRuta();
+};
+
+window.alCambiarPedidoEdicionRuta = function() {
+    const pedId = (document.getElementById('edit-desp-pedido')?.value || '').trim();
+    const inCli = document.getElementById('edit-desp-cliente');
+    if (pedId && window.pedidosDBLocal && window.pedidosDBLocal[pedId]) {
+        const nom = window.pedidosDBLocal[pedId].cliente || '';
+        if (inCli && nom) inCli.value = nom;
+        (window._editDespachoParadasBorrador || []).forEach(p => {
+            if (p.tipo === 'entrega' && (!p.descripcion || /^ENTREGA FINAL/i.test(p.descripcion)) && window.tituloEntregaLimpioWA) {
+                p.descripcion = window.tituloEntregaLimpioWA(nom);
+            }
+        });
+        window.renderizarParadasEdicionRuta();
+    }
+};
+
+window.ajustarTarifaEdicionRuta = function(delta = 0) {
+    const inTar = document.getElementById('edit-desp-tarifa');
+    if (!inTar) return;
+    const val = parseFloat(inTar.value) || 0;
+    const nuevo = Math.max(0, Math.round((val + Number(delta || 0)) * 100) / 100);
+    inTar.value = nuevo.toFixed(2);
+    window.actualizarPreviewTarifaEdicionRuta();
+};
+
+window.aplicarMontoExactoEdicionRuta = function(monto) {
+    const inTar = document.getElementById('edit-desp-tarifa');
+    if (!inTar) return;
+    inTar.value = Math.max(0, Math.round((parseFloat(monto) || 0) * 100) / 100).toFixed(2);
+    window.actualizarPreviewTarifaEdicionRuta();
+};
+
+window.actualizarPreviewTarifaEdicionRuta = function() {
+    const box = document.getElementById('edit-desp-consejo-ref');
+    if (!box) return;
+    const mon = document.getElementById('edit-desp-moneda')?.value === 'EUR' ? 'EUR' : 'USD';
+    const lista = window._editDespachoParadasBorrador || [];
+    if (mon !== 'USD' || lista.length === 0) {
+        box.style.display = 'none';
+        box.innerHTML = '';
+        return;
+    }
+    const calc = window.calcularConsejoTarifaParadasWA ? window.calcularConsejoTarifaParadasWA(lista) : { show: false };
+    if (!calc.show) {
+        box.style.display = 'none';
+        box.innerHTML = '';
+        return;
+    }
+    box.className = 'pwa-consejo-banner';
+    box.innerHTML = `
+        <div><strong>🤖 Referencia variable (${calc.retiros} retiros):</strong> entre $${calc.escenarioCercano.toFixed(2)} y $${calc.escenarioDistante.toFixed(2)} según distancia o acuerdo.</div>
+        <div class="despacho-consejo-acciones">
+            <button type="button" class="despacho-consejo-chip despacho-consejo-chip-primary" onclick="window.aplicarMontoExactoEdicionRuta(${calc.escenarioCercano})">Usar $${calc.escenarioCercano.toFixed(2)}</button>
+            ${Math.abs(calc.escenarioDistante - calc.escenarioCercano) > 0.01 ? `<button type="button" class="despacho-consejo-chip" onclick="window.aplicarMontoExactoEdicionRuta(${calc.escenarioDistante})">Usar $${calc.escenarioDistante.toFixed(2)}</button>` : ''}
+        </div>
+    `;
+    box.style.display = 'block';
+};
+
+window.renderizarParadasEdicionRuta = function() {
+    const cont = document.getElementById('edit-desp-paradas-lista');
+    if (!cont) return;
+    const list = window._editDespachoParadasBorrador || [];
+    if (list.length === 0) {
+        cont.innerHTML = '<div style="text-align:center; padding:14px; color:#64748b; font-size:12px;">Sin paradas cargadas. Pulsa "+ Añadir Parada".</div>';
+        window.actualizarPreviewTarifaEdicionRuta();
+        return;
+    }
+
+    const esc = (v) => SecuritySanitizer.escapeHtml(String(v ?? ''));
+    cont.innerHTML = list.map((p, idx) => {
+        const valMapsOUbicacion = p.linkMaps || p.ubicacion || '';
+        const tieneUrlMaps = /^https?:\/\//i.test(String(p.linkMaps || ''));
+        const tieneAmbosUbicYMaps = Boolean(p.linkMaps && p.ubicacion);
+        const pagoEst = p.pagoEstado || 'no_especificado';
+        const isDone = Boolean(p.completada);
+
+        return `
+        <div class="pwa-parada-edit-card" style="border-color:${isDone ? '#86efac' : '#cbd5e1'}; background:${isDone ? '#f0fdf4' : '#ffffff'};">
+            <div class="pwa-parada-edit-header">
+                <div class="pwa-parada-edit-header-left">
+                    <strong style="font-size:13px; color:#0369a1;">#${idx + 1}</strong>
+                    <select aria-label="Tipo de parada #${idx + 1}" onchange="window.actualizarCampoParadaEdicionRuta(${idx}, 'tipo', this.value)" style="padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px; font-size:12.5px; font-weight:700; background:${p.tipo === 'entrega' ? '#dcfce7' : '#e0f2fe'}; color:${p.tipo === 'entrega' ? '#166534' : '#0369a1'};">
+                        <option value="retiro" ${p.tipo === 'retiro' ? 'selected' : ''}>🔵 Retiro</option>
+                        <option value="entrega" ${p.tipo === 'entrega' ? 'selected' : ''}>🟢 Entrega Final</option>
+                    </select>
+                    <label style="display:inline-flex; align-items:center; gap:4px; font-size:11px; font-weight:800; color:${isDone ? '#15803d' : '#64748b'}; cursor:pointer; background:#fff; border:1px solid ${isDone ? '#86efac' : '#cbd5e1'}; padding:3px 7px; border-radius:999px;">
+                        <input type="checkbox" ${isDone ? 'checked' : ''} onchange="window.actualizarCampoParadaEdicionRuta(${idx}, 'completada', this.checked)" style="width:15px; height:15px; accent-color:#16a34a; margin:0;">
+                        ${isDone ? 'Completada' : 'Pendiente'}
+                    </label>
+                </div>
+                <div class="pwa-parada-edit-actions">
+                    <button type="button" onclick="window.moverParadaEdicionRuta(${idx}, -1)" style="background:#f1f5f9; border:1px solid #cbd5e1; color:#334155;" title="Subir parada">↑</button>
+                    <button type="button" onclick="window.moverParadaEdicionRuta(${idx}, 1)" style="background:#f1f5f9; border:1px solid #cbd5e1; color:#334155;" title="Bajar parada">↓</button>
+                    <button type="button" onclick="window.eliminarParadaEdicionRuta(${idx})" style="background:#fee2e2; color:#dc2626; border:1px solid #fecaca;" title="Eliminar parada">✕</button>
+                </div>
+            </div>
+
+            <div>
+                <label class="pwa-parada-field-label" for="edit-desp-desc-${idx}">Qué retirar / entregar</label>
+                <textarea id="edit-desp-desc-${idx}" rows="2" placeholder="Descripción limpia sin URL..." oninput="window.actualizarCampoParadaEdicionRuta(${idx}, 'descripcion', this.value)" style="width:100%; padding:7px 9px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px; box-sizing:border-box; line-height:1.35;">${esc(p.descripcion || '')}</textarea>
+            </div>
+
+            <div>
+                <label class="pwa-parada-field-label" for="edit-desp-maps-${idx}">Link Google Maps / Ubicación</label>
+                <div class="pwa-parada-maps-row">
+                    <input id="edit-desp-maps-${idx}" type="text" value="${esc(valMapsOUbicacion)}" placeholder="https://maps.app.goo.gl/... o dirección" onchange="window.actualizarUbicacionOMapsEdicionRuta(${idx}, this.value)" oninput="window.actualizarUbicacionOMapsEdicionRuta(${idx}, this.value, true)" style="padding:7px 9px; border:1px solid #cbd5e1; border-radius:6px; font-size:12.5px; box-sizing:border-box;">
+                    ${tieneUrlMaps ? `<button type="button" onclick="window.abrirEnlaceExternoSeguro('${esc(p.linkMaps)}', '🗺️ Abrir Maps')" style="background:#ecfeff; color:#0e7490; border:1px solid #7dd3fc; border-radius:6px; padding:7px 10px; font-size:12px; font-weight:800; cursor:pointer; white-space:nowrap; min-height:38px;">🗺️ Maps</button>` : ''}
+                </div>
+                ${tieneAmbosUbicYMaps ? `<div style="margin-top:4px; font-size:11px; color:#475569;">📍 Lugar: <strong>${esc(p.ubicacion)}</strong></div>` : ''}
+            </div>
+
+            <div class="pwa-parada-two-col">
+                <div>
+                    <label class="pwa-parada-field-label" for="edit-desp-tlf-${idx}">Teléfono del sitio</label>
+                    <input id="edit-desp-tlf-${idx}" type="tel" value="${esc(p.telefono || '')}" placeholder="0414-2763806" onchange="window.actualizarTelefonoEdicionRuta(${idx}, this)" oninput="window.actualizarCampoParadaEdicionRuta(${idx}, 'telefono', this.value)" style="width:100%; padding:7px 9px; border:1px solid #cbd5e1; border-radius:6px; font-size:12.5px; box-sizing:border-box;">
+                </div>
+                <div>
+                    <label class="pwa-parada-field-label" for="edit-desp-pago-${idx}">Estado de Pago</label>
+                    <select id="edit-desp-pago-${idx}" onchange="window.actualizarPagoEdicionRuta(${idx}, this.value)" style="width:100%; padding:7px 9px; border:1px solid #cbd5e1; border-radius:6px; font-size:12.5px; font-weight:700; box-sizing:border-box; background:${pagoEst === 'pagado' ? '#f0fdf4' : (pagoEst === 'pagar_en_sitio' || pagoEst === 'cobrar_cliente' ? '#fffbeb' : '#fff')}; color:${pagoEst === 'pagado' ? '#166534' : (pagoEst === 'pagar_en_sitio' || pagoEst === 'cobrar_cliente' ? '#92400e' : '#475569')};">
+                        <option value="pagado" ${pagoEst === 'pagado' ? 'selected' : ''}>✅ Pago realizado</option>
+                        <option value="pagar_en_sitio" ${pagoEst === 'pagar_en_sitio' ? 'selected' : ''}>💵 Pagar en sitio</option>
+                        <option value="cobrar_cliente" ${pagoEst === 'cobrar_cliente' ? 'selected' : ''}>💰 Cobrar cliente</option>
+                        <option value="no_especificado" ${pagoEst === 'no_especificado' ? 'selected' : ''}>⚪ Sin especificar</option>
+                    </select>
+                </div>
+            </div>
+        </div>
+        `;
+    }).join('');
+    window.actualizarPreviewTarifaEdicionRuta();
+};
+
+window.actualizarCampoParadaEdicionRuta = function(idx, field, val) {
+    const p = window._editDespachoParadasBorrador?.[idx];
+    if (!p) return;
+    if (field === 'descripcion') {
+        const ext = window.extraerLinkMapsWA ? window.extraerLinkMapsWA(val) : { linkMaps: '' };
+        if (ext.linkMaps && !p.linkMaps) p.linkMaps = ext.linkMaps;
+        p.descripcion = window.limpiarUrlDeTextoParada ? window.limpiarUrlDeTextoParada(val) : val;
+    } else if (field === 'completada') {
+        p.completada = Boolean(val);
+        if (p.completada && !p.completadaHora) {
+            const ahora = new Date();
+            p.completadaHora = ahora.toLocaleTimeString('es-VE', { hour: '2-digit', minute: '2-digit' });
+            p.completadaFecha = ahora.toLocaleDateString('es-VE');
+        }
+        window.renderizarParadasEdicionRuta();
+    } else {
+        p[field] = val;
+        if (field === 'tipo') {
+            const cli = document.getElementById('edit-desp-cliente')?.value || '';
+            if (val === 'entrega' && !String(p.descripcion || '').trim() && p.linkMaps && window.tituloEntregaLimpioWA) {
+                p.descripcion = window.tituloEntregaLimpioWA(cli);
+            }
+            window.renderizarParadasEdicionRuta();
+        }
+    }
+};
+
+window.actualizarUbicacionOMapsEdicionRuta = function(idx, val, skipRender = false) {
+    const p = window._editDespachoParadasBorrador?.[idx];
+    if (!p) return;
+    const raw = String(val || '').trim();
+    const ext = window.extraerLinkMapsWA ? window.extraerLinkMapsWA(raw) : { linkMaps: '', textoSinMaps: raw };
+    if (ext.linkMaps) {
+        p.linkMaps = ext.linkMaps;
+        p.ubicacion = window.limpiarUrlDeTextoParada ? window.limpiarUrlDeTextoParada(ext.textoSinMaps || '') : (ext.textoSinMaps || '');
+    } else {
+        p.linkMaps = '';
+        p.ubicacion = window.limpiarUrlDeTextoParada ? window.limpiarUrlDeTextoParada(raw) : raw;
+    }
+    if (!skipRender) window.renderizarParadasEdicionRuta();
+};
+
+window.actualizarTelefonoEdicionRuta = function(idx, inputEl) {
+    const p = window._editDespachoParadasBorrador?.[idx];
+    if (!p || !inputEl) return;
+    const norm = window.normalizarTelefonoVenezuela ? window.normalizarTelefonoVenezuela(inputEl.value) : inputEl.value;
+    p.telefono = norm;
+    inputEl.value = norm;
+};
+
+window.actualizarPagoEdicionRuta = function(idx, nuevoEstado) {
+    const p = window._editDespachoParadasBorrador?.[idx];
+    if (!p) return;
+    p.pagoEstado = nuevoEstado || 'no_especificado';
+    p.pagoDetalle = window.etiquetaPagoPorEstadoWA ? window.etiquetaPagoPorEstadoWA(p.pagoEstado, '') : '';
+    window.renderizarParadasEdicionRuta();
+};
+
+window.moverParadaEdicionRuta = function(idx, delta) {
+    const arr = window._editDespachoParadasBorrador || [];
+    const target = idx + delta;
+    if (target < 0 || target >= arr.length) return;
+    const tmp = arr[idx];
+    arr[idx] = arr[target];
+    arr[target] = tmp;
+    arr.forEach((p, i) => { p.orden = i + 1; });
+    window.renderizarParadasEdicionRuta();
+};
+
+window.eliminarParadaEdicionRuta = function(idx) {
+    const arr = window._editDespachoParadasBorrador || [];
+    if (arr.length <= 1) {
+        alert('⚠️ La ruta debe conservar al menos 1 parada.');
+        return;
+    }
+    arr.splice(idx, 1);
+    arr.forEach((p, i) => { p.orden = i + 1; });
+    window.renderizarParadasEdicionRuta();
+};
+
+window.agregarParadaEdicionRuta = function() {
+    window._editDespachoParadasBorrador = window._editDespachoParadasBorrador || [];
+    const idx = window._editDespachoParadasBorrador.length;
+    const cli = document.getElementById('edit-desp-cliente')?.value || '';
+    window._editDespachoParadasBorrador.push(window.normalizarObjetoParadaWA({
+        orden: idx + 1,
+        tipo: idx === 0 ? 'retiro' : 'entrega',
+        descripcion: '',
+        ubicacion: '',
+        linkMaps: '',
+        telefono: '',
+        pagoEstado: 'no_especificado',
+        pagoDetalle: '',
+        completada: false
+    }, idx, { clienteNombre: cli }));
+    window.renderizarParadasEdicionRuta();
+};
+
+window.guardarEdicionDespachoRuta = async function() {
+    const rutaId = (document.getElementById('edit-desp-ruta-id')?.value || '').trim();
+    const soloPedido = document.getElementById('edit-desp-solo-pedido')?.value === '1';
+    const pedidoIdOrig = (document.getElementById('edit-desp-pedido-orig')?.value || '').trim();
+    const pedidoId = (document.getElementById('edit-desp-pedido')?.value || '').trim();
+    const chofer = SecuritySanitizer.cleanText(document.getElementById('edit-desp-chofer')?.value || '', 60);
+    const clienteNom = SecuritySanitizer.cleanText(document.getElementById('edit-desp-cliente')?.value || '', 120)
+        || (pedidoId && window.pedidosDBLocal?.[pedidoId]?.cliente)
+        || 'Despacho en Ruta';
+    const monedaTarifa = document.getElementById('edit-desp-moneda')?.value === 'EUR' ? 'EUR' : 'USD';
+    const tarifaRaw = SecuritySanitizer.sanitizeAmount(document.getElementById('edit-desp-tarifa')?.value);
+    const tarifaFinal = tarifaRaw >= 0 ? Math.round(tarifaRaw * 100) / 100 : 0;
+
+    if (!rutaId) return;
+    if (!chofer) { alert('⚠️ Selecciona un motorizado / chofer.'); return; }
+
+    const pedOriginal = pedidoId && window.pedidosDBLocal ? (window.pedidosDBLocal[pedidoId] || {}) : {};
+    const normOpts = { clienteNombre: clienteNom };
+    const borrador = (window._editDespachoParadasBorrador || [])
+        .map((p, idx) => window.normalizarObjetoParadaWA(p, idx, normOpts))
+        .filter(p => p.descripcion || p.ubicacion || p.linkMaps || p.telefono);
+
+    if (borrador.length === 0) {
+        alert('⚠️ Agrega al menos una parada válida antes de guardar.');
+        return;
+    }
+
+    const btn = document.getElementById('btn-guardar-edicion-despacho');
+    const oldHtml = btn ? btn.innerHTML : '';
+    if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Guardando...'; }
+
+    try {
+        const motObj = window.obtenerMotorizadoPorNombre ? window.obtenerMotorizadoPorNombre(chofer) : null;
+        const ahoraDate = new Date();
+        const fechaHoy = ahoraDate.toLocaleDateString('es-VE');
+        const horaActual = ahoraDate.toLocaleTimeString('es-VE', { hour: '2-digit', minute: '2-digit' });
+        const nowMs = Date.now();
+
+        const paradasNorm = borrador.map((p, i) => {
+            const rawTipo = p.tipo === 'entrega' ? 'Entrega' : 'Retiro';
+            const linkRef = p.linkMaps || '';
+            const mLatLng = linkRef.match(/[?@&](?:q=)?(-?\d+\.\d+),\s*(-?\d+\.\d+)/i);
+            const lat = mLatLng ? parseFloat(mLatLng[1]) : (Number(p.lat) || 0);
+            const lng = mLatLng ? parseFloat(mLatLng[2]) : (Number(p.lng) || 0);
+            const descLimpia = window.limpiarUrlDeTextoParada ? window.limpiarUrlDeTextoParada(p.descripcion) : p.descripcion;
+            const ubicLimpia = window.limpiarUrlDeTextoParada ? window.limpiarUrlDeTextoParada(p.ubicacion) : p.ubicacion;
+            const notaCompacta = descLimpia || ubicLimpia || (rawTipo === 'Entrega' ? window.tituloEntregaLimpioWA(clienteNom) : `Retiro #${i + 1}`);
+            const rawPagoLegible = p.pagoEstado === 'pagado'
+                ? 'Pagado'
+                : (p.pagoEstado === 'pagar_en_sitio' ? 'Por Pagar' : (p.pagoEstado === 'cobrar_cliente' ? 'Cobrar Cliente' : 'Pendiente'));
+            const done = Boolean(p.completada);
+
+            return {
+                idDoc: p.idDoc || '',
+                orden: i + 1,
+                tipo: rawTipo,
+                rawTipo,
+                descripcion: notaCompacta,
+                ubicacion: ubicLimpia,
+                linkMaps: p.linkMaps,
+                telefono: p.telefono,
+                pagoEstado: p.pagoEstado,
+                pagoDetalle: p.pagoDetalle,
+                nota: notaCompacta,
+                rawNota: notaCompacta,
+                direccionPrivada: [notaCompacta, ubicLimpia, p.linkMaps].filter(Boolean).join(' • '),
+                tlf: p.telefono || pedOriginal.telefono || '',
+                pago: rawPagoLegible,
+                confianza: 'Conocido',
+                pagoDinero: i === 0 ? tarifaFinal : 0,
+                lat,
+                lng,
+                completada: done,
+                estado: done ? 'Completada' : 'En Ruta',
+                completadaHora: done ? (p.completadaHora || horaActual) : '',
+                completadaFecha: done ? (p.completadaFecha || fechaHoy) : '',
+                ...(p.comprobanteUrl ? { comprobanteUrl: p.comprobanteUrl } : {}),
+                ...(p.subChofer ? { subChofer: p.subChofer } : {})
+            };
+        });
+
+        const completadas = paradasNorm.filter(x => x.completada).length;
+        const totalParadas = paradasNorm.length;
+        const porcentaje = totalParadas > 0 ? Math.round((completadas / totalParadas) * 100) : 0;
+
+        const qExisting = query(collection(db, 'rutas_puntos'), where('rutaId', '==', rutaId));
+        const snapExisting = await getDocs(qExisting);
+        const existingMap = {};
+        snapExisting.forEach(d => { existingMap[d.id] = d.data() || {}; });
+
+        if (!snapExisting.empty || !soloPedido || paradasNorm.length >= 2) {
+            const idsConservados = new Set(paradasNorm.map(p => p.idDoc).filter(id => id && existingMap[id]));
+            for (const oldId of Object.keys(existingMap)) {
+                if (!idsConservados.has(oldId)) {
+                    await deleteDoc(doc(db, 'rutas_puntos', oldId));
+                }
+            }
+
+            const sampleBase = Object.values(existingMap)[0] || {};
+            for (const p of paradasNorm) {
+                const payloadDoc = {
+                    rutaId,
+                    pedidoId: pedidoId || '',
+                    cliente: clienteNom,
+                    telefonoCliente: SecuritySanitizer.cleanPhone(pedOriginal.telefono || sampleBase.telefonoCliente || ''),
+                    repuestos: SecuritySanitizer.cleanText(
+                        p.descripcion || (Array.isArray(pedOriginal.productos) ? pedOriginal.productos.map(x => `${x.cantidad}x ${x.nombre}`).join(', ') : (pedOriginal.producto || 'Ruta WA')),
+                        240
+                    ),
+                    orden: p.orden,
+                    totalParadas,
+                    chofer,
+                    motorizadoId: motObj ? motObj.id : '',
+                    monedaTarifa,
+                    tarifaMotorizado: tarifaFinal,
+                    tarifaMotorizadoUSD: monedaTarifa === 'USD' ? tarifaFinal : 0,
+                    tarifaMotorizadoEUR: monedaTarifa === 'EUR' ? tarifaFinal : 0,
+                    rutaPagoTotal: tarifaFinal,
+                    pagoDinero: p.pagoDinero,
+                    tarifaConfirmadaManual: true,
+                    nota: `(Parada ${p.orden} - ${p.rawTipo}) ${p.rawNota}`,
+                    rawTipo: p.rawTipo,
+                    rawNota: p.rawNota,
+                    direccionPrivada: p.direccionPrivada,
+                    descripcion: p.descripcion,
+                    ubicacion: p.ubicacion,
+                    linkMaps: p.linkMaps,
+                    telefono: p.telefono,
+                    pagoEstado: p.pagoEstado,
+                    pagoDetalle: p.pagoDetalle,
+                    rawTlf: p.telefono || p.tlf,
+                    rawPago: p.pago,
+                    rawConfianza: p.confianza || 'Conocido',
+                    lat: p.lat,
+                    lng: p.lng,
+                    completada: p.completada,
+                    estado: p.estado,
+                    completadaHora: p.completadaHora || '',
+                    completadaFecha: p.completadaFecha || '',
+                    updatedAt: new Date().toISOString()
+                };
+
+                if (p.idDoc && existingMap[p.idDoc]) {
+                    await updateDoc(doc(db, 'rutas_puntos', p.idDoc), payloadDoc);
+                } else {
+                    await setDoc(doc(collection(db, 'rutas_puntos')), {
+                        ...payloadDoc,
+                        zonaNombre: totalParadas === 1 ? 'Parada Única WA' : `Multi-Parada (${totalParadas})`,
+                        pagoMotorizadoEstatus: sampleBase.pagoMotorizadoEstatus || pedOriginal.pagoMotorizadoEstatus || 'Pendiente',
+                        estatusMotorizado: sampleBase.estatusMotorizado || 'En Ruta',
+                        liquidado: Boolean(sampleBase.liquidado || pedOriginal.liquidado),
+                        fecha: sampleBase.fecha || fechaHoy,
+                        fechaSalida: sampleBase.fechaSalida || fechaHoy,
+                        horaSalida: sampleBase.horaSalida || horaActual,
+                        timestampSalida: sampleBase.timestampSalida || nowMs,
+                        timestamp: sampleBase.timestamp || nowMs
+                    });
+                }
+            }
+        }
+
+        if (pedidoIdOrig && pedidoIdOrig !== pedidoId && window.pedidosDBLocal?.[pedidoIdOrig]) {
+            await updateDoc(doc(db, 'pedidos', pedidoIdOrig), {
+                trackingMotorizado: '',
+                rutaId: '',
+                progresoRutaLocal: null
+            }).catch(() => {});
+            Object.assign(window.pedidosDBLocal[pedidoIdOrig], { trackingMotorizado: '', rutaId: '' });
+        }
+
+        if (pedidoId) {
+            const resumenPrivadoAdmin = paradasNorm.map(p => `${p.rawTipo}: ${p.descripcion || p.ubicacion || 'Parada'}`).join(' -> ');
+            const paradasCleanJson = paradasNorm.map(({ idDoc, ...rest }) => rest);
+            const updPed = {
+                motorizado: chofer,
+                motorizadoId: motObj ? motObj.id : '',
+                monedaTarifa,
+                tarifaMotorizado: tarifaFinal,
+                tarifaMotorizadoUSD: monedaTarifa === 'USD' ? tarifaFinal : 0,
+                tarifaMotorizadoEUR: monedaTarifa === 'EUR' ? tarifaFinal : 0,
+                tarifaConfirmadaManual: true,
+                rutasMotorizado: SecuritySanitizer.cleanText(resumenPrivadoAdmin, 260),
+                rutaPuntos: paradasCleanJson,
+                trackingMotorizado: rutaId,
+                rutaId,
+                progresoRutaLocal: {
+                    completadas,
+                    totalParadas,
+                    porcentaje,
+                    activa: completadas < totalParadas,
+                    actualizadoEn: new Date().toISOString()
+                }
+            };
+            await updateDoc(doc(db, 'pedidos', pedidoId), updPed);
+            if (window.pedidosDBLocal && window.pedidosDBLocal[pedidoId]) {
+                Object.assign(window.pedidosDBLocal[pedidoId], updPed);
+            }
+            await window.sincronizarProgresoRutaTrackingPublico(pedidoId, paradasNorm, { rutaId });
+        }
+
+        window.cerrarModalEditarDespachoRuta();
+        await window.cargarPuntosRuta();
+        if (typeof window.cargarPedidos === 'function') {
+            window._pedidosTodosCache = null;
+            if (document.getElementById('pedidos-mes-filtro')) document.getElementById('pedidos-mes-filtro').innerHTML = '';
+            await window.cargarPedidos();
+        }
+        const modalLiq = document.getElementById('modal-liquidar-motorizados');
+        if (modalLiq && modalLiq.style.display === 'flex' && typeof window.abrirLiquidacionMotorizados === 'function') {
+            await window.abrirLiquidacionMotorizados(true);
+        }
+
+        if (typeof Swal !== 'undefined') {
+            Swal.fire({
+                toast: true,
+                position: 'top-end',
+                icon: 'success',
+                title: `✅ Ruta actualizada (${monedaTarifa === 'EUR' ? '€' : '$'}${tarifaFinal.toFixed(2)} • ${completadas}/${totalParadas})`,
+                showConfirmButton: false,
+                timer: 2600
+            });
+        }
+    } catch (err) {
+        console.error('Error guardando edición de despacho:', err);
+        alert('❌ Error al guardar cambios del despacho: ' + (err?.message || err));
+    } finally {
+        if (btn) { btn.disabled = false; btn.innerHTML = oldHtml; }
+    }
+};
+
+window.ajustarTarifaRapidaCard = async function(rutaId, modo = 'exact', valor = 0) {
+    const r = (window._despachosActivosMap && window._despachosActivosMap[rutaId])
+        || (window.rutasAgrupadasLocal && window.rutasAgrupadasLocal[rutaId]);
+    if (!r) return;
+    const firstP = (r.puntos && r.puntos[0]) || {};
+    const pedLink = r.pedidoId && window.pedidosDBLocal ? window.pedidosDBLocal[r.pedidoId] : null;
+    const infoTar = window.obtenerInfoTarifaRuta(pedLink, firstP, r);
+    const moneda = infoTar.moneda || 'USD';
+    const baseVal = infoTar.monto || 0;
+    const nuevoMonto = modo === 'delta'
+        ? Math.max(0, Math.round((baseVal + Number(valor || 0)) * 100) / 100)
+        : Math.max(0, Math.round((Number(valor || 0)) * 100) / 100);
+
+    try {
+        const qPuntos = query(collection(db, 'rutas_puntos'), where('rutaId', '==', rutaId));
+        const snap = await getDocs(qPuntos);
+        const promesas = [];
+        snap.docs.forEach((docSnap, idxSnap) => {
+            const d = docSnap.data() || {};
+            const esPrimera = Number(d.orden || 0) === 1 || idxSnap === 0;
+            promesas.push(updateDoc(docSnap.ref, {
+                monedaTarifa: moneda,
+                tarifaMotorizado: nuevoMonto,
+                tarifaMotorizadoUSD: moneda === 'USD' ? nuevoMonto : 0,
+                tarifaMotorizadoEUR: moneda === 'EUR' ? nuevoMonto : 0,
+                rutaPagoTotal: nuevoMonto,
+                pagoDinero: esPrimera ? nuevoMonto : 0,
+                tarifaConfirmadaManual: true,
+                updatedAt: new Date().toISOString()
+            }));
+        });
+        if (r.pedidoId) {
+            const updPed = {
+                monedaTarifa: moneda,
+                tarifaMotorizado: nuevoMonto,
+                tarifaMotorizadoUSD: moneda === 'USD' ? nuevoMonto : 0,
+                tarifaMotorizadoEUR: moneda === 'EUR' ? nuevoMonto : 0,
+                tarifaConfirmadaManual: true
+            };
+            promesas.push(updateDoc(doc(db, 'pedidos', r.pedidoId), updPed));
+            if (window.pedidosDBLocal && window.pedidosDBLocal[r.pedidoId]) {
+                Object.assign(window.pedidosDBLocal[r.pedidoId], updPed);
+            }
+        }
+        await Promise.all(promesas);
+        await window.cargarPuntosRuta();
+        const modalLiq = document.getElementById('modal-liquidar-motorizados');
+        if (modalLiq && modalLiq.style.display === 'flex' && typeof window.abrirLiquidacionMotorizados === 'function') {
+            await window.abrirLiquidacionMotorizados(true);
+        }
+        if (typeof Swal !== 'undefined') {
+            Swal.fire({
+                toast: true,
+                position: 'top-end',
+                icon: 'success',
+                title: `💰 Tarifa ajustada a ${moneda === 'EUR' ? '€' : '$'}${nuevoMonto.toFixed(2)}`,
+                showConfirmButton: false,
+                timer: 2200
+            });
+        }
+    } catch (err) {
+        console.error('Error ajustando tarifa rápida:', err);
+        alert('❌ Error al ajustar tarifa: ' + (err?.message || err));
+    }
+};
+
+window.ignorarConsejoTarifaCard = async function(rutaId) {
+    const r = (window._despachosActivosMap && window._despachosActivosMap[rutaId])
+        || (window.rutasAgrupadasLocal && window.rutasAgrupadasLocal[rutaId]);
+    if (!r) return;
+    try {
+        const qPuntos = query(collection(db, 'rutas_puntos'), where('rutaId', '==', rutaId));
+        const snap = await getDocs(qPuntos);
+        const promesas = snap.docs.map(d => updateDoc(d.ref, { tarifaConfirmadaManual: true }));
+        if (r.pedidoId) {
+            promesas.push(updateDoc(doc(db, 'pedidos', r.pedidoId), { tarifaConfirmadaManual: true }));
+            if (window.pedidosDBLocal && window.pedidosDBLocal[r.pedidoId]) {
+                window.pedidosDBLocal[r.pedidoId].tarifaConfirmadaManual = true;
+            }
+        }
+        await Promise.all(promesas);
+        await window.cargarPuntosRuta();
+    } catch (err) {
+        console.error('Error ignorando aviso de tarifa:', err);
+    }
+};
+
+if (!window._escEditarDespachoListenerAttached) {
+    window._escEditarDespachoListenerAttached = true;
+    document.addEventListener('keydown', (ev) => {
+        if (ev.key !== 'Escape') return;
+        const mEdit = document.getElementById('modal-editar-despacho-ruta');
+        if (mEdit && mEdit.style.display === 'flex') {
+            window.cerrarModalEditarDespachoRuta();
+            return;
+        }
+        const mPegar = document.getElementById('modal-pegar-ruta-wa');
+        if (mPegar && mPegar.style.display === 'flex') {
+            mPegar.style.display = 'none';
+        }
+    });
+}
+
 
 window.sincronizarProgresoRutaTrackingPublico = async function(pedidoId, puntos = [], rutaMeta = {}) {
     if (!pedidoId) return;
@@ -25179,21 +26025,176 @@ window.etiquetaPagoPorEstadoWA = function(pagoEstado, pagoDetalle = '') {
     return '';
 };
 
-window.normalizarObjetoParadaWA = function(p = {}, idx = 0) {
+window.limpiarUrlDeTextoParada = function(texto = '') {
+    let clean = String(texto || '')
+        .replace(/https?:\/\/[^\s<>]+/gi, ' ')
+        .replace(/\b(?:maps\.app\.goo\.gl|goo\.gl\/maps|(?:www\.)?google\.com\/maps|maps\.google\.com)[^\s<>]*/gi, ' ')
+        .replace(/^\(Parada\s+\d+\s*-\s*(?:Retiro|Entrega)\)\s*/i, '')
+        .replace(/\b(?:link(?:\s+maps)?|maps|ubicaci[oó]n)\s*:\s*(?=$|[•|,\s])/gi, ' ')
+        .replace(/^[\s•\-–|,]+|[\s•\-–|,]+$/g, '')
+        .replace(/\s{2,}/g, ' ')
+        .trim();
+    if (/^(?:ubicaci[oó]n|direcci[oó]n|dir\.?|maps|link|entrega|retiro)\s*:?$/i.test(clean)) return '';
+    return clean;
+};
+
+window.tituloEntregaLimpioWA = function(clienteNombre = '') {
+    const raw = SecuritySanitizer.cleanText(String(clienteNombre || '').trim(), 90);
+    const low = raw.toLowerCase();
+    const esGenerico = !raw
+        || low.includes('ruta multi-parada')
+        || low === 'entrega en ruta'
+        || low === 'retiro en ruta'
+        || low === 'despacho'
+        || low === 'cliente'
+        || low === 'sin pedido'
+        || low === 'manual'
+        || /^parada\s+\d+$/i.test(low);
+    return esGenerico ? 'ENTREGA FINAL AL CLIENTE' : `ENTREGA FINAL — ${raw}`;
+};
+
+window.obtenerClienteSeleccionadoPegarWA = function() {
+    const pedId = (document.getElementById('pwa-ruta-pedido')?.value || '').trim();
+    if (!pedId || !window.pedidosDBLocal || !window.pedidosDBLocal[pedId]) return '';
+    return SecuritySanitizer.cleanText(window.pedidosDBLocal[pedId].cliente || '', 90);
+};
+
+window.contarRetirosCobrablesParadas = function(paradas = []) {
+    return (Array.isArray(paradas) ? paradas : []).filter(p => {
+        const tl = String((p && (p.tipo || p.rawTipo)) || 'retiro').toLowerCase();
+        return !tl.includes('entrega');
+    }).length;
+};
+
+window.calcularConsejoTarifaParadasWA = function(paradas = [], iaSuggestion = null) {
+    const refs = window.getTarifasMotorizadosRef ? window.getTarifasMotorizadosRef() : {
+        tarifaBaseLocal: 6.00,
+        extraParadaCercana: 2.50,
+        extraParadaDistante: 6.00
+    };
+    const lista = Array.isArray(paradas) ? paradas : [];
+    const retiros = window.contarRetirosCobrablesParadas(lista);
+    const entregas = lista.length - retiros;
+    if (retiros < 2) {
+        return {
+            show: false,
+            retiros,
+            entregas,
+            escenarioCercano: refs.tarifaBaseLocal,
+            escenarioDistante: refs.tarifaBaseLocal,
+            mensaje: ''
+        };
+    }
+
+    const escenarioCercano = Math.round((refs.tarifaBaseLocal + ((retiros - 1) * refs.extraParadaCercana)) * 100) / 100;
+    const escenarioDistante = Math.round((retiros * refs.extraParadaDistante) * 100) / 100;
+    const minRef = Math.min(escenarioCercano, escenarioDistante);
+    const maxRef = Math.max(escenarioCercano, escenarioDistante);
+
+    const textoEntregas = entregas > 0 ? ` + ${entregas} entrega${entregas > 1 ? 's' : ''} final${entregas > 1 ? 'es' : ''}` : '';
+    const detalleIA = (iaSuggestion && iaSuggestion.consejoTarifa && String(iaSuggestion.consejoTarifa).trim().length > 12)
+        ? String(iaSuggestion.consejoTarifa).trim()
+        : '';
+
+    return {
+        show: true,
+        retiros,
+        entregas,
+        escenarioCercano: minRef,
+        escenarioDistante: maxRef,
+        detalleIA,
+        mensaje: `Detecté ${retiros} retiros${textoEntregas}. Según cercanía suele estar entre $${minRef.toFixed(2)} y $${maxRef.toFixed(2)}, o ingresa el monto acordado:`
+    };
+};
+
+window.alEditarTarifaManualPegarWA = function() {
+    window._pwaTarifaEditadaManual = true;
+};
+
+window.alCambiarMonedaModalPegarWA = function() {
+    const quickRow = document.getElementById('pwa-tarifa-quick-row');
+    const moneda = document.getElementById('pwa-ruta-moneda')?.value === 'EUR' ? 'EUR' : 'USD';
+    if (quickRow) quickRow.style.display = moneda === 'USD' ? 'flex' : 'none';
+    if (window.actualizarConsejoTarifaPegarWA) {
+        window.actualizarConsejoTarifaPegarWA(window._pwaUltimoConsejoIA);
+    }
+};
+
+window.ajustarTarifaPegarWA = function(delta = 0) {
+    const inTar = document.getElementById('pwa-ruta-tarifa');
+    if (!inTar) return;
+    const actual = parseFloat(inTar.value) || 0;
+    const nuevo = Math.max(0, Math.round((actual + Number(delta || 0)) * 100) / 100);
+    inTar.value = nuevo.toFixed(2);
+    window._pwaTarifaEditadaManual = true;
+    if (window.actualizarConsejoTarifaPegarWA) {
+        window.actualizarConsejoTarifaPegarWA(window._pwaUltimoConsejoIA);
+    }
+};
+
+window.aplicarSugerenciaTarifaPegarWA = function(monto) {
+    const inTar = document.getElementById('pwa-ruta-tarifa');
+    if (!inTar) return;
+    const val = Math.max(0, Math.round((parseFloat(monto) || 0) * 100) / 100);
+    inTar.value = val.toFixed(2);
+    window._pwaTarifaEditadaManual = true;
+    if (window.actualizarConsejoTarifaPegarWA) {
+        window.actualizarConsejoTarifaPegarWA(window._pwaUltimoConsejoIA);
+    }
+};
+
+window.actualizarConsejoTarifaPegarWA = function(iaSuggestion = null) {
+    const banner = document.getElementById('pwa-consejo-tarifa-banner');
+    if (!banner) return;
+    const moneda = document.getElementById('pwa-ruta-moneda')?.value === 'EUR' ? 'EUR' : 'USD';
+    const lista = window._paradasWABorrador || [];
+    if (moneda !== 'USD' || lista.length === 0) {
+        banner.style.display = 'none';
+        banner.innerHTML = '';
+        return;
+    }
+    const calc = window.calcularConsejoTarifaParadasWA(lista, iaSuggestion);
+    if (!calc.show) {
+        banner.style.display = 'none';
+        banner.innerHTML = '';
+        return;
+    }
+    const c1 = calc.escenarioCercano;
+    const c2 = calc.escenarioDistante;
+    const esc = (v) => SecuritySanitizer.escapeHtml(String(v ?? ''));
+    banner.innerHTML = `
+        <div><strong>🤖 Consejo IA:</strong> ${esc(calc.mensaje)}</div>
+        ${calc.detalleIA ? `<div style="font-size:11px; color:#92400e; margin-top:3px;">${esc(calc.detalleIA)}</div>` : ''}
+        <div class="despacho-consejo-acciones">
+            <button type="button" class="despacho-consejo-chip despacho-consejo-chip-primary" onclick="window.aplicarSugerenciaTarifaPegarWA(${c1})">Aplicar $${c1.toFixed(2)}</button>
+            ${Math.abs(c2 - c1) > 0.01 ? `<button type="button" class="despacho-consejo-chip" onclick="window.aplicarSugerenciaTarifaPegarWA(${c2})">Aplicar $${c2.toFixed(2)}</button>` : ''}
+        </div>
+    `;
+    banner.style.display = 'block';
+};
+
+window.normalizarObjetoParadaWA = function(p = {}, idx = 0, opts = {}) {
     const tipoLow = String(p.tipo || p.rawTipo || '').toLowerCase();
     const tipo = tipoLow === 'entrega' ? 'entrega' : 'retiro';
 
     let linkMaps = String(p.linkMaps || p.mapsUrl || '').trim();
     let ubicacion = SecuritySanitizer.cleanNote(String(p.ubicacion || '').trim(), 240);
-    let descripcion = SecuritySanitizer.cleanNote(String(p.descripcion || p.direccionPrivada || p.rawNota || p.nota || '').trim(), 320);
+    let descripcion = SecuritySanitizer.cleanNote(String(p.descripcion || p.rawNota || p.nota || p.direccionPrivada || '').trim(), 320);
 
-    if (!linkMaps) {
-        const extU = window.extraerLinkMapsWA(`${ubicacion} ${descripcion}`);
-        if (extU.linkMaps) linkMaps = extU.linkMaps;
+    const extPrimary = window.extraerLinkMapsWA(`${linkMaps} ${ubicacion} ${descripcion} ${p.nota || ''} ${p.rawNota || ''}`);
+    if (!linkMaps && extPrimary.linkMaps) {
+        linkMaps = extPrimary.linkMaps;
+    } else if (linkMaps) {
+        const extOwn = window.extraerLinkMapsWA(linkMaps);
+        if (extOwn.linkMaps) linkMaps = extOwn.linkMaps;
     }
-    if (linkMaps) {
-        descripcion = descripcion.replace(linkMaps, '').replace(/\s{2,}/g, ' ').trim();
-        ubicacion = ubicacion.replace(linkMaps, '').replace(/\s{2,}/g, ' ').trim();
+
+    descripcion = window.limpiarUrlDeTextoParada(descripcion);
+    ubicacion = window.limpiarUrlDeTextoParada(ubicacion);
+
+    const clienteRef = opts.clienteNombre || p.cliente || '';
+    if (tipo === 'entrega' && !descripcion && linkMaps) {
+        descripcion = window.tituloEntregaLimpioWA(clienteRef);
     }
 
     let telefono = window.normalizarTelefonoVenezuela(p.telefono || p.tlf || p.rawTlf || '');
@@ -25214,11 +26215,14 @@ window.normalizarObjetoParadaWA = function(p = {}, idx = 0) {
     }
     if (!pagoDetalle && pagoEstado !== 'no_especificado') {
         pagoDetalle = window.etiquetaPagoPorEstadoWA(pagoEstado, '');
+    } else if (pagoEstado === 'no_especificado') {
+        pagoDetalle = '';
     }
 
     const direccionPrivada = SecuritySanitizer.cleanNote([descripcion, ubicacion, linkMaps].filter(Boolean).join(' • '), 340);
 
     return {
+        ...(p.idDoc ? { idDoc: p.idDoc } : {}),
         orden: idx + 1,
         tipo,
         descripcion,
@@ -25228,7 +26232,13 @@ window.normalizarObjetoParadaWA = function(p = {}, idx = 0) {
         pagoEstado,
         pagoDetalle,
         direccionPrivada,
-        completada: Boolean(p.completada)
+        completada: Boolean(p.completada || p.estado === 'Completada'),
+        ...(p.completadaHora ? { completadaHora: p.completadaHora } : {}),
+        ...(p.completadaFecha ? { completadaFecha: p.completadaFecha } : {}),
+        ...(p.comprobanteUrl ? { comprobanteUrl: p.comprobanteUrl } : {}),
+        ...(p.subChofer ? { subChofer: p.subChofer } : {}),
+        ...(p.lat ? { lat: p.lat } : {}),
+        ...(p.lng ? { lng: p.lng } : {})
     };
 };
 
@@ -25269,11 +26279,40 @@ window.abrirModalPegarRutaWA = async function() {
             opt.textContent = `📦 [${est}] ${ped.cliente || 'Sin nombre'} ($${Number(ped.total || 0).toFixed(2)}) - ${ped.fecha || ''}`;
             selPed.appendChild(opt);
         });
+        selPed.onchange = function() {
+            const clienteSel = window.obtenerClienteSeleccionadoPegarWA();
+            if (Array.isArray(window._paradasWABorrador) && window._paradasWABorrador.length > 0) {
+                window._paradasWABorrador.forEach(p => {
+                    if (p.tipo === 'entrega' && (!p.descripcion || /^ENTREGA FINAL/i.test(p.descripcion))) {
+                        p.descripcion = window.tituloEntregaLimpioWA(clienteSel);
+                    }
+                });
+                window.renderizarParadasWAEditables();
+            }
+        };
     }
+
+    const refs = window.getTarifasMotorizadosRef ? window.getTarifasMotorizadosRef() : {
+        tarifaBaseLocal: 6.00,
+        extraParadaCercana: 2.50,
+        extraParadaDistante: 6.00
+    };
+    const quickRow = document.getElementById('pwa-tarifa-quick-row');
+    if (quickRow) {
+        quickRow.innerHTML = `
+            <button type="button" onclick="window.ajustarTarifaPegarWA(${refs.extraParadaCercana})" class="btn-tarifa-var-chip">+$${refs.extraParadaCercana.toFixed(2)}</button>
+            <button type="button" onclick="window.ajustarTarifaPegarWA(3)" class="btn-tarifa-var-chip">+$3.00</button>
+            <button type="button" onclick="window.ajustarTarifaPegarWA(${refs.extraParadaDistante})" class="btn-tarifa-var-chip">+$${refs.extraParadaDistante.toFixed(2)}</button>
+        `;
+    }
+
     window._paradasWABorrador = [];
+    window._pwaTarifaEditadaManual = false;
+    window._pwaUltimoConsejoIA = null;
     if (document.getElementById('pwa-ruta-texto')) document.getElementById('pwa-ruta-texto').value = '';
     if (document.getElementById('pwa-ruta-preview-box')) document.getElementById('pwa-ruta-preview-box').style.display = 'none';
     if (document.getElementById('pwa-ruta-lista-edit')) document.getElementById('pwa-ruta-lista-edit').innerHTML = '';
+    if (document.getElementById('pwa-consejo-tarifa-banner')) document.getElementById('pwa-consejo-tarifa-banner').style.display = 'none';
     window.mostrarBadgeFuenteExtractorWA('none');
     window.alCambiarMotorizadoModalPegarWA();
     document.getElementById('modal-pegar-ruta-wa').style.display = 'flex';
@@ -25284,24 +26323,30 @@ window.alCambiarMotorizadoModalPegarWA = function() {
     const mot = window.obtenerMotorizadoPorNombre ? window.obtenerMotorizadoPorNombre(nombre) : null;
     const selMon = document.getElementById('pwa-ruta-moneda');
     const inTar = document.getElementById('pwa-ruta-tarifa');
+    const refs = window.getTarifasMotorizadosRef ? window.getTarifasMotorizadosRef() : { tarifaBaseLocal: 6.00 };
     if (!selMon || !inTar) return;
     if (mot && window.esChoferEjecutivoObj(mot)) {
         selMon.value = 'EUR';
-        inTar.value = (parseFloat(mot.tarifaBase) > 0 ? parseFloat(mot.tarifaBase) : 25.00).toFixed(2);
+        if (!window._pwaTarifaEditadaManual) {
+            inTar.value = (parseFloat(mot.tarifaBase) > 0 ? parseFloat(mot.tarifaBase) : 25.00).toFixed(2);
+        }
     } else {
         selMon.value = 'USD';
-        inTar.value = (mot && parseFloat(mot.tarifaBase) > 0 ? parseFloat(mot.tarifaBase) : 6.00).toFixed(2);
+        if (!window._pwaTarifaEditadaManual) {
+            inTar.value = (mot && parseFloat(mot.tarifaBase) > 0 ? parseFloat(mot.tarifaBase) : refs.tarifaBaseLocal).toFixed(2);
+        }
     }
+    window.alCambiarMonedaModalPegarWA();
 };
 
-window.parsearParadasWALocal = function(textoRaw) {
+window.parsearParadasWALocal = function(textoRaw, opts = {}) {
     const texto = String(textoRaw || '').trim();
     if (!texto) return [];
 
     // Procesar por agrupación semántica (jamás dividir ciegamente por \n para crear paradas)
     const lineasRaw = texto.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
     const ignorarRuidoRe = /^(hola|buen[oa]s(\s+d[ií]as|\s+tardes|\s+noches)?|saludos|gracias|muchas\s+gracias|ok|listo|por\s+favor|atentamente)[!.,:\s]*$/i;
-    const etiquetaVaciaRe = /^(ubicaci[oó]n|direcci[oó]n|dir\.?|tlf\.?|tel[ée]fono|cel\.?|contacto|whatsapp|pago|repuestos?|piezas?|retiro|entrega)\s*:?$/i;
+    const etiquetaVaciaRe = /^(ubicaci[oó]n|direcci[oó]n|dir\.?|tlf\.?|tel[ée]fono|cel\.?|contacto|whatsapp|pago|repuestos?|piezas?|retiro|entrega(?:\s+final)?)\s*:?$/i;
 
     const paradas = [];
     let actual = null;
@@ -25342,17 +26387,20 @@ window.parsearParadasWALocal = function(textoRaw) {
         const extTlf = window.extraerTelefonoVenezuela(extMaps.textoSinMaps);
         const extPago = window.detectarEstadoPagoWA(extTlf.textoSinTelefono);
 
+        const lineaLowPre = lineaTrabajo.toLowerCase();
+        const esEntrega = /\b(entregar|entrega(?:\s*(?:final|a|en|al\s+cliente|cliente))?|despachar|enviar\s+por|llevar\s+a|tealca|zoom|mrw|liberty|domesa|encomienda|cliente\s+final)\b/i.test(lineaLowPre);
+        const esRetiro = !esEntrega && /\b(retirar|retiro|buscar|recoger|comprar)\b/i.test(lineaLowPre);
+
         let textoRestante = extPago.textoSinPago
             .replace(/^(?:ubicaci[oó]n|direcci[oó]n|repuestos?|piezas?|contacto|tlf\.?|tel[ée]fono|pago)\s*:\s*/i, '')
             .replace(/^[:\-•–|,\s]+|[:\-•–|,\s]+$/g, '')
             .replace(/\s{2,}/g, ' ')
             .trim();
 
+        textoRestante = window.limpiarUrlDeTextoParada(textoRestante);
         if (etiquetaVaciaRe.test(textoRestante)) textoRestante = '';
 
         const lowRest = textoRestante.toLowerCase();
-        const esEntrega = /\b(entregar|entrega\s+(?:a|en|final)|despachar|enviar\s+por|llevar\s+a|tealca|zoom|mrw|liberty|domesa|encomienda|cliente\s+final)\b/i.test(lowRest);
-        const esRetiro = /\b(retirar|retiro|buscar|recoger|comprar)\b/i.test(lowRest);
         const esDireccionTienda = !esEntrega && !esRetiro && textoRestante.length >= 4 && (
             /\b(av\.?|avenida|calle|c\.?c\.?|centro\s+comercial|edif\.?|edificio|urb\.?|urbanizaci[oó]n|sector|zona\s+industrial|boleita|chacao|altamira|quinta\s+crespo|la\s+california|los\s+ruices|los\s+cortijos|las\s+mercedes|sabana\s+grande|la\s+candelaria|caracas|maracay|valencia|autopartes|repuestos|tienda|agencia)\b/i.test(lowRest)
         );
@@ -25367,7 +26415,7 @@ window.parsearParadasWALocal = function(textoRaw) {
         const cambioARetiroOEntrega = Boolean(
             actual && tieneContenidoSustancial(actual) && (
                 (esEntrega && actual.tipo === 'retiro' && (actual.linkMaps || actual.ubicacion || actual.descripcion))
-                || (esRetiro && actual.tipo === 'entrega' && (actual.linkMaps || actual.ubicacion))
+                || (esRetiro && actual.tipo === 'entrega' && (actual.linkMaps || actual.ubicacion || actual.descripcion))
             )
         );
         const nuevaDireccionFisica = Boolean(
@@ -25376,8 +26424,13 @@ window.parsearParadasWALocal = function(textoRaw) {
 
         if (!actual || marcadorPideNueva || linkDiferenteAlActual || cambioARetiroOEntrega || nuevaDireccionFisica) {
             actual = crearParadaVacia();
+            if (esEntrega) actual.tipo = 'entrega';
+            else if (esRetiro) actual.tipo = 'retiro';
             paradas.push(actual);
         }
+
+        if (esEntrega) actual.tipo = 'entrega';
+        else if (esRetiro && !actual.linkMaps && !actual.descripcion) actual.tipo = 'retiro';
 
         if (linkNuevo && !actual.linkMaps) actual.linkMaps = linkNuevo;
         if (extTlf.telefono && !actual.telefono) actual.telefono = extTlf.telefono;
@@ -25391,9 +26444,6 @@ window.parsearParadasWALocal = function(textoRaw) {
         }
 
         if (textoRestante) {
-            if (esEntrega) actual.tipo = 'entrega';
-            else if (esRetiro) actual.tipo = 'retiro';
-
             if (esDireccionTienda && !actual.ubicacion) {
                 actual.ubicacion = textoRestante;
             } else if (!actual.descripcion) {
@@ -25425,11 +26475,11 @@ window.parsearParadasWALocal = function(textoRaw) {
     if (consolidadas.length === 0) {
         consolidadas.push({
             ...crearParadaVacia(),
-            descripcion: texto
+            descripcion: window.limpiarUrlDeTextoParada(texto) || texto
         });
     }
 
-    return consolidadas.map((p, idx) => window.normalizarObjetoParadaWA(p, idx));
+    return consolidadas.map((p, idx) => window.normalizarObjetoParadaWA(p, idx, opts));
 };
 
 window.extraerParadasRutaWA = async function() {
@@ -25443,6 +26493,9 @@ window.extraerParadasRutaWA = async function() {
     const oldHtml = btn ? btn.innerHTML : '';
     if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Analizando paradas con IA...'; }
 
+    const refsTar = window.getTarifasMotorizadosRef ? window.getTarifasMotorizadosRef() : { tarifaBaseLocal: 6, extraParadaCercana: 2.5, extraParadaDistante: 6 };
+    const clienteSel = window.obtenerClienteSeleccionadoPegarWA ? window.obtenerClienteSeleccionadoPegarWA() : '';
+
     const promptSys = `Eres un extractor logístico experto para Inversiones F&B Parts, C.A. (Caracas, Venezuela).
 Analiza un mensaje pegado de WhatsApp y agrúpalo SEMÁNTICAMENTE en paradas reales.
 PROHIBIDO dividir ciegamente por saltos de línea (\\n).
@@ -25451,12 +26504,17 @@ REGLAS ESTRICTAS DE AGRUPACIÓN SEMÁNTICA:
 1. Un enlace de Google Maps (maps.app.goo.gl, google.com/maps, goo.gl/maps), una instrucción de piezas (RETIRO ..., BUSCAR ..., ENTREGAR ...), un estado de pago (PAGO REALIZADO, PAGADO, YA SE PAGÓ, PAGAR $X, COBRAR $X), un número telefónico venezolano (0412, 0414, 0424, 0416, 0426, 0212 con o sin 0 inicial) y un nombre de contacto/tienda pertenecen a LA MISMA PARADA y JAMÁS pueden convertirse en paradas independientes.
 2. Solo abre una nueva parada cuando aparezca una SEGUNDA ubicación distinta: otro link de Google Maps diferente, otra dirección física nueva de otro lugar, un bloque numerado nuevo ("2.", "Parada 2", "Luego ir a..."), o un cambio explícito de Retiro a Entrega en Tealca/Zoom/MRW/Cliente.
 3. Si el mensaje completo tiene 1 solo link de Maps (o 1 sola dirección) con sus piezas, pago y teléfono distribuidos en varias líneas, DEBES devolver EXACTAMENTE 1 parada con todos esos campos agrupados.
-4. Detecta "pagoEstado" estrictamente como uno de: "pagado", "pagar_en_sitio", "cobrar_cliente", "no_especificado".
+4. Detecta "pagoEstado" estrictamente como uno de: "pagado", "pagar_en_sitio", "cobrar_cliente", "no_especificado". NUNCA arrastres ni copies "pagado" / "PAGO REALIZADO" desde las paradas de "retiro" hacia la parada de "entrega", salvo que el bloque de entrega mencione explícitamente un pago.
 5. Normaliza teléfonos venezolanos agregando el "0" inicial si vino sin cero (ej. "414-2763806" -> "0414-2763806").
 6. "tipo" debe ser "retiro" o "entrega". Ignora saludos sin contenido.
+7. NUNCA incluyas ninguna URL (https://..., maps.app.goo.gl/..., google.com/maps...) dentro de "descripcion" ni de "ubicacion": toda URL va ÚNICAMENTE en "linkMaps". Si una parada de "entrega" solo trae un enlace de Google Maps sin texto descriptivo, pon "descripcion": "${clienteSel ? `ENTREGA FINAL — ${clienteSel}` : 'ENTREGA FINAL AL CLIENTE'}".
+8. Referencias de tarifa variable del negocio (USD): base local $${refsTar.tarifaBaseLocal.toFixed(2)}, adicional parada cercana $${refsTar.extraParadaCercana.toFixed(2)}, adicional zona distante $${refsTar.extraParadaDistante.toFixed(2)}. Si hay 2 o más retiros, sugiere un rango realista (tarifaSugeridaMin y tarifaSugeridaMax) y una frase breve en "consejoTarifa".
 
 Responde ÚNICAMENTE con un JSON válido siguiendo exactamente esta estructura:
 {
+  "tarifaSugeridaMin": ${refsTar.tarifaBaseLocal},
+  "tarifaSugeridaMax": ${refsTar.tarifaBaseLocal},
+  "consejoTarifa": "",
   "paradas": [
     {
       "orden": 1,
@@ -25552,9 +26610,10 @@ Responde ÚNICAMENTE con un JSON válido siguiendo exactamente esta estructura:
     if (btn) { btn.disabled = false; btn.innerHTML = oldHtml; }
 
     let lista = [];
+    const normOpts = { clienteNombre: clienteSel };
     if (parsed && Array.isArray(parsed.paradas) && parsed.paradas.length > 0) {
         const normalizadasAI = parsed.paradas
-            .map((p, idx) => window.normalizarObjetoParadaWA(p, idx))
+            .map((p, idx) => window.normalizarObjetoParadaWA(p, idx, normOpts))
             .filter(p => p.descripcion || p.ubicacion || p.linkMaps || p.telefono || p.pagoDetalle);
 
         // Salvaguarda anti-fragmentación: unificar paradas huérfanas si la IA devolvió líneas sueltas
@@ -25575,7 +26634,26 @@ Responde ÚNICAMENTE con un JSON válido siguiendo exactamente esta estructura:
             }
             fusionadasAI.push(p);
         }
-        lista = fusionadasAI.map((p, i) => window.normalizarObjetoParadaWA(p, i));
+
+        // Salvaguarda anti-arrastre de "PAGO REALIZADO" hacia la entrega final
+        const pagadoMatchesTexto = (texto.match(/\b(pago\s+realizado|ya\s+(?:se\s+)?pag[oó]|ya\s+pago|pagad[oa]|cancelad[oa]\s+por\s+(?:pago\s*m[oó]vil|transferencia|zelle|binance)|se\s+pag[oó]\s+ya|listo\s+el\s+pago)\b/gi) || []).length;
+        const mUltEntrega = texto.match(/\b(?:entregar|entrega(?:\s+(?:final|a|en|cliente))?|cliente\s+final|tealca|zoom|mrw|liberty|domesa)[\s\S]*$/i);
+        const entregaBloqueMencionaPago = mUltEntrega
+            ? /\b(pago\s+realizado|ya\s+(?:se\s+)?pag[oó]|ya\s+pago|pagad[oa]|pagar|cobrar|contra\s*entrega)\b/i.test(mUltEntrega[0])
+            : false;
+        const hayRetirosAntes = fusionadasAI.some(x => x.tipo === 'retiro');
+        const pagadosAI = fusionadasAI.filter(x => x.pagoEstado === 'pagado').length;
+
+        fusionadasAI.forEach(p => {
+            if (p.tipo === 'entrega' && p.pagoEstado === 'pagado' && hayRetirosAntes) {
+                if ((mUltEntrega && !entregaBloqueMencionaPago) || pagadosAI > pagadoMatchesTexto) {
+                    p.pagoEstado = 'no_especificado';
+                    p.pagoDetalle = '';
+                }
+            }
+        });
+
+        lista = fusionadasAI.map((p, i) => window.normalizarObjetoParadaWA(p, i, normOpts));
     }
 
     if (lista.length === 0) {
@@ -25583,12 +26661,21 @@ Responde ÚNICAMENTE con un JSON válido siguiendo exactamente esta estructura:
         if (motivosFalloGemini.length > 0) {
             console.warn('[Pegar Ruta WA] Usando Parser Inteligente Local. Motivo:', motivosFalloGemini.join(' | '));
         }
-        lista = window.parsearParadasWALocal(texto);
+        lista = window.parsearParadasWALocal(texto, normOpts);
     }
 
     window._paradasWABorrador = lista;
+    window._pwaUltimoConsejoIA = parsed ? {
+        tarifaSugeridaMin: parseFloat(parsed.tarifaSugeridaMin) || 0,
+        tarifaSugeridaMax: parseFloat(parsed.tarifaSugeridaMax) || 0,
+        consejoTarifa: String(parsed.consejoTarifa || '').trim()
+    } : null;
+
     window.mostrarBadgeFuenteExtractorWA(origenAnalisis, motivosFalloGemini.join(' | '));
     window.renderizarParadasWAEditables();
+    if (window.actualizarConsejoTarifaPegarWA) {
+        window.actualizarConsejoTarifaPegarWA(window._pwaUltimoConsejoIA);
+    }
 };
 
 window.renderizarParadasWAEditables = function() {
@@ -25602,6 +26689,7 @@ window.renderizarParadasWAEditables = function() {
     if (list.length === 0) {
         box.style.display = 'none';
         cont.innerHTML = '';
+        if (window.actualizarConsejoTarifaPegarWA) window.actualizarConsejoTarifaPegarWA();
         return;
     }
     box.style.display = 'block';
@@ -25662,12 +26750,28 @@ window.renderizarParadasWAEditables = function() {
         </div>
     `;
     }).join('');
+    if (window.actualizarConsejoTarifaPegarWA) {
+        window.actualizarConsejoTarifaPegarWA(window._pwaUltimoConsejoIA);
+    }
 };
 
 window.actualizarCampoParadaWA = function(idx, field, val) {
     if (!window._paradasWABorrador[idx]) return;
-    window._paradasWABorrador[idx][field] = val;
+    if (field === 'descripcion') {
+        const ext = window.extraerLinkMapsWA ? window.extraerLinkMapsWA(val) : { linkMaps: '' };
+        if (ext.linkMaps && !window._paradasWABorrador[idx].linkMaps) {
+            window._paradasWABorrador[idx].linkMaps = ext.linkMaps;
+        }
+        window._paradasWABorrador[idx].descripcion = window.limpiarUrlDeTextoParada ? window.limpiarUrlDeTextoParada(val) : val;
+    } else {
+        window._paradasWABorrador[idx][field] = val;
+    }
     if (field === 'tipo') {
+        const p = window._paradasWABorrador[idx];
+        const clienteSel = window.obtenerClienteSeleccionadoPegarWA ? window.obtenerClienteSeleccionadoPegarWA() : '';
+        if (val === 'entrega' && !String(p.descripcion || '').trim() && p.linkMaps && window.tituloEntregaLimpioWA) {
+            p.descripcion = window.tituloEntregaLimpioWA(clienteSel);
+        }
         window.renderizarParadasWAEditables();
     }
 };
@@ -25679,10 +26783,10 @@ window.actualizarUbicacionOMapsParadaWA = function(idx, val, skipRender = false)
     const ext = window.extraerLinkMapsWA(raw);
     if (ext.linkMaps) {
         p.linkMaps = ext.linkMaps;
-        if (ext.textoSinMaps) p.ubicacion = ext.textoSinMaps;
+        p.ubicacion = window.limpiarUrlDeTextoParada ? window.limpiarUrlDeTextoParada(ext.textoSinMaps || '') : (ext.textoSinMaps || '');
     } else {
         p.linkMaps = '';
-        p.ubicacion = raw;
+        p.ubicacion = window.limpiarUrlDeTextoParada ? window.limpiarUrlDeTextoParada(raw) : raw;
     }
     if (!skipRender) window.renderizarParadasWAEditables();
 };
@@ -25723,6 +26827,7 @@ window.eliminarParadaWA = function(idx) {
 window.agregarParadaManualWA = function() {
     window._paradasWABorrador = window._paradasWABorrador || [];
     const idx = window._paradasWABorrador.length;
+    const clienteSel = window.obtenerClienteSeleccionadoPegarWA ? window.obtenerClienteSeleccionadoPegarWA() : '';
     window._paradasWABorrador.push(window.normalizarObjetoParadaWA({
         orden: idx + 1,
         tipo: idx === 0 ? 'retiro' : 'entrega',
@@ -25733,7 +26838,7 @@ window.agregarParadaManualWA = function() {
         pagoEstado: 'no_especificado',
         pagoDetalle: '',
         completada: false
-    }, idx));
+    }, idx, { clienteNombre: clienteSel }));
     window.renderizarParadasWAEditables();
 };
 
@@ -25741,14 +26846,18 @@ window.guardarRutaMultiParadaDesdeWA = async function() {
     const chofer = SecuritySanitizer.cleanText(document.getElementById('pwa-ruta-motorizado')?.value || '', 60);
     if (!chofer) { alert('⚠️ Selecciona un motorizado / chofer.'); return; }
 
+    const pedidoId = (document.getElementById('pwa-ruta-pedido')?.value || '').trim();
+    const pedOriginal = pedidoId && window.pedidosDBLocal ? (window.pedidosDBLocal[pedidoId] || {}) : {};
+    const normOpts = { clienteNombre: pedOriginal.cliente || '' };
+
     let paradasRaw = (window._paradasWABorrador || [])
-        .map((p, i) => window.normalizarObjetoParadaWA(p, i))
+        .map((p, i) => window.normalizarObjetoParadaWA(p, i, normOpts))
         .filter(p => p.descripcion || p.ubicacion || p.linkMaps);
 
     if (paradasRaw.length === 0) {
         const rawTxt = (document.getElementById('pwa-ruta-texto')?.value || '').trim();
         if (rawTxt) {
-            paradasRaw = window.parsearParadasWALocal(rawTxt);
+            paradasRaw = window.parsearParadasWALocal(rawTxt, normOpts);
             window._paradasWABorrador = paradasRaw;
             window.renderizarParadasWAEditables();
         }
@@ -25758,11 +26867,10 @@ window.guardarRutaMultiParadaDesdeWA = async function() {
         return;
     }
 
-    const pedidoId = (document.getElementById('pwa-ruta-pedido')?.value || '').trim();
-    const pedOriginal = pedidoId && window.pedidosDBLocal ? (window.pedidosDBLocal[pedidoId] || {}) : {};
     const monedaTarifa = document.getElementById('pwa-ruta-moneda')?.value === 'EUR' ? 'EUR' : 'USD';
     const tarifaRaw = SecuritySanitizer.sanitizeAmount(document.getElementById('pwa-ruta-tarifa')?.value);
-    const tarifaFinal = tarifaRaw > 0 ? tarifaRaw : (monedaTarifa === 'EUR' ? 25.00 : 6.00);
+    const refsTar = window.getTarifasMotorizadosRef ? window.getTarifasMotorizadosRef() : { tarifaBaseLocal: 6, extraParadaCercana: 2.5, extraParadaDistante: 6 };
+    const tarifaFinal = tarifaRaw > 0 ? tarifaRaw : (monedaTarifa === 'EUR' ? 25.00 : refsTar.tarifaBaseLocal);
     const motObj = window.obtenerMotorizadoPorNombre ? window.obtenerMotorizadoPorNombre(chofer) : null;
 
     const btn = document.getElementById('btn-guardar-ruta-wa');
@@ -25785,13 +26893,15 @@ window.guardarRutaMultiParadaDesdeWA = async function() {
             );
 
         const paradasNorm = paradasRaw.map((p, i) => {
-            const normP = window.normalizarObjetoParadaWA(p, i);
+            const normP = window.normalizarObjetoParadaWA(p, i, normOpts);
             const rawTipo = normP.tipo === 'entrega' ? 'Entrega' : 'Retiro';
             const linkRef = normP.linkMaps || '';
             const mLatLng = linkRef.match(/[?@&](?:q=)?(-?\d+\.\d+),\s*(-?\d+\.\d+)/i);
             const lat = mLatLng ? parseFloat(mLatLng[1]) : 0;
             const lng = mLatLng ? parseFloat(mLatLng[2]) : 0;
-            const notaCompacta = normP.descripcion || normP.ubicacion || normP.linkMaps || `Parada ${i + 1}`;
+            const descLimpia = window.limpiarUrlDeTextoParada ? window.limpiarUrlDeTextoParada(normP.descripcion) : normP.descripcion;
+            const ubicLimpia = window.limpiarUrlDeTextoParada ? window.limpiarUrlDeTextoParada(normP.ubicacion) : normP.ubicacion;
+            const notaCompacta = descLimpia || ubicLimpia || (rawTipo === 'Entrega' ? window.tituloEntregaLimpioWA(clienteTitulo) : `Retiro #${i + 1}`);
             const rawPagoLegible = normP.pagoEstado === 'pagado'
                 ? 'Pagado'
                 : (normP.pagoEstado === 'pagar_en_sitio' ? 'Por Pagar' : (normP.pagoEstado === 'cobrar_cliente' ? 'Cobrar Cliente' : 'Pendiente'));
@@ -25800,25 +26910,31 @@ window.guardarRutaMultiParadaDesdeWA = async function() {
                 orden: i + 1,
                 tipo: rawTipo,
                 rawTipo,
-                descripcion: normP.descripcion,
-                ubicacion: normP.ubicacion,
+                descripcion: notaCompacta,
+                ubicacion: ubicLimpia,
                 linkMaps: normP.linkMaps,
                 telefono: normP.telefono,
                 pagoEstado: normP.pagoEstado,
                 pagoDetalle: normP.pagoDetalle,
                 nota: notaCompacta,
                 rawNota: notaCompacta,
-                direccionPrivada: normP.direccionPrivada || notaCompacta,
+                direccionPrivada: normP.direccionPrivada || [notaCompacta, ubicLimpia, normP.linkMaps].filter(Boolean).join(' • '),
                 tlf: normP.telefono || pedOriginal.telefono || '',
                 pago: rawPagoLegible,
                 confianza: 'Conocido',
-                pagoDinero: 0,
+                pagoDinero: i === 0 ? tarifaFinal : 0,
                 lat,
                 lng,
                 completada: false,
                 estado: 'En Ruta'
             };
         });
+
+        const retirosCount = window.contarRetirosCobrablesParadas ? window.contarRetirosCobrablesParadas(paradasNorm) : paradasNorm.filter(p => p.rawTipo !== 'Entrega').length;
+        const tarifaConfirmadaManual = monedaTarifa === 'EUR'
+            || retirosCount < 2
+            || Boolean(window._pwaTarifaEditadaManual)
+            || tarifaFinal > (refsTar.tarifaBaseLocal + 0.001);
 
         for (const p of paradasNorm) {
             await setDoc(doc(collection(db, 'rutas_puntos')), {
@@ -25831,6 +26947,7 @@ window.guardarRutaMultiParadaDesdeWA = async function() {
                     240
                 ),
                 orden: p.orden,
+                totalParadas: paradasNorm.length,
                 chofer,
                 motorizadoId: motObj ? motObj.id : '',
                 zonaNombre: paradasNorm.length === 1 ? 'Parada Única WA' : `Multi-Parada (${paradasNorm.length})`,
@@ -25838,6 +26955,9 @@ window.guardarRutaMultiParadaDesdeWA = async function() {
                 tarifaMotorizado: tarifaFinal,
                 tarifaMotorizadoUSD: monedaTarifa === 'USD' ? tarifaFinal : 0,
                 tarifaMotorizadoEUR: monedaTarifa === 'EUR' ? tarifaFinal : 0,
+                rutaPagoTotal: tarifaFinal,
+                pagoDinero: p.pagoDinero,
+                tarifaConfirmadaManual,
                 pagoMotorizadoEstatus: 'Pendiente',
                 estatusMotorizado: 'En Ruta',
                 liquidado: false,
@@ -25877,6 +26997,7 @@ window.guardarRutaMultiParadaDesdeWA = async function() {
                 tarifaMotorizado: tarifaFinal,
                 tarifaMotorizadoUSD: monedaTarifa === 'USD' ? tarifaFinal : 0,
                 tarifaMotorizadoEUR: monedaTarifa === 'EUR' ? tarifaFinal : 0,
+                tarifaConfirmadaManual,
                 estatusMotorizado: 'En Ruta',
                 pagoMotorizadoEstatus: pedOriginal.pagoMotorizadoEstatus || 'Pendiente',
                 liquidado: pedOriginal.liquidado === true,
