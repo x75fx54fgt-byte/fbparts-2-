@@ -3,7 +3,7 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
         import { getFirestore, collection, getDocs, getDoc, setDoc, addDoc, doc, updateDoc, deleteDoc, query, where, arrayUnion, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
         import { getStorage, ref as storageRef, uploadBytes, getDownloadURL } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-storage.js";
         import { getMessaging, getToken, onMessage, isSupported } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-messaging.js";
-        import { initContabilidadModule } from "./contabilidad_fiscal.js?v=20261229_v33";
+        import { initContabilidadModule } from "./contabilidad_fiscal.js?v=20261229_v34";
 
         // 🤫 Silenciar banner promocional de Puter.js en consola
         if (typeof puter !== 'undefined') puter.quiet = true;
@@ -12869,17 +12869,47 @@ REGLAS OBLIGATORIAS:
         };
 
         /**
-         * Configuración persistente en Firestore (configuracion/gemini_ia) + Motor Centralizado Gemini (3.8-flash con respaldo anti-404)
+         * Configuración persistente en Firestore (configuracion/gemini_ia) + Motor Centralizado Gemini con Rotación Automática y Cooldown
          */
-        window._GEMINI_MODELO_DEFAULT = 'gemini-3.8-flash';
+        window._GEMINI_MODELO_DEFAULT = 'gemini-2.5-flash';
+        window._GEMINI_MODELS_CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutos
+        window._GEMINI_COOLDOWN_429_MS = 60 * 1000;         // 60 segundos
+        window._GEMINI_COOLDOWN_404_MS = 5 * 60 * 1000;     // 5 minutos
+        window._GEMINI_COOLDOWN_503_MS = 30 * 1000;         // 30 segundos
         window._geminiConfig = window._geminiConfig || { apiKey: '', modelo: window._GEMINI_MODELO_DEFAULT };
         window._geminiConfigLoaded = Boolean(window._geminiConfigLoaded);
+        window._geminiModelsDiscoveryCache = window._geminiModelsDiscoveryCache || { key: '', fetchedAt: 0, models: null };
+        window._geminiModelCooldowns = window._geminiModelCooldowns || {};
+
+        const GEMINI_NON_TEXT_RE = /(?:live|decision|tts|image|imagen|veo|embedding|aqa|deep-research|computer-use|robotics|audio|native)/i;
+        const GEMINI_SEARCH_PRIORITY = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash'];
+        const GEMINI_GENERAL_PRIORITY = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-3.6-flash', 'gemini-helium', 'gemini-2.0-flash'];
+
+        function esModeloTextoGeminiValido(raw) {
+            const shortName = String(raw || '').trim().replace(/^models\//i, '').toLowerCase();
+            if (!shortName) return false;
+            if (!shortName.startsWith('gemini-') && shortName !== 'gemini-helium') return false;
+            return !GEMINI_NON_TEXT_RE.test(shortName);
+        }
 
         function normalizarNombreModeloGemini(raw) {
             const clean = String(raw || '').trim().replace(/^models\//i, '');
-            if (!clean) return window._GEMINI_MODELO_DEFAULT;
-            if (/^gemini-(?:1\.[05]|2\.0)-/i.test(clean)) return window._GEMINI_MODELO_DEFAULT;
+            if (!clean || !esModeloTextoGeminiValido(clean)) return window._GEMINI_MODELO_DEFAULT;
             return clean;
+        }
+
+        function extraerSnippetErrorGemini(errBody = '', status = 0) {
+            let msg = '';
+            try {
+                const parsed = typeof errBody === 'string' && errBody.trim().startsWith('{') ? JSON.parse(errBody) : null;
+                msg = String(parsed?.error?.message || '').trim();
+            } catch (_) {}
+            if (!msg && typeof errBody === 'string') {
+                msg = errBody.replace(/[{}\[\]"]+/g, ' ').trim();
+            }
+            msg = msg.replace(/\s+/g, ' ').trim();
+            if (!msg) return status ? `HTTP ${status}` : 'Error desconocido';
+            return msg.slice(0, 140);
         }
 
         window.obtenerModeloGeminiActivo = function() {
@@ -12937,6 +12967,8 @@ REGLAS OBLIGATORIAS:
             const modeloClean = normalizarNombreModeloGemini(modeloOpt || window._geminiConfig?.modelo || window._GEMINI_MODELO_DEFAULT);
             window._geminiConfig = { apiKey: keyClean, modelo: modeloClean };
             window._geminiConfigLoaded = true;
+            window._geminiModelsDiscoveryCache = { key: '', fetchedAt: 0, models: null };
+            window._geminiModelCooldowns = {};
             if (keyClean) {
                 storageGuardar('fb_gemini_api_key', keyClean);
                 storageGuardar('fb_gemini_api_key', keyClean, true);
@@ -13007,70 +13039,151 @@ REGLAS OBLIGATORIAS:
             } catch (_) {}
             const combined = `${errStatus} ${errMsg} ${String(errBody || '')}`.toLowerCase();
 
+            if (status === 401 || status === 403 || errStatus === 'PERMISSION_DENIED' || /api key|permission|unauthenticated|expired|invalid argument.*key/.test(combined)) {
+                return `API Key de Gemini inválida, expirada o sin permisos suficientes (HTTP ${status || 403}). Verifica o actualiza tu clave con el botón "🔑 API Key Gemini".`;
+            }
             if (status === 429 || errStatus === 'RESOURCE_EXHAUSTED' || /quota|rate limit|exceeded|resource exhausted/.test(combined)) {
                 return 'Límite de cuota gratuita o frecuencia de Gemini API alcanzado (HTTP 429). Espera unos segundos o revisa el consumo de tu clave en Google AI Studio.';
             }
-            if (opts.usaGoogleSearch && (status === 400 || status === 403 || /google_search|search|grounding|tool|unsupported|not supported/.test(combined))) {
+            if (opts.usaGoogleSearch && (status === 400 || /google_search|search|grounding|tool|unsupported|not supported/.test(combined))) {
                 return `La búsqueda web (Google Search Grounding) no está disponible o no está habilitada para el nivel gratuito de tu API Key (HTTP ${status || 400}). Puedes usar la opción "📄 Analizar Gaceta Oficial o Providencia (Subir PDF / Foto / Pegar Texto)".`;
-            }
-            if (status === 401 || status === 403 || errStatus === 'PERMISSION_DENIED' || /api key|permission|unauthenticated|expired|invalid argument.*key/.test(combined)) {
-                return `La Gemini API Key es inválida, expiró o no tiene permisos suficientes (HTTP ${status}). Actualízala con el botón "🔑 API Key Gemini".`;
             }
             if (status === 404 || /is not found|not supported for generatecontent|deprecated|retired/.test(combined)) {
                 return 'El modelo de Gemini solicitado fue retirado o no está disponible temporalmente (HTTP 404).';
             }
-            const detalle = errMsg ? errMsg.replace(/[\r\n]+/g, ' ').slice(0, 180) : `HTTP ${status || 'desconocido'}`;
+            const detalle = extraerSnippetErrorGemini(errBody, status);
             return `No se pudo completar la consulta con Gemini IA (${detalle}).`;
         };
 
-        window.resolverModeloGeminiDisponible = async function(apiKey, modeloFallido = '') {
+        window.descubrirModelosGeminiDisponibles = async function(apiKey, opts = {}) {
             const keyClean = String(apiKey || '').trim();
-            if (!keyClean) return '';
-            const fallidoNorm = String(modeloFallido || '').replace(/^models\//i, '').toLowerCase();
+            if (!keyClean) return [];
 
-            const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(keyClean)}`);
-            if (!resp.ok) return '';
+            const cache = window._geminiModelsDiscoveryCache || { key: '', fetchedAt: 0, models: null };
+            const ttl = Number(window._GEMINI_MODELS_CACHE_TTL_MS) || (30 * 60 * 1000);
+            if (!opts.forceRefresh && cache.key === keyClean && Array.isArray(cache.models) && (Date.now() - cache.fetchedAt) < ttl) {
+                return cache.models;
+            }
+
+            let resp;
+            try {
+                resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(keyClean)}`, {
+                    ...(opts.signal ? { signal: opts.signal } : {})
+                });
+            } catch (_) {
+                return Array.isArray(cache.models) && cache.key === keyClean ? cache.models : [];
+            }
+
+            if (resp.status === 401 || resp.status === 403) {
+                const errBody = await resp.text().catch(() => '');
+                const msgES = window.mensajeErrorGeminiES(resp.status, errBody, { usaGoogleSearch: Boolean(opts.usaGoogleSearch) });
+                const authErr = new Error(msgES);
+                authErr.status = resp.status;
+                authErr.userMessage = msgES;
+                throw authErr;
+            }
+
+            if (!resp.ok) {
+                return Array.isArray(cache.models) && cache.key === keyClean ? cache.models : [];
+            }
+
             const data = await resp.json().catch(() => null);
-            const models = Array.isArray(data?.models) ? data.models : [];
+            const modelsRaw = Array.isArray(data?.models) ? data.models : [];
+            const filtrados = [];
+            const vistos = new Set();
 
-            const candidatos = models.filter(m => {
-                const nameLower = String(m?.name || '').toLowerCase();
-                const shortName = nameLower.replace(/^models\//, '');
+            for (const m of modelsRaw) {
+                const shortName = String(m?.name || '').trim().replace(/^models\//i, '');
+                const lower = shortName.toLowerCase();
                 const methods = Array.isArray(m?.supportedGenerationMethods) ? m.supportedGenerationMethods : [];
-                return methods.includes('generateContent')
-                    && shortName.includes('flash')
-                    && shortName !== fallidoNorm;
+                if (!methods.includes('generateContent')) continue;
+                if (!esModeloTextoGeminiValido(shortName)) continue;
+                if (!vistos.has(lower)) {
+                    vistos.add(lower);
+                    filtrados.push(shortName);
+                }
+            }
+
+            window._geminiModelsDiscoveryCache = {
+                key: keyClean,
+                fetchedAt: Date.now(),
+                models: filtrados
+            };
+            return filtrados;
+        };
+
+        window.obtenerListaRotacionModelosGemini = async function(apiKey, opts = {}) {
+            const usaGoogleSearch = Boolean(opts.usaGoogleSearch);
+            const priorityBase = usaGoogleSearch ? GEMINI_SEARCH_PRIORITY : GEMINI_GENERAL_PRIORITY;
+            const descubiertos = await window.descubrirModelosGeminiDisponibles(apiKey, {
+                usaGoogleSearch,
+                forceRefresh: Boolean(opts.forceRefreshDiscovery),
+                signal: opts.signal
             });
 
-            if (candidatos.length === 0) return '';
-
-            const puntuarModelo = (m) => {
-                const shortName = String(m?.name || '').replace(/^models\//i, '').toLowerCase();
-                const mVer = shortName.match(/gemini-(\d+)(?:\.(\d+))?/);
-                const major = mVer ? parseInt(mVer[1], 10) : 0;
-                const minor = (mVer && mVer[2]) ? parseInt(mVer[2], 10) : 0;
-                let score = (major * 10000) + (minor * 100);
-                if (shortName.includes('flash-latest')) score = Math.max(score, 25000);
-                if (/(tts|image|audio|native|live|robotics|computer-use)/.test(shortName)) score -= 50000;
-                if (shortName.includes('-lite')) score -= 50;
-                if (/(preview|exp)/.test(shortName)) score -= 10;
-                return score;
+            const esElegible = (modelId) => {
+                const lower = String(modelId || '').toLowerCase();
+                if (!esModeloTextoGeminiValido(lower)) return false;
+                if (usaGoogleSearch && /^gemini-3/i.test(lower)) return false;
+                return true;
             };
 
-            candidatos.sort((a, b) => puntuarModelo(b) - puntuarModelo(a));
-            const bestName = String(candidatos[0].name || '').replace(/^models\//i, '');
-            if (!bestName) return '';
+            const elegiblesDescubiertos = descubiertos.filter(esElegible);
+            const ordenFinal = [];
+            const vistos = new Set();
+            const agregarSiNuevo = (id) => {
+                const clean = String(id || '').trim().replace(/^models\//i, '');
+                const lower = clean.toLowerCase();
+                if (!clean || !esElegible(clean) || vistos.has(lower)) return;
+                vistos.add(lower);
+                ordenFinal.push(clean);
+            };
 
-            window._geminiConfig = { ...(window._geminiConfig || {}), modelo: bestName };
-            try {
-                if (db && auth?.currentUser) {
-                    await setDoc(doc(db, 'configuracion', 'gemini_ia'), {
-                        modelo: bestName,
-                        updatedAt: new Date().toISOString()
-                    }, { merge: true });
+            if (elegiblesDescubiertos.length > 0) {
+                const mapDesc = new Map(elegiblesDescubiertos.map(m => [m.toLowerCase(), m]));
+                for (const p of priorityBase) {
+                    const hit = mapDesc.get(p.toLowerCase());
+                    if (hit) agregarSiNuevo(hit);
                 }
-            } catch (_) {}
-            return bestName;
+                const restantes = [...elegiblesDescubiertos].sort((a, b) => {
+                    const score = (n) => {
+                        const l = n.toLowerCase();
+                        let s = 0;
+                        if (l.includes('flash')) s += 500;
+                        if (l.includes('lite')) s -= 20;
+                        if (/(preview|exp)/.test(l)) s -= 10;
+                        if (l.includes('pro')) s += 100;
+                        return s;
+                    };
+                    return score(b) - score(a);
+                });
+                restantes.forEach(agregarSiNuevo);
+            } else {
+                priorityBase.forEach(agregarSiNuevo);
+            }
+
+            return ordenFinal;
+        };
+
+        window.resolverModeloGeminiDisponible = async function(apiKey, modeloFallido = '', opts = {}) {
+            const fallidoLow = String(modeloFallido || '').replace(/^models\//i, '').toLowerCase();
+            const lista = await window.obtenerListaRotacionModelosGemini(apiKey, {
+                usaGoogleSearch: Boolean(opts.usaGoogleSearch),
+                forceRefreshDiscovery: true
+            });
+            const next = lista.find(m => m.toLowerCase() !== fallidoLow) || '';
+            if (next) {
+                window._geminiConfig = { ...(window._geminiConfig || {}), modelo: next };
+                try {
+                    if (db && auth?.currentUser) {
+                        await setDoc(doc(db, 'configuracion', 'gemini_ia'), {
+                            modelo: next,
+                            updatedAt: new Date().toISOString()
+                        }, { merge: true });
+                    }
+                } catch (_) {}
+            }
+            return next;
         };
 
         window.llamarGeminiIA = async function(opts = {}) {
@@ -13111,8 +13224,35 @@ REGLAS OBLIGATORIAS:
                 bodyPayload.tools = opts.tools;
             }
 
-            const usaGoogleSearch = Boolean(Array.isArray(opts.tools) && opts.tools.some(t => t && 'google_search' in t));
-            let modeloUsado = normalizarNombreModeloGemini(opts.modelo || window.obtenerModeloGeminiActivo());
+            const usaGoogleSearch = Boolean(
+                opts.usarGoogleSearch
+                || (Array.isArray(opts.tools) && opts.tools.some(t => t && 'google_search' in t))
+            );
+
+            const candidatos = await window.obtenerListaRotacionModelosGemini(apiKey, {
+                usaGoogleSearch,
+                signal: opts.signal
+            });
+
+            const cooldowns = window._geminiModelCooldowns || (window._geminiModelCooldowns = {});
+            const now = Date.now();
+            const activos = [];
+            const fallosCooldown = [];
+
+            for (const mId of candidatos) {
+                const cd = cooldowns[mId];
+                if (cd && cd.until > now) {
+                    const segsRest = Math.max(1, Math.ceil((cd.until - now) / 1000));
+                    fallosCooldown.push({
+                        model: mId,
+                        status: cd.status || 429,
+                        snippet: `en enfriamiento (${segsRest}s restantes) — ${cd.snippet || 'cuota temporalmente agotada'}`
+                    });
+                } else {
+                    if (cd && cd.until <= now) delete cooldowns[mId];
+                    activos.push(mId);
+                }
+            }
 
             const invocarEndpoint = async (modelId) => {
                 const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelId)}:generateContent?key=${encodeURIComponent(apiKey)}`;
@@ -13124,41 +13264,97 @@ REGLAS OBLIGATORIAS:
                 });
             };
 
-            let resp = await invocarEndpoint(modeloUsado);
-            if (!resp.ok) {
+            const fallos = [...fallosCooldown];
+
+            for (const modeloActual of activos) {
+                let resp;
+                try {
+                    resp = await invocarEndpoint(modeloActual);
+                } catch (netErr) {
+                    const netMsg = String(netErr?.message || 'Error de red').slice(0, 140);
+                    fallos.push({ model: modeloActual, status: 0, snippet: netMsg });
+                    console.warn(`[Gemini Rotación] Error de red en ${modeloActual}:`, netMsg);
+                    continue;
+                }
+
+                if (resp.ok) {
+                    const data = await resp.json();
+                    const cand = data?.candidates?.[0] || {};
+                    const rawText = (cand?.content?.parts || []).map(p => p.text || '').join('\n');
+                    const groundingMetadata = cand?.groundingMetadata || null;
+                    const fuentes = [];
+                    if (groundingMetadata && Array.isArray(groundingMetadata.groundingChunks)) {
+                        groundingMetadata.groundingChunks.forEach(ch => {
+                            if (ch?.web?.uri) {
+                                fuentes.push({ uri: ch.web.uri, title: ch.web.title || ch.web.uri });
+                            }
+                        });
+                    }
+                    window._geminiConfig = { ...(window._geminiConfig || {}), modelo: modeloActual };
+                    return {
+                        rawText,
+                        data,
+                        model: modeloActual,
+                        groundingMetadata,
+                        fuentes,
+                        intentos: [...fallos, { model: modeloActual, status: 200 }]
+                    };
+                }
+
                 const errBody = await resp.text().catch(() => '');
-                const esModeloNoDisp = resp.status === 404 || /is not found for API version|not supported for generateContent|model.*not found/i.test(errBody);
-                if (esModeloNoDisp) {
-                    const altModel = await window.resolverModeloGeminiDisponible(apiKey, modeloUsado);
-                    if (altModel && altModel !== modeloUsado) {
-                        modeloUsado = altModel;
-                        resp = await invocarEndpoint(modeloUsado);
-                    }
+                const snippet = extraerSnippetErrorGemini(errBody, resp.status);
+
+                if (resp.status === 401 || resp.status === 403) {
+                    const msgAuth = window.mensajeErrorGeminiES(resp.status, errBody, { usaGoogleSearch });
+                    const authErr = new Error(msgAuth);
+                    authErr.status = resp.status;
+                    authErr.userMessage = msgAuth;
+                    authErr.fallos = [...fallos, { model: modeloActual, status: resp.status, snippet }];
+                    throw authErr;
                 }
-                if (!resp.ok) {
-                    const errFinalBody = resp.status === 404 ? errBody : (await resp.text().catch(() => errBody));
-                    const msgES = window.mensajeErrorGeminiES(resp.status, errFinalBody || errBody, { usaGoogleSearch });
-                    const errOut = new Error(msgES);
-                    errOut.status = resp.status;
-                    errOut.userMessage = msgES;
-                    throw errOut;
+
+                if (resp.status === 429 || resp.status === 404 || resp.status === 503 || resp.status >= 500) {
+                    const cdMs = resp.status === 429
+                        ? (Number(window._GEMINI_COOLDOWN_429_MS) || 60000)
+                        : (resp.status === 404 ? (Number(window._GEMINI_COOLDOWN_404_MS) || 300000) : (Number(window._GEMINI_COOLDOWN_503_MS) || 30000));
+                    cooldowns[modeloActual] = {
+                        until: Date.now() + cdMs,
+                        status: resp.status,
+                        snippet
+                    };
                 }
+
+                fallos.push({ model: modeloActual, status: resp.status, snippet });
+                console.warn(`[Gemini Rotación] ${modeloActual} respondió HTTP ${resp.status}: ${snippet}`);
             }
 
-            const data = await resp.json();
-            const cand = data?.candidates?.[0] || {};
-            const rawText = (cand?.content?.parts || []).map(p => p.text || '').join('\n');
-            const groundingMetadata = cand?.groundingMetadata || null;
-            const fuentes = [];
-            if (groundingMetadata && Array.isArray(groundingMetadata.groundingChunks)) {
-                groundingMetadata.groundingChunks.forEach(ch => {
-                    if (ch?.web?.uri) {
-                        fuentes.push({ uri: ch.web.uri, title: ch.web.title || ch.web.uri });
-                    }
-                });
-            }
+            const resumenModelos = fallos
+                .map(f => `${f.model} (HTTP ${f.status || 'ERR'}: ${f.snippet})`)
+                .join(' | ');
+            console.warn('[Gemini Rotación] Todos los modelos fallaron:', resumenModelos || 'Sin modelos candidatos disponibles.');
 
-            return { rawText, data, model: modeloUsado, groundingMetadata, fuentes };
+            const tiene429 = fallos.some(f => f.status === 429);
+            const tieneLimitZero = /limit:\s*0\b/i.test(resumenModelos);
+            const tieneSearchToolErr = usaGoogleSearch && fallos.some(f => f.status === 400 && /search|grounding|tool|not supported/i.test(f.snippet));
+
+            let prefijo = 'No se pudo completar la consulta con Gemini IA.';
+            if (tieneSearchToolErr) {
+                prefijo = 'La búsqueda web (Google Search Grounding) no está habilitada para el nivel gratuito de tu API Key o estos modelos.';
+            } else if (tiene429 && tieneLimitZero) {
+                prefijo = 'Tu API Key gratuita tiene cuota asignada en 0/0 (limit: 0) en los modelos consultados o requiere habilitar facturación / otro proyecto en Google AI Studio.';
+            } else if (tiene429) {
+                prefijo = 'Se alcanzó el límite temporal de cuota gratuita (HTTP 429) en todos los modelos disponibles. Espera ~60 segundos e intenta de nuevo.';
+            }
+            const sufijoAlternativa = usaGoogleSearch
+                ? ' Puedes usar "📄 Analizar Gaceta Oficial o Providencia (Subir PDF / Foto / Pegar Texto)" como alternativa.'
+                : '';
+
+            const msgFinal = `${prefijo}${sufijoAlternativa}\nModelos probados: ${resumenModelos || 'ninguno disponible'}`;
+            const errFinal = new Error(msgFinal);
+            errFinal.status = fallos[fallos.length - 1]?.status || 429;
+            errFinal.userMessage = msgFinal;
+            errFinal.fallos = fallos;
+            throw errFinal;
         };
 
         /**
@@ -27785,6 +27981,12 @@ window.sincronizarProgresoRutaTrackingPublico = async function(pedidoId, puntos 
         for (const tId of targetsSync) {
             await setDoc(doc(db, 'tracking_publico', tId), payloadPublico, { merge: true });
         }
+        try {
+            await setDoc(doc(db, 'pedidos', pedidoId), { ubicacionEntregaFinal }, { merge: true });
+            if (window.pedidosDBLocal && window.pedidosDBLocal[pedidoId]) {
+                window.pedidosDBLocal[pedidoId].ubicacionEntregaFinal = ubicacionEntregaFinal;
+            }
+        } catch (_) {}
     } catch (errSync) {
         console.warn('Aviso sincronizando progreso local a tracking_publico:', errSync);
     }

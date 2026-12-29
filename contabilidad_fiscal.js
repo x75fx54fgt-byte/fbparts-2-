@@ -3736,6 +3736,7 @@ export function initContabilidadModule(deps) {
                 systemInstruction: promptSistema,
                 prompt: promptUsuario,
                 adjuntos,
+                usarGoogleSearch: Boolean(usarGoogleSearch),
                 tools: usarGoogleSearch ? [{ google_search: {} }] : undefined,
                 generationConfig: usarGoogleSearch
                     ? { temperature: 0.1 }
@@ -3746,7 +3747,7 @@ export function initContabilidadModule(deps) {
                 rawText: res.rawText || '',
                 json: extraerJsonTolerante(res.rawText || ''),
                 fuentes: res.fuentes || [],
-                model: res.model || 'gemini-3.8-flash'
+                model: res.model || 'gemini-2.5-flash'
             };
         }
 

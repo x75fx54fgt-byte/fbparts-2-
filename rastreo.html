@@ -6,7 +6,7 @@
     <title>Rastreo de Despacho Oficial • Inversiones FB Parts</title>
 
     <!-- PWA & Mobile Meta Tags -->
-    <meta name="fb-pwa-version" content="2026.12.29-v33">
+    <meta name="fb-pwa-version" content="2026.12.29-v34">
     <meta name="theme-color" content="#385723">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -486,12 +486,12 @@
         <div class="max-w-3xl mx-auto px-4 py-4 text-center text-xs text-gray-500 space-y-1">
             <div class="font-oswald font-bold text-gray-700 uppercase tracking-wider">Inversiones FB Parts • Despacho Nacional &amp; Delivery</div>
             <p>Caracas, Venezuela • Repuestos Automotrices Genuinos y Envíos Garantizados</p>
-            <p class="text-[11px] text-gray-400">© 2026 Inversiones FB Parts C.A. Todos los derechos reservados. • <span id="rastreo-pwa-version">v2026.12.29-v33</span></p>
+            <p class="text-[11px] text-gray-400">© 2026 Inversiones FB Parts C.A. Todos los derechos reservados. • <span id="rastreo-pwa-version">v2026.12.29-v34</span></p>
         </div>
     </footer>
 
     <script>
-        window.FB_PWA_VERSION = '2026.12.29-v33';
+        window.FB_PWA_VERSION = '2026.12.29-v34';
         const GOOGLE_MAPS_EMBED_API_KEY = 'AIzaSyC01Xs2xANGhK7P4mV5fcIwZDI2iRC1IOw';
         const FIREBASE_CONFIG = {
             apiKey: "AIzaSyC9bOFYHL68yoksRU9G2dwLSxCfMrSW-ew",
@@ -746,6 +746,58 @@
             return true;
         }
 
+        function extraerUbicacionEntregaFinalSeguraDePedido(pedDoc) {
+            if (!pedDoc || typeof pedDoc !== 'object') return null;
+            const existing = pedDoc.ubicacionEntregaFinal;
+            if (existing && typeof existing === 'object') {
+                const latE = Number(existing.lat);
+                const lngE = Number(existing.lng);
+                const okE = existing.lat !== null && existing.lng !== null && Number.isFinite(latE) && Number.isFinite(lngE)
+                    && (Math.abs(latE) > 0.0001 || Math.abs(lngE) > 0.0001)
+                    && latE >= -90 && latE <= 90 && lngE >= -180 && lngE <= 180;
+                const rawLE = String(existing.linkMaps || '').trim();
+                const linkE = /^https:\/\/[^\s<>"{}|\\^`[\]]+$/i.test(rawLE) ? rawLE : '';
+                const dirE = String(existing.direccion || '').trim();
+                if (okE || linkE || dirE) {
+                    return {
+                        lat: okE ? latE : null,
+                        lng: okE ? lngE : null,
+                        linkMaps: linkE,
+                        direccion: dirE,
+                        etiqueta: 'Entrega Directa'
+                    };
+                }
+            }
+            if (Array.isArray(pedDoc.rutaPuntos) && pedDoc.rutaPuntos.length > 0) {
+                const ptsOrd = [...pedDoc.rutaPuntos].sort((a, b) => (a.orden || 0) - (b.orden || 0));
+                const entregas = ptsOrd.filter(pt => String(pt?.rawTipo || pt?.tipo || '').toLowerCase().includes('entrega'));
+                const ultima = ptsOrd[ptsOrd.length - 1];
+                const pEnt = entregas.length > 0
+                    ? entregas[entregas.length - 1]
+                    : (ultima && !String(ultima?.rawTipo || ultima?.tipo || '').toLowerCase().includes('retiro') ? ultima : null);
+                if (pEnt) {
+                    const latP = Number(pEnt.lat);
+                    const lngP = Number(pEnt.lng);
+                    const okP = pEnt.lat !== null && pEnt.lng !== null && Number.isFinite(latP) && Number.isFinite(lngP)
+                        && (Math.abs(latP) > 0.0001 || Math.abs(lngP) > 0.0001)
+                        && latP >= -90 && latP <= 90 && lngP >= -180 && lngP <= 180;
+                    const rawL = String(pEnt.linkMaps || pEnt.urlFinalMaps || '').trim();
+                    const linkP = /^https:\/\/[^\s<>"{}|\\^`[\]]+$/i.test(rawL) ? rawL : '';
+                    const dirP = String(pEnt.ubicacion || '').trim();
+                    if (okP || linkP || dirP) {
+                        return {
+                            lat: okP ? latP : null,
+                            lng: okP ? lngP : null,
+                            linkMaps: linkP,
+                            direccion: dirP,
+                            etiqueta: 'Entrega Directa'
+                        };
+                    }
+                }
+            }
+            return null;
+        }
+
         // Busca una guía individual en tracking_publico y, si aún no está sincronizada, usa los datos del pedido
         async function obtenerDetalleGuiaIndividual(codigoGuia, pedidoContexto = null, guiaItemPedido = null) {
             const limpia = String(codigoGuia || '').trim();
@@ -782,6 +834,9 @@
                             fusionado.progresoEjecutivo = pedidoContexto.progresoEjecutivo;
                         }
                         fusionado.pasaPorSucursal = resolverPasaPorSucursalRastreo(fusionado, pedidoContexto);
+                        if (!fusionado.pasaPorSucursal && !fusionado.ubicacionEntregaFinal && pedidoContexto) {
+                            fusionado.ubicacionEntregaFinal = extraerUbicacionEntregaFinalSeguraDePedido(pedidoContexto);
+                        }
                         return fusionado;
                     }
                 }
@@ -827,27 +882,8 @@
                     historialMovimientos: gItem?.historialMovimientos || []
                 };
                 docVuelo.pasaPorSucursal = resolverPasaPorSucursalRastreo(docVuelo, pedidoContexto);
-                if (!docVuelo.pasaPorSucursal && Array.isArray(pedidoContexto.rutaPuntos) && pedidoContexto.rutaPuntos.length > 0) {
-                    const ptsOrd = [...pedidoContexto.rutaPuntos].sort((a, b) => (a.orden || 0) - (b.orden || 0));
-                    const entregas = ptsOrd.filter(pt => String(pt?.rawTipo || pt?.tipo || '').toLowerCase().includes('entrega'));
-                    const ultima = ptsOrd[ptsOrd.length - 1];
-                    const pEnt = entregas.length > 0 ? entregas[entregas.length - 1] : (ultima && !String(ultima?.rawTipo || ultima?.tipo || '').toLowerCase().includes('retiro') ? ultima : null);
-                    if (pEnt) {
-                        const latP = Number(pEnt.lat);
-                        const lngP = Number(pEnt.lng);
-                        const okP = Number.isFinite(latP) && Number.isFinite(lngP) && (Math.abs(latP) > 0.0001 || Math.abs(lngP) > 0.0001);
-                        const rawL = String(pEnt.linkMaps || pEnt.urlFinalMaps || '').trim();
-                        const linkP = /^https:\/\/[^\s<>"{}|\\^`[\]]+$/i.test(rawL) ? rawL : '';
-                        if (okP || linkP) {
-                            docVuelo.ubicacionEntregaFinal = {
-                                lat: okP ? latP : null,
-                                lng: okP ? lngP : null,
-                                linkMaps: linkP,
-                                direccion: String(pEnt.ubicacion || '').trim(),
-                                etiqueta: 'Entrega Directa'
-                            };
-                        }
-                    }
+                if (!docVuelo.pasaPorSucursal) {
+                    docVuelo.ubicacionEntregaFinal = extraerUbicacionEntregaFinalSeguraDePedido(pedidoContexto);
                 }
                 return fusionarTramoInternacionalEnDoc(docVuelo, pedidoContexto);
             }
@@ -1032,6 +1068,7 @@
                                             fechaActualizacion: new Date().toISOString(),
                                             ciudadDestino: pedDoc.ciudadDestino || 'Venezuela',
                                             progresoRutaLocal: prog,
+                                            ubicacionEntregaFinal: !pasaSucLoc ? extraerUbicacionEntregaFinalSeguraDePedido(pedDoc) : null,
                                             historialMovimientos: movsAnon
                                         };
                                     }
