@@ -24,10 +24,18 @@
       "**/.*",
       "**/node_modules/**",
       "functions/**",
+      "api/**",
+      "vercel.json",
       "serviceAccountKey.json",
       ".env*",
       "cobranza-bot.js",
       "package*.json"
+    ],
+    "rewrites": [
+      {
+        "source": "/api/expand-maps",
+        "function": "expandMaps"
+      }
     ]
   }
 }

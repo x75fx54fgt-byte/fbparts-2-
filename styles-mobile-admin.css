@@ -1628,7 +1628,9 @@
     .despacho-edit-btn,
     .despacho-precio-btn,
     .btn-tarifa-var-chip,
-    .despacho-consejo-chip {
+    .despacho-consejo-chip,
+    .despacho-mapa-btn,
+    .despacho-pin-btn {
         min-height: 38px;
         font-size: 12.5px;
     }
@@ -1637,3 +1639,87 @@
         grid-template-columns: 1fr !important;
     }
 }
+
+.despacho-mapa-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    background: #eff6ff;
+    color: #1d4ed8;
+    border: 1px solid #93c5fd;
+    border-radius: 8px;
+    padding: 6px 10px;
+    font-size: 11.5px;
+    font-weight: 800;
+    cursor: pointer;
+    min-height: 32px;
+    white-space: nowrap;
+}
+
+.despacho-mapa-btn:active {
+    background: #dbeafe;
+}
+
+.despacho-pin-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    background: #fffbeb;
+    color: #b45309;
+    border: 1px dashed #f59e0b;
+    border-radius: 8px;
+    padding: 5px 9px;
+    font-size: 11px;
+    font-weight: 800;
+    cursor: pointer;
+    min-height: 30px;
+    white-space: nowrap;
+}
+
+.despacho-dist-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    background: #f1f5f9;
+    color: #334155;
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+    padding: 4px 9px;
+    font-size: 11px;
+    font-weight: 700;
+    margin-bottom: 6px;
+}
+
+.fb-map-pin-icon {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    border: 2.5px solid #ffffff;
+    box-shadow: 0 3px 8px rgba(15, 23, 42, 0.4);
+    color: #ffffff;
+    font-size: 11.5px;
+    font-weight: 900;
+    font-family: system-ui, -apple-system, sans-serif;
+    line-height: 1;
+}
+
+.fb-map-pin-icon.is-retiro {
+    background: #0284c7;
+}
+
+.fb-map-pin-icon.is-entrega {
+    background: #16a34a;
+}
+
+.fb-map-pin-icon.is-done {
+    background: #64748b;
+}
+
+#admin-map.modo-fijar-pin {
+    cursor: crosshair !important;
+    outline: 2.5px dashed #f59e0b;
+}
+

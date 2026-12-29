@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
     <script>
-        window.FB_PWA_VERSION = '2026.12.29-v29';
+        window.FB_PWA_VERSION = '2026.12.29-v30';
         window._pwaErroresLog = window._pwaErroresLog || [];
         window.registrarErrorPWA = function(tipo, mensaje, archivo, linea) {
             try {
@@ -182,8 +182,8 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js" crossorigin="anonymous"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js" crossorigin="anonymous"></script>
 
-    <link rel="stylesheet" href="styles.css?v=20261229_v29">
-    <link rel="stylesheet" href="styles-mobile-admin.css?v=20261229_v29">
+    <link rel="stylesheet" href="styles.css?v=20261229_v30">
+    <link rel="stylesheet" href="styles-mobile-admin.css?v=20261229_v30">
 
     <style>
 
@@ -1499,7 +1499,7 @@
                     </button>
                 </div>
                 <div id="sidebar-pwa-version-box" class="text-center text-[10px] text-gray-400 font-mono">
-                    PWA v<span id="sidebar-pwa-version">2026.12.29-v29</span>
+                    PWA v<span id="sidebar-pwa-version">2026.12.29-v30</span>
                 </div>
             </div>
         </aside>
@@ -3782,9 +3782,20 @@
                             </div>
                         </div>
 
-                        <div style="background: white; border: 1px solid #eee; border-radius: 8px; padding: 10px; box-shadow: 0 4px 15px rgba(0,0,0,.05);">
-                            <div style="font-size:11px; font-weight:bold; color:#64748b; margin-bottom:6px;"><i class="fas fa-map-pin"></i> Mapa Referencial (Clic opcional para fijar coordenada exacta)</div>
-                            <div id="admin-map" style="height: 230px; border-radius: 6px; z-index: 1;"></div>
+                        <div id="admin-map-card" style="background: white; border: 1px solid #e2e8f0; border-radius: 10px; padding: 12px; box-shadow: 0 4px 15px rgba(0,0,0,.05);">
+                            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:8px;">
+                                <div style="font-size:12px; font-weight:800; color:#334155; display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                                    <i class="fas fa-map-pin" style="color:#0284c7;"></i>
+                                    <span>Mapa Referencial</span>
+                                    <span id="mapa-ruta-activa-label" style="font-size:10.5px; font-weight:700; color:#0369a1; background:#e0f2fe; padding:2px 8px; border-radius:999px;">Todas las rutas activas</span>
+                                </div>
+                                <button type="button" id="btn-mapa-ver-todas" onclick="window.enfocarRutaEnMapa(null)" style="display:none; background:#f1f5f9; color:#334155; border:1px solid #cbd5e1; padding:4px 9px; border-radius:6px; font-size:11px; font-weight:700; cursor:pointer;">
+                                    🗺️ Mostrar todas
+                                </button>
+                            </div>
+                            <div id="mapa-fijar-pin-banner" style="display:none; background:#fffbeb; border:1.5px solid #f59e0b; color:#92400e; padding:8px 10px; border-radius:8px; margin-bottom:8px; font-size:11.5px; font-weight:700;"></div>
+                            <div id="admin-map" style="height: 275px; border-radius: 8px; z-index: 1;"></div>
+                            <div id="mapa-ruta-resumen-bar" style="display:none; margin-top:8px;"></div>
                         </div>
                     </div>
                 </div>
@@ -7574,7 +7585,7 @@
             }
         }, 8000);
     </script>
-    <script type="module" src="admin_logic.js?v=20261229_v29"></script>
+    <script type="module" src="admin_logic.js?v=20261229_v30"></script>
 
 
     <!-- MODAL AUDITORIA INTERNA -->
@@ -8515,7 +8526,7 @@
             </button>
         </div>
         <div style="text-align: center; font-size: 10px; color: #94a3b8; padding: 4px 12px calc(6px + env(safe-area-inset-bottom, 0px)) 12px; font-family: monospace; background: #fafafa;">
-            F&B Parts Admin PWA v2026.12.29-v29
+            F&B Parts Admin PWA v2026.12.29-v30
         </div>
     </div>
 

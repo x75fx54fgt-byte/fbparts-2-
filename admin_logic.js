@@ -3,7 +3,7 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
         import { getFirestore, collection, getDocs, getDoc, setDoc, addDoc, doc, updateDoc, deleteDoc, query, where, arrayUnion, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
         import { getStorage, ref as storageRef, uploadBytes, getDownloadURL } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-storage.js";
         import { getMessaging, getToken, onMessage, isSupported } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-messaging.js";
-        import { initContabilidadModule } from "./contabilidad_fiscal.js?v=20261229_v29";
+        import { initContabilidadModule } from "./contabilidad_fiscal.js?v=20261229_v30";
 
         // 🤫 Silenciar banner promocional de Puter.js en consola
         if (typeof puter !== 'undefined') puter.quiet = true;
@@ -14650,6 +14650,10 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
         window.mapaAdmin = null;
         window.marcadorTemporal = null;
         window.marcadoresGuardados = [];
+        window.capaLineasMapaAdmin = null;
+        window.capaRutasMapaAdmin = null;
+        window._rutaEnfocadaMapaAdmin = null;
+        window._pinManualPendiente = null;
         window.rutaEnConstruccion = []; 
         window.marcadoresConstruccion = []; 
         window.rutasAgrupadasLocal = {}; 
@@ -14665,21 +14669,488 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
         };
 
         window.iniciarMapaAdmin = function() {
-            if(window.mapaAdmin) { window.mapaAdmin.invalidateSize(); return; }
+            const mapEl = document.getElementById('admin-map');
+            if (!mapEl || typeof L === 'undefined') return;
+            if (window.mapaAdmin) {
+                window.mapaAdmin.invalidateSize();
+                if (window.dibujarRutasEnMapaAdmin) window.dibujarRutasEnMapaAdmin(window._rutaEnfocadaMapaAdmin || null);
+                return;
+            }
             window.mapaAdmin = L.map('admin-map').setView([10.4806, -66.9036], 13);
             L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '&copy; OpenStreetMap' }).addTo(window.mapaAdmin);
+            window.capaLineasMapaAdmin = L.layerGroup().addTo(window.mapaAdmin);
+            window.capaRutasMapaAdmin = L.layerGroup().addTo(window.mapaAdmin);
 
             window.mapaAdmin.on('click', function(e) {
-                const lat = e.latlng.lat.toFixed(5);
-                const lng = e.latlng.lng.toFixed(5);
-                document.getElementById('ruta-lat').value = lat;
-                document.getElementById('ruta-lng').value = lng;
+                const latNum = Number(e.latlng.lat.toFixed(6));
+                const lngNum = Number(e.latlng.lng.toFixed(6));
+
+                if (window._pinManualPendiente && window.guardarPinManualDesdeMapa) {
+                    window.guardarPinManualDesdeMapa(latNum, lngNum);
+                    return;
+                }
+
+                const latStr = latNum.toFixed(5);
+                const lngStr = lngNum.toFixed(5);
+                const inLat = document.getElementById('ruta-lat');
+                const inLng = document.getElementById('ruta-lng');
+                if (inLat) inLat.value = latStr;
+                if (inLng) inLng.value = lngStr;
 
                 if(window.marcadorTemporal) window.mapaAdmin.removeLayer(window.marcadorTemporal);
-                window.marcadorTemporal = L.marker([lat, lng]).addTo(window.mapaAdmin).bindPopup("<b>Fijar coordenada</b><br>Llena los datos a la izquierda").openPopup();
+                window.marcadorTemporal = L.marker([latStr, lngStr]).addTo(window.mapaAdmin).bindPopup("<b>Fijar coordenada</b><br>Llena los datos a la izquierda").openPopup();
             });
 
             window.iniciarRastreoMotorizados();
+            if (window.dibujarRutasEnMapaAdmin) {
+                window.dibujarRutasEnMapaAdmin(window._rutaEnfocadaMapaAdmin || null);
+            }
+        };
+
+        window.cancelarModoFijarPinEnMapa = function() {
+            window._pinManualPendiente = null;
+            const mapEl = document.getElementById('admin-map');
+            if (mapEl && mapEl.classList) mapEl.classList.remove('modo-fijar-pin');
+            const banner = document.getElementById('mapa-fijar-pin-banner');
+            if (banner) {
+                banner.style.display = 'none';
+                banner.innerHTML = '';
+            }
+        };
+
+        window.activarModoFijarPinEnMapa = function(rutaId, idxParada = 0) {
+            const r = (window._despachosActivosMap && window._despachosActivosMap[rutaId])
+                || (window.rutasAgrupadasLocal && window.rutasAgrupadasLocal[rutaId]);
+            if (!r) return;
+            const ordenados = [...(r.puntos || [])].sort((a, b) => (a.orden || 0) - (b.orden || 0));
+            const p = ordenados[idxParada];
+            if (!p) return;
+
+            const tipoLow = String(p.rawTipo || p.tipo || '').toLowerCase();
+            const esEnt = tipoLow.includes('entrega') || (!tipoLow.includes('retiro') && ordenados.length >= 2 && idxParada === ordenados.length - 1);
+            const tipoLabel = esEnt ? 'Entrega Final' : 'Retiro';
+
+            window._pinManualPendiente = {
+                rutaId,
+                idx: idxParada,
+                idDoc: p.idDoc || '',
+                pedidoId: r.pedidoId || '',
+                tipoLabel
+            };
+
+            const mapCard = document.getElementById('admin-map-card');
+            if (mapCard && typeof mapCard.scrollIntoView === 'function') {
+                mapCard.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }
+            if (window.iniciarMapaAdmin) window.iniciarMapaAdmin();
+            if (window.enfocarRutaEnMapa) {
+                window.enfocarRutaEnMapa(rutaId, { focusScroll: false, keepPinMode: true });
+            }
+
+            const mapEl = document.getElementById('admin-map');
+            if (mapEl && mapEl.classList) mapEl.classList.add('modo-fijar-pin');
+
+            const banner = document.getElementById('mapa-fijar-pin-banner');
+            if (banner) {
+                banner.innerHTML = `
+                    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+                        <span>🎯 Toca en el mapa el punto exacto de la <strong>Parada #${idxParada + 1} (${SecuritySanitizer.escapeHtml(tipoLabel)})</strong></span>
+                        <button type="button" onclick="window.cancelarModoFijarPinEnMapa()" style="background:#fff; color:#92400e; border:1px solid #f59e0b; padding:3px 9px; border-radius:6px; font-size:11px; font-weight:800; cursor:pointer;">Cancelar</button>
+                    </div>
+                `;
+                banner.style.display = 'block';
+            }
+
+            setTimeout(() => {
+                if (window.mapaAdmin && typeof window.mapaAdmin.invalidateSize === 'function') {
+                    window.mapaAdmin.invalidateSize();
+                }
+            }, 260);
+        };
+
+        window.guardarPinManualDesdeMapa = async function(lat, lng) {
+            const pend = window._pinManualPendiente;
+            if (!pend) return;
+            const latNum = Number(lat);
+            const lngNum = Number(lng);
+            if (!window.esCoordenadaValidaAdmin || !window.esCoordenadaValidaAdmin(latNum, lngNum)) return;
+
+            const r = (window._despachosActivosMap && window._despachosActivosMap[pend.rutaId])
+                || (window.rutasAgrupadasLocal && window.rutasAgrupadasLocal[pend.rutaId]);
+            if (!r || !Array.isArray(r.puntos)) {
+                window.cancelarModoFijarPinEnMapa();
+                return;
+            }
+            const ordenados = [...r.puntos].sort((a, b) => (a.orden || 0) - (b.orden || 0));
+            const targetP = ordenados[pend.idx];
+            if (!targetP) {
+                window.cancelarModoFijarPinEnMapa();
+                return;
+            }
+
+            targetP.lat = latNum;
+            targetP.lng = lngNum;
+            targetP.coordenadasResueltas = true;
+
+            try {
+                if (targetP.idDoc) {
+                    await updateDoc(doc(db, 'rutas_puntos', targetP.idDoc), {
+                        lat: latNum,
+                        lng: lngNum,
+                        coordenadasResueltas: true,
+                        updatedAt: new Date().toISOString()
+                    });
+                }
+
+                if (r.pedidoId) {
+                    const pedLocal = window.pedidosDBLocal ? window.pedidosDBLocal[r.pedidoId] : null;
+                    const rutaPuntosAct = Array.isArray(pedLocal?.rutaPuntos) && pedLocal.rutaPuntos.length > 0
+                        ? JSON.parse(JSON.stringify(pedLocal.rutaPuntos))
+                        : ordenados.map((pt, i) => ({
+                            orden: pt.orden || (i + 1),
+                            tipo: pt.rawTipo || pt.tipo || 'Retiro',
+                            descripcion: pt.descripcion || pt.rawNota || pt.nota || '',
+                            ubicacion: pt.ubicacion || '',
+                            linkMaps: pt.linkMaps || '',
+                            telefono: pt.telefono || pt.rawTlf || pt.tlf || '',
+                            pagoEstado: pt.pagoEstado || '',
+                            pagoDetalle: pt.pagoDetalle || '',
+                            lat: Number(pt.lat) || 0,
+                            lng: Number(pt.lng) || 0,
+                            coordenadasResueltas: Boolean(window.esCoordenadaValidaAdmin(pt.lat, pt.lng)),
+                            completada: pt.completada === true || pt.estado === 'Completada',
+                            estado: pt.estado || 'En Ruta'
+                        }));
+                    if (rutaPuntosAct[pend.idx]) {
+                        rutaPuntosAct[pend.idx].lat = latNum;
+                        rutaPuntosAct[pend.idx].lng = lngNum;
+                        rutaPuntosAct[pend.idx].coordenadasResueltas = true;
+                    }
+                    const updPed = {
+                        rutaPuntos: rutaPuntosAct,
+                        ...(r.soloPedido && pend.idx === 0 ? { lat: latNum, lng: lngNum, coordenadasResueltas: true } : {})
+                    };
+                    await updateDoc(doc(db, 'pedidos', r.pedidoId), updPed);
+                    if (pedLocal) Object.assign(pedLocal, updPed);
+                }
+
+                const rutaFocus = pend.rutaId;
+                const stopNum = pend.idx + 1;
+                window.cancelarModoFijarPinEnMapa();
+                window._rutaEnfocadaMapaAdmin = rutaFocus;
+                if (window.renderizarDespachosEnRutaCards && window.rutasAgrupadasLocal) {
+                    window.renderizarDespachosEnRutaCards(Object.values(window.rutasAgrupadasLocal));
+                }
+                if (window.dibujarRutasEnMapaAdmin) {
+                    window.dibujarRutasEnMapaAdmin(rutaFocus, { openFirstPopup: false });
+                }
+
+                if (typeof Swal !== 'undefined') {
+                    Swal.fire({
+                        toast: true,
+                        position: 'top-end',
+                        icon: 'success',
+                        title: `📍 Pin #${stopNum} fijado y guardado en mapa`,
+                        showConfirmButton: false,
+                        timer: 2300
+                    });
+                }
+            } catch (errPin) {
+                console.error('Error guardando pin manual en mapa:', errPin);
+                alert('❌ No se pudo guardar la coordenada manual: ' + (errPin?.message || errPin));
+                window.cancelarModoFijarPinEnMapa();
+            }
+        };
+
+        window.dibujarRutasEnMapaAdmin = function(rutaIdFilter = null, opts = {}) {
+            if (!window.mapaAdmin || typeof L === 'undefined') return;
+            if (!window.capaLineasMapaAdmin) window.capaLineasMapaAdmin = L.layerGroup().addTo(window.mapaAdmin);
+            if (!window.capaRutasMapaAdmin) window.capaRutasMapaAdmin = L.layerGroup().addTo(window.mapaAdmin);
+
+            window.capaLineasMapaAdmin.clearLayers();
+            window.capaRutasMapaAdmin.clearLayers();
+            if (Array.isArray(window.marcadoresGuardados)) {
+                window.marcadoresGuardados.forEach(m => { try { window.mapaAdmin.removeLayer(m); } catch (_) {} });
+            }
+            window.marcadoresGuardados = [];
+
+            const todasActivas = window._despachosActivosMap && Object.keys(window._despachosActivosMap).length > 0
+                ? Object.values(window._despachosActivosMap)
+                : Object.values(window.rutasAgrupadasLocal || {}).filter(r => {
+                    const firstP = (r.puntos && r.puntos[0]) || {};
+                    const pedLink = r.pedidoId && window.pedidosDBLocal ? window.pedidosDBLocal[r.pedidoId] : null;
+                    const est = (pedLink && pedLink.estatusMotorizado) || firstP.estatusMotorizado || '';
+                    return est !== 'Entregado' && !(pedLink && pedLink.estado === 'Entregado') && !(r.puntos && r.puntos.length > 0 && r.puntos.every(x => x.estado === 'Completada' || x.completada === true));
+                });
+
+            let rutasADibujar = todasActivas;
+            let enfoqueValido = false;
+            if (rutaIdFilter) {
+                const match = todasActivas.find(r => r.rutaId === rutaIdFilter)
+                    || (window.rutasAgrupadasLocal ? window.rutasAgrupadasLocal[rutaIdFilter] : null);
+                if (match) {
+                    rutasADibujar = [match];
+                    enfoqueValido = true;
+                } else {
+                    window._rutaEnfocadaMapaAdmin = null;
+                }
+            }
+
+            const lbl = document.getElementById('mapa-ruta-activa-label');
+            const btnAll = document.getElementById('btn-mapa-ver-todas');
+            const resumenBar = document.getElementById('mapa-ruta-resumen-bar');
+            if (enfoqueValido && rutasADibujar[0]) {
+                const rFocus = rutasADibujar[0];
+                if (lbl) lbl.textContent = `📌 ${rFocus.chofer || 'Motorizado'} — ${rFocus.cliente || rFocus.rutaId}`;
+                if (btnAll) btnAll.style.display = 'inline-flex';
+            } else {
+                if (lbl) lbl.textContent = todasActivas.length > 0 ? `${todasActivas.length} ruta${todasActivas.length === 1 ? '' : 's'} activa${todasActivas.length === 1 ? '' : 's'}` : 'Sin despachos activos';
+                if (btnAll) btnAll.style.display = 'none';
+            }
+
+            const esc = (v) => SecuritySanitizer.escapeHtml(String(v ?? ''));
+            const limpiarTxt = window.limpiarUrlDeTextoParada ? window.limpiarUrlDeTextoParada : (t => String(t || '').trim());
+            const tituloEntregaFn = window.tituloEntregaLimpioWA ? window.tituloEntregaLimpioWA : (c => c ? `ENTREGA FINAL — ${c}` : 'ENTREGA FINAL AL CLIENTE');
+
+            const allBoundsCoords = [];
+            let firstMarkerCreated = null;
+            const unresolvedSingleRoute = [];
+
+            rutasADibujar.forEach(r => {
+                const ordenados = [...(r.puntos || [])].sort((a, b) => (a.orden || 0) - (b.orden || 0));
+                const totalP = ordenados.length;
+                const colorChofer = (window.coloresMotorizados && window.coloresMotorizados[r.chofer]) || '#0284c7';
+                const polylineCoords = [];
+
+                ordenados.forEach((p, idx) => {
+                    const isDone = p.estado === 'Completada' || p.completada === true;
+                    const tipoLow = String(p.rawTipo || p.tipo || '').toLowerCase();
+                    const esEntrega = tipoLow.includes('entrega') || (totalP >= 2 && !tipoLow.includes('retiro') && idx === totalP - 1);
+                    const latNum = Number(p.lat);
+                    const lngNum = Number(p.lng);
+                    const validCoords = window.esCoordenadaValidaAdmin ? window.esCoordenadaValidaAdmin(latNum, lngNum) : (Number.isFinite(latNum) && Number.isFinite(lngNum) && latNum !== 0 && lngNum !== 0);
+
+                    if (!validCoords) {
+                        if (!isDone) unresolvedSingleRoute.push({ rutaId: r.rutaId, idx, tipo: esEntrega ? 'Entrega Final' : 'Retiro' });
+                        return;
+                    }
+
+                    const pinClass = isDone ? 'is-done' : (esEntrega ? 'is-entrega' : 'is-retiro');
+                    const pinText = isDone ? `#${idx + 1}✓` : `#${idx + 1}`;
+                    const pinIcon = L.divIcon({
+                        className: '',
+                        html: `<div class="fb-map-pin-icon ${pinClass}">${pinText}</div>`,
+                        iconSize: [30, 30],
+                        iconAnchor: [15, 30],
+                        popupAnchor: [0, -28]
+                    });
+
+                    let descClean = limpiarTxt(p.descripcion || p.rawNota || p.nota || p.direccionPrivada || '');
+                    if (!descClean) descClean = esEntrega ? tituloEntregaFn(r.cliente || '') : `Retiro #${idx + 1}`;
+                    const telRaw = String(p.telefono || p.rawTlf || p.tlf || '').trim();
+                    const telNorm = window.normalizarTelefonoVenezuela ? window.normalizarTelefonoVenezuela(telRaw) : telRaw;
+                    const telHref = telNorm.replace(/[^+\d]/g, '');
+                    const gmapsHref = /^https?:\/\//i.test(String(p.linkMaps || ''))
+                        ? p.linkMaps
+                        : (/^https?:\/\//i.test(String(p.urlFinalMaps || '')) ? p.urlFinalMaps : `https://www.google.com/maps/search/?api=1&query=${latNum},${lngNum}`);
+
+                    const tipoTextoPopup = isDone ? `${esEntrega ? 'Entrega Final' : 'Retiro'} (Completada)` : (esEntrega ? 'Entrega Final' : 'Retiro');
+                    const popupHtml = `
+                        <div style="min-width:190px; max-width:250px; font-family:system-ui,sans-serif; font-size:12px; line-height:1.4;">
+                            <div style="font-weight:800; color:#0f172a; margin-bottom:2px;">#${idx + 1} ${esc(tipoTextoPopup)}</div>
+                            <div style="font-weight:700; color:#0369a1; margin-bottom:4px;">👤 ${esc(r.cliente || 'Despacho')} • ${esc(r.chofer || '')}</div>
+                            <div style="color:#334155; font-weight:600; margin-bottom:5px; word-break:break-word;">${esc(descClean)}</div>
+                            ${telHref ? `<div style="margin-bottom:4px;"><a href="tel:${esc(telHref)}" style="color:#15803d; font-weight:700; text-decoration:none;">📞 ${esc(telNorm)}</a></div>` : ''}
+                            <a href="${esc(gmapsHref)}" target="_blank" rel="noopener noreferrer" style="display:inline-block; background:#eff6ff; color:#1d4ed8; border:1px solid #93c5fd; padding:3px 8px; border-radius:6px; font-size:11px; font-weight:800; text-decoration:none;">🗺️ Abrir en Google Maps</a>
+                        </div>
+                    `;
+
+                    const marker = L.marker([latNum, lngNum], { icon: pinIcon })
+                        .addTo(window.capaRutasMapaAdmin)
+                        .bindPopup(popupHtml);
+
+                    window.marcadoresGuardados.push(marker);
+                    if (!firstMarkerCreated) firstMarkerCreated = marker;
+                    polylineCoords.push([latNum, lngNum]);
+                    allBoundsCoords.push([latNum, lngNum]);
+                });
+
+                if (polylineCoords.length >= 2) {
+                    L.polyline(polylineCoords, {
+                        color: colorChofer,
+                        weight: 3.5,
+                        opacity: 0.85,
+                        dashArray: '8, 7'
+                    }).addTo(window.capaLineasMapaAdmin);
+                }
+            });
+
+            if (resumenBar) {
+                const rutaUnica = rutasADibujar.length === 1 ? rutasADibujar[0] : null;
+                if (rutaUnica) {
+                    const distResumen = window.calcularDistanciaRutaKm ? window.calcularDistanciaRutaKm(rutaUnica.puntos || []) : { label: '' };
+                    const btnsPins = unresolvedSingleRoute.map(u =>
+                        `<button type="button" class="despacho-pin-btn" onclick="window.activarModoFijarPinEnMapa('${esc(u.rutaId)}', ${u.idx})">📍 Fijar pin #${u.idx + 1} en mapa</button>`
+                    ).join('');
+                    if (distResumen.label || btnsPins) {
+                        resumenBar.innerHTML = `
+                            <div style="display:flex; flex-wrap:wrap; align-items:center; gap:6px;">
+                                ${distResumen.label ? `<span class="despacho-dist-pill" style="margin-bottom:0;">📏 ${esc(distResumen.label)}</span>` : ''}
+                                ${btnsPins}
+                            </div>
+                        `;
+                        resumenBar.style.display = 'block';
+                    } else {
+                        resumenBar.style.display = 'none';
+                        resumenBar.innerHTML = '';
+                    }
+                } else {
+                    resumenBar.style.display = 'none';
+                    resumenBar.innerHTML = '';
+                }
+            }
+
+            if (allBoundsCoords.length >= 2 && typeof L.latLngBounds === 'function') {
+                try {
+                    window.mapaAdmin.fitBounds(L.latLngBounds(allBoundsCoords), { padding: [30, 30], maxZoom: 15 });
+                } catch (_) {}
+            } else if (allBoundsCoords.length === 1) {
+                window.mapaAdmin.setView(allBoundsCoords[0], 14);
+            } else {
+                window.mapaAdmin.setView([10.4806, -66.9036], 12);
+            }
+
+            if (opts.openFirstPopup && firstMarkerCreated && typeof firstMarkerCreated.openPopup === 'function') {
+                setTimeout(() => {
+                    try { firstMarkerCreated.openPopup(); } catch (_) {}
+                }, 120);
+            }
+        };
+
+        window.enfocarRutaEnMapa = function(rutaId = null, opts = { focusScroll: true }) {
+            if (!opts || !opts.keepPinMode) {
+                if (window._pinManualPendiente && window._pinManualPendiente.rutaId !== rutaId) {
+                    window.cancelarModoFijarPinEnMapa();
+                }
+            }
+            window._rutaEnfocadaMapaAdmin = rutaId || null;
+
+            if (opts && opts.focusScroll) {
+                const mapCard = document.getElementById('admin-map-card');
+                if (mapCard && typeof mapCard.scrollIntoView === 'function') {
+                    mapCard.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                }
+            }
+
+            if (!window.mapaAdmin && window.iniciarMapaAdmin) {
+                window.iniciarMapaAdmin();
+            }
+            if (window.dibujarRutasEnMapaAdmin) {
+                window.dibujarRutasEnMapaAdmin(window._rutaEnfocadaMapaAdmin, { openFirstPopup: Boolean(rutaId) });
+            }
+            if (opts && opts.focusScroll) {
+                setTimeout(() => {
+                    if (window.mapaAdmin && typeof window.mapaAdmin.invalidateSize === 'function') {
+                        window.mapaAdmin.invalidateSize();
+                        if (window.dibujarRutasEnMapaAdmin) {
+                            window.dibujarRutasEnMapaAdmin(window._rutaEnfocadaMapaAdmin, { openFirstPopup: false });
+                        }
+                    }
+                }, 260);
+            }
+            if (rutaId && window.resolverCoordenadasPendientesEnRutasActivas) {
+                window.resolverCoordenadasPendientesEnRutasActivas(rutaId);
+            }
+        };
+
+        window._rutasCoordsAutoResolveDone = window._rutasCoordsAutoResolveDone || new Set();
+        window.resolverCoordenadasPendientesEnRutasActivas = async function(rutaIdOnly = null) {
+            if (!window.resolverCoordenadasParadaObj || !window.esCoordenadaValidaAdmin) return;
+            const todas = (window._despachosActivosMap && Object.keys(window._despachosActivosMap).length > 0)
+                ? Object.values(window._despachosActivosMap)
+                : Object.values(window.rutasAgrupadasLocal || {});
+            const candidatas = rutaIdOnly ? todas.filter(r => r.rutaId === rutaIdOnly) : todas;
+            if (candidatas.length === 0) return;
+
+            let huboCambios = false;
+            for (const r of candidatas) {
+                if (!r || !Array.isArray(r.puntos) || r.puntos.length === 0) continue;
+                const tipoEj = r.tipoDespacho === 'ejecutivo' || r.puntos.some(x => x.tipoDespacho === 'ejecutivo' || Boolean(x.etapaEjecutivo));
+                if (tipoEj) continue;
+
+                const ordenados = [...r.puntos].sort((a, b) => (a.orden || 0) - (b.orden || 0));
+                let rutaActualizada = false;
+
+                await Promise.all(ordenados.map(async (p, idx) => {
+                    if (!p || window.esCoordenadaValidaAdmin(p.lat, p.lng)) return;
+                    const tienePista = Boolean(p.linkMaps || (p.ubicacion && String(p.ubicacion).length >= 5));
+                    if (!tienePista) return;
+                    const key = `${r.rutaId}__${idx}__${p.linkMaps || p.ubicacion || ''}`;
+                    if (window._rutasCoordsAutoResolveDone.has(key)) return;
+                    window._rutasCoordsAutoResolveDone.add(key);
+
+                    await window.resolverCoordenadasParadaObj(p, true);
+                    if (window.esCoordenadaValidaAdmin(p.lat, p.lng)) {
+                        rutaActualizada = true;
+                        huboCambios = true;
+                        if (p.idDoc) {
+                            await updateDoc(doc(db, 'rutas_puntos', p.idDoc), {
+                                lat: p.lat,
+                                lng: p.lng,
+                                coordenadasResueltas: true,
+                                ...(p.urlFinalMaps ? { urlFinalMaps: p.urlFinalMaps } : {}),
+                                ...(p.ubicacion ? { ubicacion: p.ubicacion } : {})
+                            }).catch(() => {});
+                        }
+                    }
+                }));
+
+                if (rutaActualizada && r.pedidoId) {
+                    const pedLocal = window.pedidosDBLocal ? window.pedidosDBLocal[r.pedidoId] : null;
+                    const basePts = Array.isArray(pedLocal?.rutaPuntos) && pedLocal.rutaPuntos.length === ordenados.length
+                        ? JSON.parse(JSON.stringify(pedLocal.rutaPuntos))
+                        : ordenados.map((pt, i) => ({
+                            orden: pt.orden || (i + 1),
+                            tipo: pt.rawTipo || pt.tipo || 'Retiro',
+                            descripcion: pt.descripcion || pt.rawNota || pt.nota || '',
+                            ubicacion: pt.ubicacion || '',
+                            linkMaps: pt.linkMaps || '',
+                            telefono: pt.telefono || pt.rawTlf || pt.tlf || '',
+                            pagoEstado: pt.pagoEstado || '',
+                            pagoDetalle: pt.pagoDetalle || '',
+                            lat: Number(pt.lat) || 0,
+                            lng: Number(pt.lng) || 0,
+                            coordenadasResueltas: Boolean(window.esCoordenadaValidaAdmin(pt.lat, pt.lng)),
+                            completada: pt.completada === true || pt.estado === 'Completada',
+                            estado: pt.estado || 'En Ruta'
+                        }));
+                    ordenados.forEach((pt, idx) => {
+                        if (basePts[idx] && window.esCoordenadaValidaAdmin(pt.lat, pt.lng)) {
+                            basePts[idx].lat = pt.lat;
+                            basePts[idx].lng = pt.lng;
+                            basePts[idx].coordenadasResueltas = true;
+                            if (pt.urlFinalMaps) basePts[idx].urlFinalMaps = pt.urlFinalMaps;
+                        }
+                    });
+                    const updPed = {
+                        rutaPuntos: basePts,
+                        ...(r.soloPedido && ordenados[0] && window.esCoordenadaValidaAdmin(ordenados[0].lat, ordenados[0].lng)
+                            ? { lat: ordenados[0].lat, lng: ordenados[0].lng, coordenadasResueltas: true }
+                            : {})
+                    };
+                    await updateDoc(doc(db, 'pedidos', r.pedidoId), updPed).catch(() => {});
+                    if (pedLocal) Object.assign(pedLocal, updPed);
+                }
+            }
+
+            if (huboCambios) {
+                if (window.renderizarDespachosEnRutaCards && window.rutasAgrupadasLocal) {
+                    window.renderizarDespachosEnRutaCards(Object.values(window.rutasAgrupadasLocal));
+                }
+                if (window.dibujarRutasEnMapaAdmin) {
+                    window.dibujarRutasEnMapaAdmin(window._rutaEnfocadaMapaAdmin || null);
+                }
+            }
         };
 
         window.iniciarRastreoMotorizados = function() {
@@ -15584,16 +16055,6 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
                         window.rutasAgrupadasLocal[rId].tarifaConfirmadaManual = true;
                     }
                     window.rutasAgrupadasLocal[rId].puntos.push({ idDoc: docSnap.id, ...data });
-
-                    // 📍 DIBUJAMOS EL PIN DE LA PARADA EN EL MAPA CON EL COLOR DEL CHOFER
-                    if(data.lat && data.lng && data.estado !== 'Completada' && window.mapaAdmin) {
-                        const colorChofer = window.coloresMotorizados[data.chofer] || "#333";
-                        const pinHtml = `<div style="color: ${colorChofer}; font-size: 32px; text-shadow: 2px 2px 4px rgba(0,0,0,0.5); text-align: center; margin-top:-10px;"><i class="fas fa-map-marker-alt"></i></div>`;
-                        const pinIconColor = L.divIcon({ className: '', html: pinHtml, iconSize: [30, 30], iconAnchor: [15, 30] });
-
-                        const m = L.marker([data.lat, data.lng], {icon: pinIconColor}).addTo(window.mapaAdmin).bindPopup(`<b>${SecuritySanitizer.escapeHtml(data.chofer)}</b><br>${data.cliente ? `<b>Cliente:</b> ${SecuritySanitizer.escapeHtml(data.cliente)}<br>` : ''}${SecuritySanitizer.escapeHtml(data.nota)}`);
-                        window.marcadoresGuardados.push(m);
-                    }
                 });
 
                 // Integrar también pedidos asignados a motorizado que aún no tengan rutas_puntos
@@ -15626,6 +16087,7 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
                                 descripcion: rp.descripcion || '',
                                 ubicacion: rp.ubicacion || '',
                                 linkMaps: rp.linkMaps || '',
+                                urlFinalMaps: rp.urlFinalMaps || '',
                                 telefono: rp.telefono || rp.rawTlf || rp.tlf || '',
                                 pagoEstado: rp.pagoEstado || '',
                                 pagoDetalle: rp.pagoDetalle || '',
@@ -15634,6 +16096,7 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
                                 rawPago: rp.pago || rp.rawPago || 'Pedido',
                                 lat: rp.lat || 0,
                                 lng: rp.lng || 0,
+                                coordenadasResueltas: rp.coordenadasResueltas === true,
                                 completada: rp.completada === true || rp.estado === 'Completada' || ped.estado === 'Entregado',
                                 completadaHora: rp.completadaHora || '',
                                 estado: (rp.completada === true || rp.estado === 'Completada' || ped.estado === 'Entregado' || ped.estatusMotorizado === 'Entregado') ? 'Completada' : 'En Ruta',
@@ -15653,6 +16116,9 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
                                 rawTipo: 'Entrega',
                                 rawNota: ped.rutasMotorizado || ped.direccion || (ped.zonaNombre ? `Zona: ${ped.zonaNombre}` : 'Entrega de pedido'),
                                 rawPago: 'Pedido',
+                                lat: parseFloat(ped.lat) || 0,
+                                lng: parseFloat(ped.lng) || 0,
+                                coordenadasResueltas: Boolean(parseFloat(ped.lat) && parseFloat(ped.lng)),
                                 estado: (ped.estado === 'Entregado' || ped.estatusMotorizado === 'Entregado') ? 'Completada' : 'Activa',
                                 estatusMotorizado: ped.estatusMotorizado,
                                 monedaTarifa: ped.monedaTarifa || 'USD',
@@ -15670,9 +16136,14 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
 
                 if(Object.keys(window.rutasAgrupadasLocal).length === 0) { 
                     if (window.renderizarDespachosEnRutaCards) window.renderizarDespachosEnRutaCards([]);
+                    if (window.dibujarRutasEnMapaAdmin) window.dibujarRutasEnMapaAdmin(null);
                     tbody.innerHTML = '<tr><td colspan="4" style="text-align:center;">No hay despachos asignados.</td></tr>'; 
                 } else {
                     if (window.renderizarDespachosEnRutaCards) window.renderizarDespachosEnRutaCards(Object.values(window.rutasAgrupadasLocal));
+                    if (window.dibujarRutasEnMapaAdmin) window.dibujarRutasEnMapaAdmin(window._rutaEnfocadaMapaAdmin || null);
+                    if (window.resolverCoordenadasPendientesEnRutasActivas) {
+                        window.resolverCoordenadasPendientesEnRutasActivas();
+                    }
 
                     // ── Filtro mensual de rutas ──
                     const selectRutasMes = document.getElementById('rutas-mes-filtro');
@@ -24788,7 +25259,10 @@ window.renderizarDespachosEnRutaCards = function(rutas) {
                 const telDisplay = window.normalizarTelefonoVenezuela ? window.normalizarTelefonoVenezuela(telRaw) : telRaw;
                 const telHref = telDisplay.replace(/[^+\d]/g, '');
 
-                const tieneMaps = Boolean(p.linkMaps || p.ubicacion || (p.lat && p.lng && Number(p.lat) !== 0) || p.direccionPrivada || p.rawNota || p.nota);
+                const stopTieneCoords = window.esCoordenadaValidaAdmin
+                    ? window.esCoordenadaValidaAdmin(p.lat, p.lng)
+                    : (Number(p.lat) && Number(p.lng) && Number(p.lat) !== 0);
+                const tieneMaps = Boolean(p.linkMaps || p.ubicacion || stopTieneCoords || p.direccionPrivada || p.rawNota || p.nota);
                 const checkboxHtml = esMultiParada
                     ? `<input type="checkbox" ${isDone ? 'checked' : ''} onchange="window.toggleParadaDespacho('${esc(r.rutaId)}', ${idx}, this.checked)" style="width:22px; height:22px; min-width:22px; min-height:22px; accent-color:#385723; cursor:pointer; margin-top:2px;">`
                     : '';
@@ -24807,10 +25281,11 @@ window.renderizarDespachosEnRutaCards = function(rutas) {
                                 ${esc(descPrincipal)}
                             </div>
                             ${ubicExtra ? `<div style="font-size:11px; color:#475569; margin-top:3px; word-break:break-word;">📍 ${esc(ubicExtra)}</div>` : ''}
-                            ${(tieneMaps || telHref) ? `
+                            ${(tieneMaps || telHref || (!stopTieneCoords && !isDone)) ? `
                             <div class="despacho-parada-actions">
                                 ${tieneMaps ? `<button type="button" class="despacho-maps-btn" onclick="window.abrirMapsParada('${esc(r.rutaId)}', ${idx})" title="Abrir ubicación en Google Maps">🗺️ Maps</button>` : ''}
                                 ${telHref ? `<a href="tel:${esc(telHref)}" class="despacho-tel-btn" title="Llamar al contacto">📞 ${esc(telDisplay)}</a>` : ''}
+                                ${(!stopTieneCoords && !isDone) ? `<button type="button" class="despacho-pin-btn" onclick="event.stopPropagation(); window.activarModoFijarPinEnMapa('${esc(r.rutaId)}', ${idx})" title="Fijar coordenadas de esta parada tocando en el mapa">📍 Fijar pin #${idx + 1} en mapa</button>` : ''}
                             </div>` : ''}
                         </div>
                     </div>
@@ -24839,8 +25314,16 @@ window.renderizarDespachosEnRutaCards = function(rutas) {
             `;
         } else {
             const destinoRaw = puntosOrdenados.map(p => limpiarTxt(p.rawNota || p.nota)).filter(Boolean).join(' • ') || r.cliente || 'Destino';
-            cuerpoParadasHtml = `<div style="font-size:11.5px; color:#475569; margin:5px 0;">📍 ${SecuritySanitizer.escapeHtml(destinoRaw)}</div>`;
+            const stop0 = puntosOrdenados[0];
+            const sinCoordsSimple = stop0 && !(window.esCoordenadaValidaAdmin ? window.esCoordenadaValidaAdmin(stop0.lat, stop0.lng) : (Number(stop0.lat) && Number(stop0.lng)));
+            cuerpoParadasHtml = `
+                <div style="font-size:11.5px; color:#475569; margin:5px 0;">📍 ${SecuritySanitizer.escapeHtml(destinoRaw)}</div>
+                ${sinCoordsSimple ? `<div style="margin-bottom:6px;"><button type="button" class="despacho-pin-btn" onclick="event.stopPropagation(); window.activarModoFijarPinEnMapa('${esc(r.rutaId)}', 0)">📍 Fijar pin #1 en mapa</button></div>` : ''}
+            `;
         }
+
+        const distInfo = (!esEjecutivoCard && window.calcularDistanciaRutaKm) ? window.calcularDistanciaRutaKm(puntosOrdenados) : { label: '' };
+        const distanciaHtml = distInfo.label ? `<div class="despacho-dist-pill">📏 ${esc(distInfo.label)}</div>` : '';
 
         const confManual = Boolean(
             (pedLink && pedLink.tarifaConfirmadaManual === true)
@@ -24854,7 +25337,7 @@ window.renderizarDespachosEnRutaCards = function(rutas) {
             const distanteTotal = Math.round((retirosCount * refsTar.extraParadaDistante) * 100) / 100;
             consejoCardHtml = `
                 <div class="despacho-consejo-bar" style="margin:8px 0;">
-                    <div><strong>🤖 Consejo IA:</strong> ${retirosCount} retiros detectados — Ajustar tarifa:</div>
+                    <div><strong>🤖 Consejo IA:</strong> ${retirosCount} retiros detectados — Ajustar tarifa:${distInfo.label ? ` <span style="color:#0369a1; font-weight:700;">(${esc(distInfo.label)})</span>` : ''}</div>
                     <div class="despacho-consejo-acciones">
                         <button type="button" class="despacho-consejo-chip" onclick="window.ajustarTarifaRapidaCard('${esc(r.rutaId)}', 'delta', ${deltaCercana})">+$${deltaCercana.toFixed(2)}</button>
                         <button type="button" class="despacho-consejo-chip" onclick="window.ajustarTarifaRapidaCard('${esc(r.rutaId)}', 'delta', 3)">+$3.00</button>
@@ -24873,7 +25356,7 @@ window.renderizarDespachosEnRutaCards = function(rutas) {
                 : `<button type="button" onclick="window.abrirControlHibridoCarrera('${srcTarget}', '${SecuritySanitizer.escapeHtml(idTarget)}', '${SecuritySanitizer.escapeHtml(r.rutaId)}', 'Entregado')" style="background:#16a34a; color:#fff; border:none; padding:8px; border-radius:7px; font-size:12px; font-weight:800; cursor:pointer;">✅ Marcar Entregado</button>`);
 
         return `
-            <div class="despacho-ruta-card" style="background:#fff; border:1px solid #cbd5e1; border-left:4px solid ${color}; border-radius:10px; padding:12px; box-shadow:0 2px 6px rgba(15,23,42,0.04);">
+            <div class="despacho-ruta-card" onclick="if(!event.target.closest('button,a,input,select,textarea,label')) window.enfocarRutaEnMapa && window.enfocarRutaEnMapa('${esc(r.rutaId)}', { focusScroll: false })" style="background:#fff; border:1px solid #cbd5e1; border-left:4px solid ${color}; border-radius:10px; padding:12px; box-shadow:0 2px 6px rgba(15,23,42,0.04);">
                 <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px; flex-wrap:wrap;">
                     <div style="flex:1; min-width:160px;">
                         <span style="background:${color}; color:#fff; font-size:10px; font-weight:800; padding:2px 7px; border-radius:999px;">${infoTar.moneda === 'EUR' ? '🚐' : '🏍️'} ${SecuritySanitizer.escapeHtml(r.chofer || 'Sin chofer')}</span>
@@ -24881,16 +25364,20 @@ window.renderizarDespachosEnRutaCards = function(rutas) {
                         ${interurbanaTxt ? `<span style="background:#eef2ff; color:#3730a3; font-size:10px; font-weight:800; padding:2px 7px; border-radius:999px; margin-left:4px;">${SecuritySanitizer.escapeHtml(interurbanaTxt)} (${paqNum} paq)</span>` : ''}
                         <div style="font-weight:700; font-size:13.5px; color:#0f172a; margin-top:4px; word-break:break-word;">${SecuritySanitizer.escapeHtml(r.cliente || 'Despacho')}</div>
                     </div>
-                    <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
-                        <button type="button" class="despacho-edit-btn" onclick="window.abrirModalEditarDespachoRuta('${esc(r.rutaId)}')" title="Editar ruta, monto y paradas">
+                    <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; flex-shrink:0;">
+                        <button type="button" class="despacho-mapa-btn" onclick="event.stopPropagation(); window.enfocarRutaEnMapa('${esc(r.rutaId)}', { focusScroll: true })" title="Ver recorrido y pines en Mapa Referencial">
+                            🗺️ Ver en mapa
+                        </button>
+                        <button type="button" class="despacho-edit-btn" onclick="event.stopPropagation(); window.abrirModalEditarDespachoRuta('${esc(r.rutaId)}')" title="Editar ruta, monto y paradas">
                             <i class="fas fa-pen"></i> Editar
                         </button>
-                        <button type="button" class="despacho-precio-btn" style="${tarifaStyle}" onclick="window.abrirModalEditarDespachoRuta('${esc(r.rutaId)}')" title="Toca para ajustar tarifa (${infoTar.moneda})">
+                        <button type="button" class="despacho-precio-btn" style="${tarifaStyle}" onclick="event.stopPropagation(); window.abrirModalEditarDespachoRuta('${esc(r.rutaId)}')" title="Toca para ajustar tarifa (${infoTar.moneda})">
                             ${infoTar.simbolo}${infoTar.monto.toFixed(2)}
                         </button>
                     </div>
                 </div>
                 ${cuerpoParadasHtml}
+                ${distanciaHtml}
                 ${consejoCardHtml}
                 ${pagarFlete ? `<div style="background:#fef2f2; border:1.5px solid #ef4444; color:#991b1b; font-size:10.5px; font-weight:800; padding:4px 8px; border-radius:6px; margin-bottom:6px;">🚨 PAGAR FLETE EN ORIGEN - NO COBRO A DESTINO</div>` : ''}
                 ${cobrar ? `<div style="background:#fffbeb; border:1px solid #f59e0b; color:#92400e; font-size:10.5px; font-weight:700; padding:4px 8px; border-radius:6px; margin-bottom:6px;">💵 COBRAR AL CLIENTE: $${montoCobrar.toFixed(2)}</div>` : ''}
@@ -25081,20 +25568,29 @@ window.actualizarPreviewTarifaEdicionRuta = function() {
     if (!box) return;
     const mon = document.getElementById('edit-desp-moneda')?.value === 'EUR' ? 'EUR' : 'USD';
     const lista = window._editDespachoParadasBorrador || [];
-    if (mon !== 'USD' || lista.length === 0) {
+    if (lista.length === 0) {
         box.style.display = 'none';
         box.innerHTML = '';
         return;
     }
-    const calc = window.calcularConsejoTarifaParadasWA ? window.calcularConsejoTarifaParadasWA(lista) : { show: false };
-    if (!calc.show) {
-        box.style.display = 'none';
-        box.innerHTML = '';
+    const calc = window.calcularConsejoTarifaParadasWA ? window.calcularConsejoTarifaParadasWA(lista) : { show: false, distancia: { label: '' } };
+    const distLabel = calc.distancia?.label || '';
+    const esc = (v) => SecuritySanitizer.escapeHtml(String(v ?? ''));
+    if (!calc.show || mon !== 'USD') {
+        if (distLabel) {
+            box.className = 'pwa-consejo-banner';
+            box.innerHTML = `<div>📏 <strong>${esc(distLabel)}</strong></div>`;
+            box.style.display = 'block';
+        } else {
+            box.style.display = 'none';
+            box.innerHTML = '';
+        }
         return;
     }
     box.className = 'pwa-consejo-banner';
     box.innerHTML = `
         <div><strong>🤖 Referencia variable (${calc.retiros} retiros):</strong> entre $${calc.escenarioCercano.toFixed(2)} y $${calc.escenarioDistante.toFixed(2)} según distancia o acuerdo.</div>
+        ${distLabel ? `<div style="font-size:11px; color:#0369a1; font-weight:700; margin-top:3px;">📏 ${esc(distLabel)}</div>` : ''}
         <div class="despacho-consejo-acciones">
             <button type="button" class="despacho-consejo-chip despacho-consejo-chip-primary" onclick="window.aplicarMontoExactoEdicionRuta(${calc.escenarioCercano})">Usar $${calc.escenarioCercano.toFixed(2)}</button>
             ${Math.abs(calc.escenarioDistante - calc.escenarioCercano) > 0.01 ? `<button type="button" class="despacho-consejo-chip" onclick="window.aplicarMontoExactoEdicionRuta(${calc.escenarioDistante})">Usar $${calc.escenarioDistante.toFixed(2)}</button>` : ''}
@@ -25207,6 +25703,7 @@ window.actualizarCampoParadaEdicionRuta = function(idx, field, val) {
 window.actualizarUbicacionOMapsEdicionRuta = function(idx, val, skipRender = false) {
     const p = window._editDespachoParadasBorrador?.[idx];
     if (!p) return;
+    const prevLink = String(p.linkMaps || '').trim();
     const raw = String(val || '').trim();
     const ext = window.extraerLinkMapsWA ? window.extraerLinkMapsWA(raw) : { linkMaps: '', textoSinMaps: raw };
     if (ext.linkMaps) {
@@ -25215,6 +25712,20 @@ window.actualizarUbicacionOMapsEdicionRuta = function(idx, val, skipRender = fal
     } else {
         p.linkMaps = '';
         p.ubicacion = window.limpiarUrlDeTextoParada ? window.limpiarUrlDeTextoParada(raw) : raw;
+    }
+    if (p.linkMaps !== prevLink) {
+        const direct = window.extraerCoordenadasDirectasUrlMaps ? window.extraerCoordenadasDirectasUrlMaps(p.linkMaps) : null;
+        if (direct && direct.coordenadasResueltas) {
+            p.lat = direct.lat;
+            p.lng = direct.lng;
+            p.coordenadasResueltas = true;
+            p.urlFinalMaps = direct.urlFinal || p.linkMaps;
+        } else {
+            p.lat = 0;
+            p.lng = 0;
+            p.coordenadasResueltas = false;
+            p.urlFinalMaps = '';
+        }
     }
     if (!skipRender) window.renderizarParadasEdicionRuta();
 };
@@ -25270,6 +25781,9 @@ window.agregarParadaEdicionRuta = function() {
         telefono: '',
         pagoEstado: 'no_especificado',
         pagoDetalle: '',
+        lat: 0,
+        lng: 0,
+        coordenadasResueltas: false,
         completada: false
     }, idx, { clienteNombre: cli }));
     window.renderizarParadasEdicionRuta();
@@ -25304,9 +25818,16 @@ window.guardarEdicionDespachoRuta = async function() {
 
     const btn = document.getElementById('btn-guardar-edicion-despacho');
     const oldHtml = btn ? btn.innerHTML : '';
-    if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Guardando...'; }
+    if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Geolocalizando y guardando...'; }
 
     try {
+        if (window.resolverCoordenadasParadaObj) {
+            await Promise.all(borrador.map(p => {
+                const ok = window.esCoordenadaValidaAdmin ? window.esCoordenadaValidaAdmin(p.lat, p.lng) : (Number(p.lat) && Number(p.lng));
+                return ok ? Promise.resolve(p) : window.resolverCoordenadasParadaObj(p);
+            }));
+        }
+
         const motObj = window.obtenerMotorizadoPorNombre ? window.obtenerMotorizadoPorNombre(chofer) : null;
         const ahoraDate = new Date();
         const fechaHoy = ahoraDate.toLocaleDateString('es-VE');
@@ -25315,10 +25836,17 @@ window.guardarEdicionDespachoRuta = async function() {
 
         const paradasNorm = borrador.map((p, i) => {
             const rawTipo = p.tipo === 'entrega' ? 'Entrega' : 'Retiro';
-            const linkRef = p.linkMaps || '';
-            const mLatLng = linkRef.match(/[?@&](?:q=)?(-?\d+\.\d+),\s*(-?\d+\.\d+)/i);
-            const lat = mLatLng ? parseFloat(mLatLng[1]) : (Number(p.lat) || 0);
-            const lng = mLatLng ? parseFloat(mLatLng[2]) : (Number(p.lng) || 0);
+            const directUrl = window.extraerCoordenadasDirectasUrlMaps ? window.extraerCoordenadasDirectasUrlMaps(p.linkMaps || '') : null;
+            const lat = (window.esCoordenadaValidaAdmin && window.esCoordenadaValidaAdmin(p.lat, p.lng))
+                ? Number(p.lat)
+                : ((directUrl && directUrl.coordenadasResueltas) ? directUrl.lat : 0);
+            const lng = (window.esCoordenadaValidaAdmin && window.esCoordenadaValidaAdmin(p.lat, p.lng))
+                ? Number(p.lng)
+                : ((directUrl && directUrl.coordenadasResueltas) ? directUrl.lng : 0);
+            const coordenadasResueltas = window.esCoordenadaValidaAdmin
+                ? window.esCoordenadaValidaAdmin(lat, lng)
+                : (lat !== 0 && lng !== 0);
+
             const descLimpia = window.limpiarUrlDeTextoParada ? window.limpiarUrlDeTextoParada(p.descripcion) : p.descripcion;
             const ubicLimpia = window.limpiarUrlDeTextoParada ? window.limpiarUrlDeTextoParada(p.ubicacion) : p.ubicacion;
             const notaCompacta = descLimpia || ubicLimpia || (rawTipo === 'Entrega' ? window.tituloEntregaLimpioWA(clienteNom) : `Retiro #${i + 1}`);
@@ -25335,6 +25863,7 @@ window.guardarEdicionDespachoRuta = async function() {
                 descripcion: notaCompacta,
                 ubicacion: ubicLimpia,
                 linkMaps: p.linkMaps,
+                urlFinalMaps: p.urlFinalMaps || (directUrl && directUrl.urlFinal) || '',
                 telefono: p.telefono,
                 pagoEstado: p.pagoEstado,
                 pagoDetalle: p.pagoDetalle,
@@ -25347,6 +25876,7 @@ window.guardarEdicionDespachoRuta = async function() {
                 pagoDinero: i === 0 ? tarifaFinal : 0,
                 lat,
                 lng,
+                coordenadasResueltas,
                 completada: done,
                 estado: done ? 'Completada' : 'En Ruta',
                 completadaHora: done ? (p.completadaHora || horaActual) : '',
@@ -25402,6 +25932,7 @@ window.guardarEdicionDespachoRuta = async function() {
                     descripcion: p.descripcion,
                     ubicacion: p.ubicacion,
                     linkMaps: p.linkMaps,
+                    urlFinalMaps: p.urlFinalMaps || '',
                     telefono: p.telefono,
                     pagoEstado: p.pagoEstado,
                     pagoDetalle: p.pagoDetalle,
@@ -25410,6 +25941,7 @@ window.guardarEdicionDespachoRuta = async function() {
                     rawConfianza: p.confianza || 'Conocido',
                     lat: p.lat,
                     lng: p.lng,
+                    coordenadasResueltas: p.coordenadasResueltas,
                     completada: p.completada,
                     estado: p.estado,
                     completadaHora: p.completadaHora || '',
@@ -25476,7 +26008,11 @@ window.guardarEdicionDespachoRuta = async function() {
         }
 
         window.cerrarModalEditarDespachoRuta();
+        window._rutaEnfocadaMapaAdmin = rutaId;
         await window.cargarPuntosRuta();
+        if (window.enfocarRutaEnMapa) {
+            window.enfocarRutaEnMapa(rutaId, { focusScroll: false });
+        }
         if (typeof window.cargarPedidos === 'function') {
             window._pedidosTodosCache = null;
             if (document.getElementById('pedidos-mes-filtro')) document.getElementById('pedidos-mes-filtro').innerHTML = '';
@@ -26066,6 +26602,323 @@ window.contarRetirosCobrablesParadas = function(paradas = []) {
     }).length;
 };
 
+// =========================================================================
+// 🗺️ RESOLUCIÓN DE COORDENADAS GOOGLE MAPS (CORTOS/LARGOS) + HAVERSINE (ADMIN)
+// =========================================================================
+window._mapsCoordsCache = window._mapsCoordsCache || {};
+window._mapsCoordsPending = window._mapsCoordsPending || {};
+
+window.esCoordenadaValidaAdmin = function(lat, lng) {
+    const la = Number(lat);
+    const ln = Number(lng);
+    return (
+        Number.isFinite(la) &&
+        Number.isFinite(ln) &&
+        Math.abs(la) <= 90 &&
+        Math.abs(ln) <= 180 &&
+        (Math.abs(la) > 0.0001 || Math.abs(ln) > 0.0001)
+    );
+};
+
+window.extraerCoordenadasDirectasUrlMaps = function(rawUrl = '') {
+    let url = String(rawUrl || '').trim();
+    if (!url) return { lat: 0, lng: 0, urlFinal: '', direccion: '', coordenadasResueltas: false };
+
+    try {
+        const u = new URL(/^https?:\/\//i.test(url) ? url : `https://${url}`);
+        if (/consent\.google\./i.test(u.hostname)) {
+            const cont = u.searchParams.get('continue');
+            if (cont && /^https?:\/\//i.test(cont)) url = cont;
+        }
+    } catch (_) {}
+
+    let direccion = '';
+    try {
+        const mPlace = url.match(/\/maps\/place\/([^/@?#]+)/i);
+        if (mPlace && mPlace[1]) {
+            const dec = decodeURIComponent(mPlace[1].replace(/\+/g, ' ')).trim();
+            if (dec && !/^-?\d+\.\d+,-?\d+\.\d+$/.test(dec)) direccion = dec;
+        } else {
+            const u2 = new URL(/^https?:\/\//i.test(url) ? url : `https://${url}`);
+            const qParam = u2.searchParams.get('q') || u2.searchParams.get('query') || '';
+            if (qParam && !/^-?\d+\.\d+[\s,]+-?\d+\.\d+$/.test(qParam.trim())) {
+                direccion = qParam.trim();
+            }
+        }
+    } catch (_) {}
+
+    const patterns = [
+        /!3d(-?\d{1,2}\.\d+)!4d(-?\d{1,3}\.\d+)/i,
+        /[?&](?:q|ll|destination|origin|center|sll)=(-?\d{1,2}\.\d+)(?:%2C|,|\+|%20|\s)+(-?\d{1,3}\.\d+)/i,
+        /@(-?\d{1,2}\.\d+),(-?\d{1,3}\.\d+)/i,
+        /\/maps\/(?:search|place|dir)\/[^?#]*?(-?\d{1,2}\.\d+),(-?\d{1,3}\.\d+)/i
+    ];
+
+    for (const re of patterns) {
+        const m = url.match(re);
+        if (m) {
+            const lat = parseFloat(m[1]);
+            const lng = parseFloat(m[2]);
+            if (window.esCoordenadaValidaAdmin(lat, lng)) {
+                return { lat, lng, urlFinal: url, direccion, coordenadasResueltas: true };
+            }
+        }
+    }
+    return { lat: 0, lng: 0, urlFinal: url, direccion, coordenadasResueltas: false };
+};
+
+window.calcularDistanciaHaversineKm = function(lat1, lng1, lat2, lng2) {
+    if (!window.esCoordenadaValidaAdmin(lat1, lng1) || !window.esCoordenadaValidaAdmin(lat2, lng2)) return 0;
+    const toRad = (deg) => (Number(deg) * Math.PI) / 180;
+    const R = 6371;
+    const dLat = toRad(Number(lat2) - Number(lat1));
+    const dLon = toRad(Number(lng2) - Number(lng1));
+    const a =
+        Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+        Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
+        Math.sin(dLon / 2) * Math.sin(dLon / 2);
+    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    return Math.max(0, R * c);
+};
+
+window.calcularDistanciaRutaKm = function(paradas = []) {
+    const lista = Array.isArray(paradas) ? [...paradas].sort((a, b) => (a.orden || 0) - (b.orden || 0)) : [];
+    const todosResueltos = lista.filter(p => p && window.esCoordenadaValidaAdmin(p.lat, p.lng));
+    const retirosResueltos = todosResueltos.filter(p => {
+        const tl = String(p.rawTipo || p.tipo || 'retiro').toLowerCase();
+        return !tl.includes('entrega');
+    });
+
+    let distanciaTotalKm = 0;
+    for (let i = 1; i < todosResueltos.length; i++) {
+        distanciaTotalKm += window.calcularDistanciaHaversineKm(
+            todosResueltos[i - 1].lat, todosResueltos[i - 1].lng,
+            todosResueltos[i].lat, todosResueltos[i].lng
+        );
+    }
+
+    let distanciaRetirosKm = 0;
+    for (let i = 1; i < retirosResueltos.length; i++) {
+        distanciaRetirosKm += window.calcularDistanciaHaversineKm(
+            retirosResueltos[i - 1].lat, retirosResueltos[i - 1].lng,
+            retirosResueltos[i].lat, retirosResueltos[i].lng
+        );
+    }
+
+    distanciaTotalKm = Math.round(distanciaTotalKm * 10) / 10;
+    distanciaRetirosKm = Math.round(distanciaRetirosKm * 10) / 10;
+
+    let label = '';
+    if (retirosResueltos.length >= 2) {
+        label = `Distancia entre retiros: ${distanciaRetirosKm.toFixed(1)} km`;
+        if (distanciaTotalKm > distanciaRetirosKm + 0.2) {
+            label += ` • Recorrido total: ${distanciaTotalKm.toFixed(1)} km`;
+        }
+    } else if (todosResueltos.length >= 2) {
+        label = `Recorrido estimado: ${distanciaTotalKm.toFixed(1)} km`;
+    }
+
+    return {
+        distanciaRetirosKm,
+        distanciaTotalKm,
+        retirosResueltos: retirosResueltos.length,
+        totalResueltos: todosResueltos.length,
+        label
+    };
+};
+
+window.resolverCoordenadasMaps = async function(linkMaps = '', textoDireccion = '') {
+    const linkClean = String(linkMaps || '').trim();
+    const textClean = window.limpiarUrlDeTextoParada ? window.limpiarUrlDeTextoParada(textoDireccion || '') : String(textoDireccion || '').trim();
+    const cacheKey = `${linkClean}||${textClean}`;
+    if (!linkClean && !textClean) {
+        return { lat: 0, lng: 0, urlFinal: '', direccion: '', coordenadasResueltas: false, fuenteCoordenadas: 'vacio' };
+    }
+    if (window._mapsCoordsCache[cacheKey]) {
+        return { ...window._mapsCoordsCache[cacheKey] };
+    }
+    if (window._mapsCoordsPending[cacheKey]) {
+        return window._mapsCoordsPending[cacheKey];
+    }
+
+    const workPromise = (async () => {
+        // Paso A: Lectura directa sin servidor (URL larga o parámetros con coordenadas explícitas)
+        let urlFinal = linkClean;
+        let direccionExpandida = '';
+        if (linkClean) {
+            const direct = window.extraerCoordenadasDirectasUrlMaps(linkClean);
+            if (direct.coordenadasResueltas) {
+                const resA = {
+                    lat: direct.lat,
+                    lng: direct.lng,
+                    urlFinal: direct.urlFinal || linkClean,
+                    direccion: direct.direccion || textClean,
+                    coordenadasResueltas: true,
+                    fuenteCoordenadas: 'url_directa'
+                };
+                window._mapsCoordsCache[cacheKey] = resA;
+                return resA;
+            }
+            if (direct.urlFinal) urlFinal = direct.urlFinal;
+            if (direct.direccion) direccionExpandida = direct.direccion;
+        }
+
+        // Paso B: Resolución server-side de links cortos (maps.app.goo.gl / goo.gl/maps) sin bloqueo CORS
+        if (linkClean && /^https?:\/\//i.test(linkClean)) {
+            const endpoints = [];
+            if (typeof window.MAPS_EXPANDER_ENDPOINT === 'string' && window.MAPS_EXPANDER_ENDPOINT.trim()) {
+                endpoints.push(window.MAPS_EXPANDER_ENDPOINT.trim());
+            }
+            const originNow = (window.location && window.location.origin) ? String(window.location.origin) : '';
+            if (/^https?:\/\//i.test(originNow) && !/^(?:http:\/\/)?(?:localhost|127\.0\.0\.1)/i.test(originNow)) {
+                endpoints.push(`${originNow}/api/expand-maps`);
+            } else {
+                endpoints.push('/api/expand-maps');
+            }
+            endpoints.push('https://us-central1-fb-parts-app.cloudfunctions.net/expandMaps');
+
+            for (const ep of endpoints) {
+                const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+                const timer = ctrl ? setTimeout(() => ctrl.abort(), 5500) : null;
+                try {
+                    const sep = ep.includes('?') ? '&' : '?';
+                    const resp = await fetch(`${ep}${sep}url=${encodeURIComponent(linkClean)}`, {
+                        method: 'GET',
+                        ...(ctrl ? { signal: ctrl.signal } : {})
+                    });
+                    if (timer) clearTimeout(timer);
+                    if (!resp || !resp.ok) continue;
+                    const data = await resp.json().catch(() => null);
+                    if (!data) continue;
+
+                    if (data.urlFinal) urlFinal = data.urlFinal;
+                    if (data.direccion && !direccionExpandida) direccionExpandida = String(data.direccion).trim();
+
+                    if (window.esCoordenadaValidaAdmin(data.lat, data.lng)) {
+                        const resB = {
+                            lat: Number(data.lat),
+                            lng: Number(data.lng),
+                            urlFinal: urlFinal || linkClean,
+                            direccion: direccionExpandida || textClean,
+                            coordenadasResueltas: true,
+                            fuenteCoordenadas: 'server_expand'
+                        };
+                        window._mapsCoordsCache[cacheKey] = resB;
+                        return resB;
+                    }
+
+                    if (data.urlFinal) {
+                        const directExp = window.extraerCoordenadasDirectasUrlMaps(data.urlFinal);
+                        if (directExp.coordenadasResueltas) {
+                            const resB2 = {
+                                lat: directExp.lat,
+                                lng: directExp.lng,
+                                urlFinal: directExp.urlFinal,
+                                direccion: direccionExpandida || directExp.direccion || textClean,
+                                coordenadasResueltas: true,
+                                fuenteCoordenadas: 'server_expand'
+                            };
+                            window._mapsCoordsCache[cacheKey] = resB2;
+                            return resB2;
+                        }
+                    }
+                    // Si el servidor respondió 200 OK sin lat/lng pero dio urlFinal/direccion, no hace falta golpear otros endpoints
+                    if (data.ok) break;
+                } catch (_) {
+                    if (timer) clearTimeout(timer);
+                }
+            }
+        }
+
+        // Paso C: Fallback geocodificación OpenStreetMap Nominatim (Caracas / Venezuela) si hay texto real de dirección
+        const candTextoRaw = direccionExpandida || textClean;
+        const candLimpio = String(candTextoRaw || '')
+            .replace(/^(?:retiro|retirar|buscar|recoger|entregar|entrega\s*(?:final)?)\s*(?:de\s+)?/i, '')
+            .replace(/\s{2,}/g, ' ')
+            .trim();
+        const esTextoGenerico = !candLimpio
+            || candLimpio.length < 5
+            || /^(?:al\s+cliente|cliente|en\s+sitio|despacho|parada\s*\d+|#?\d+)$/i.test(candLimpio);
+
+        if (!esTextoGenerico) {
+            const queryNom = /venezuela|caracas/i.test(candLimpio) ? candLimpio : `${candLimpio}, Caracas, Venezuela`;
+            const ctrlN = typeof AbortController !== 'undefined' ? new AbortController() : null;
+            const timerN = ctrlN ? setTimeout(() => ctrlN.abort(), 3500) : null;
+            try {
+                const nomUrl = `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&countrycodes=ve&viewbox=-67.15,10.60,-66.70,10.35&q=${encodeURIComponent(queryNom)}`;
+                const rN = await fetch(nomUrl, {
+                    method: 'GET',
+                    headers: { 'Accept': 'application/json' },
+                    ...(ctrlN ? { signal: ctrlN.signal } : {})
+                });
+                if (timerN) clearTimeout(timerN);
+                if (rN && rN.ok) {
+                    const arrN = await rN.json().catch(() => []);
+                    if (Array.isArray(arrN) && arrN.length > 0) {
+                        const latN = parseFloat(arrN[0].lat);
+                        const lngN = parseFloat(arrN[0].lon);
+                        if (window.esCoordenadaValidaAdmin(latN, lngN) && latN >= 0.5 && latN <= 13 && lngN >= -74 && lngN <= -59) {
+                            const resC = {
+                                lat: Math.round(latN * 1000000) / 1000000,
+                                lng: Math.round(lngN * 1000000) / 1000000,
+                                urlFinal: urlFinal || linkClean,
+                                direccion: String(arrN[0].display_name || candLimpio).slice(0, 180),
+                                coordenadasResueltas: true,
+                                fuenteCoordenadas: 'nominatim'
+                            };
+                            window._mapsCoordsCache[cacheKey] = resC;
+                            return resC;
+                        }
+                    }
+                }
+            } catch (_) {
+                if (timerN) clearTimeout(timerN);
+            }
+        }
+
+        const fallback = {
+            lat: 0,
+            lng: 0,
+            urlFinal: urlFinal || linkClean,
+            direccion: direccionExpandida || '',
+            coordenadasResueltas: false,
+            fuenteCoordenadas: 'pendiente'
+        };
+        return fallback;
+    })().finally(() => {
+        delete window._mapsCoordsPending[cacheKey];
+    });
+
+    window._mapsCoordsPending[cacheKey] = workPromise;
+    return workPromise;
+};
+
+window.resolverCoordenadasParadaObj = async function(p, forceResolve = false) {
+    if (!p) return p;
+    if (!forceResolve && window.esCoordenadaValidaAdmin(p.lat, p.lng)) {
+        p.coordenadasResueltas = true;
+        return p;
+    }
+    const textHint = p.ubicacion || ((p.tipo === 'entrega' || /entrega/i.test(String(p.rawTipo || ''))) ? '' : (p.descripcion || p.rawNota || p.nota || ''));
+    const geo = await window.resolverCoordenadasMaps(p.linkMaps || '', textHint);
+    if (geo.urlFinal && !p.urlFinalMaps) p.urlFinalMaps = geo.urlFinal;
+    if (geo.direccion && !p.ubicacion) {
+        const cleanedDir = window.limpiarUrlDeTextoParada ? window.limpiarUrlDeTextoParada(geo.direccion) : geo.direccion;
+        if (cleanedDir && cleanedDir.length >= 3) p.ubicacion = cleanedDir.slice(0, 160);
+    }
+    if (geo.coordenadasResueltas && window.esCoordenadaValidaAdmin(geo.lat, geo.lng)) {
+        p.lat = geo.lat;
+        p.lng = geo.lng;
+        p.coordenadasResueltas = true;
+        p.fuenteCoordenadas = geo.fuenteCoordenadas || '';
+    } else {
+        p.lat = Number(p.lat) || 0;
+        p.lng = Number(p.lng) || 0;
+        p.coordenadasResueltas = window.esCoordenadaValidaAdmin(p.lat, p.lng);
+    }
+    return p;
+};
+
 window.calcularConsejoTarifaParadasWA = function(paradas = [], iaSuggestion = null) {
     const refs = window.getTarifasMotorizadosRef ? window.getTarifasMotorizadosRef() : {
         tarifaBaseLocal: 6.00,
@@ -26075,11 +26928,14 @@ window.calcularConsejoTarifaParadasWA = function(paradas = [], iaSuggestion = nu
     const lista = Array.isArray(paradas) ? paradas : [];
     const retiros = window.contarRetirosCobrablesParadas(lista);
     const entregas = lista.length - retiros;
+    const distancia = window.calcularDistanciaRutaKm(lista);
+
     if (retiros < 2) {
         return {
             show: false,
             retiros,
             entregas,
+            distancia,
             escenarioCercano: refs.tarifaBaseLocal,
             escenarioDistante: refs.tarifaBaseLocal,
             mensaje: ''
@@ -26100,6 +26956,7 @@ window.calcularConsejoTarifaParadasWA = function(paradas = [], iaSuggestion = nu
         show: true,
         retiros,
         entregas,
+        distancia,
         escenarioCercano: minRef,
         escenarioDistante: maxRef,
         detalleIA,
@@ -26148,22 +27005,47 @@ window.actualizarConsejoTarifaPegarWA = function(iaSuggestion = null) {
     if (!banner) return;
     const moneda = document.getElementById('pwa-ruta-moneda')?.value === 'EUR' ? 'EUR' : 'USD';
     const lista = window._paradasWABorrador || [];
-    if (moneda !== 'USD' || lista.length === 0) {
+    if (lista.length === 0) {
         banner.style.display = 'none';
         banner.innerHTML = '';
         return;
     }
     const calc = window.calcularConsejoTarifaParadasWA(lista, iaSuggestion);
+    const distLabel = calc.distancia?.label || '';
+    const esc = (v) => SecuritySanitizer.escapeHtml(String(v ?? ''));
+
     if (!calc.show) {
-        banner.style.display = 'none';
-        banner.innerHTML = '';
+        if (distLabel) {
+            banner.innerHTML = `<div>📏 <strong>${esc(distLabel)}</strong></div>`;
+            banner.style.display = 'block';
+        } else {
+            banner.style.display = 'none';
+            banner.innerHTML = '';
+        }
         return;
     }
+
+    if (moneda !== 'USD') {
+        if (distLabel) {
+            banner.innerHTML = `<div>📏 <strong>${esc(distLabel)}</strong></div>`;
+            banner.style.display = 'block';
+        } else {
+            banner.style.display = 'none';
+            banner.innerHTML = '';
+        }
+        return;
+    }
+
     const c1 = calc.escenarioCercano;
     const c2 = calc.escenarioDistante;
-    const esc = (v) => SecuritySanitizer.escapeHtml(String(v ?? ''));
+    const distKmRef = calc.distancia?.distanciaRetirosKm || 0;
+    const distSugLabel = calc.distancia?.retirosResueltos >= 2
+        ? `📏 ${esc(distLabel)} (${distKmRef <= 3.5 ? 'paradas cercanas' : 'zonas separadas'})`
+        : (distLabel ? `📏 ${esc(distLabel)}` : '');
+
     banner.innerHTML = `
         <div><strong>🤖 Consejo IA:</strong> ${esc(calc.mensaje)}</div>
+        ${distSugLabel ? `<div style="font-size:11px; color:#0369a1; font-weight:700; margin-top:3px;">${distSugLabel}</div>` : ''}
         ${calc.detalleIA ? `<div style="font-size:11px; color:#92400e; margin-top:3px;">${esc(calc.detalleIA)}</div>` : ''}
         <div class="despacho-consejo-acciones">
             <button type="button" class="despacho-consejo-chip despacho-consejo-chip-primary" onclick="window.aplicarSugerenciaTarifaPegarWA(${c1})">Aplicar $${c1.toFixed(2)}</button>
@@ -26219,6 +27101,20 @@ window.normalizarObjetoParadaWA = function(p = {}, idx = 0, opts = {}) {
         pagoDetalle = '';
     }
 
+    let lat = Number(p.lat) || 0;
+    let lng = Number(p.lng) || 0;
+    let urlFinalMaps = String(p.urlFinalMaps || '').trim();
+    if (!window.esCoordenadaValidaAdmin(lat, lng) && linkMaps) {
+        const directSync = window.extraerCoordenadasDirectasUrlMaps(linkMaps);
+        if (directSync.coordenadasResueltas) {
+            lat = directSync.lat;
+            lng = directSync.lng;
+            if (!urlFinalMaps) urlFinalMaps = directSync.urlFinal;
+            if (!ubicacion && directSync.direccion) ubicacion = directSync.direccion;
+        }
+    }
+    const coordenadasResueltas = window.esCoordenadaValidaAdmin(lat, lng);
+
     const direccionPrivada = SecuritySanitizer.cleanNote([descripcion, ubicacion, linkMaps].filter(Boolean).join(' • '), 340);
 
     return {
@@ -26228,6 +27124,7 @@ window.normalizarObjetoParadaWA = function(p = {}, idx = 0, opts = {}) {
         descripcion,
         ubicacion,
         linkMaps,
+        ...(urlFinalMaps ? { urlFinalMaps } : {}),
         telefono,
         pagoEstado,
         pagoDetalle,
@@ -26237,8 +27134,9 @@ window.normalizarObjetoParadaWA = function(p = {}, idx = 0, opts = {}) {
         ...(p.completadaFecha ? { completadaFecha: p.completadaFecha } : {}),
         ...(p.comprobanteUrl ? { comprobanteUrl: p.comprobanteUrl } : {}),
         ...(p.subChofer ? { subChofer: p.subChofer } : {}),
-        ...(p.lat ? { lat: p.lat } : {}),
-        ...(p.lng ? { lng: p.lng } : {})
+        lat,
+        lng,
+        coordenadasResueltas
     };
 };
 
@@ -26664,6 +27562,16 @@ Responde ÚNICAMENTE con un JSON válido siguiendo exactamente esta estructura:
         lista = window.parsearParadasWALocal(texto, normOpts);
     }
 
+    if (lista.length > 0 && window.resolverCoordenadasParadaObj) {
+        if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fas fa-map-marker-alt fa-spin"></i> Geolocalizando paradas...'; }
+        try {
+            await Promise.all(lista.map(p => window.resolverCoordenadasParadaObj(p)));
+        } catch (errGeo) {
+            console.warn('[Pegar Ruta WA] Aviso geolocalizando paradas:', errGeo);
+        }
+        if (btn) { btn.disabled = false; btn.innerHTML = oldHtml; }
+    }
+
     window._paradasWABorrador = lista;
     window._pwaUltimoConsejoIA = parsed ? {
         tarifaSugeridaMin: parseFloat(parsed.tarifaSugeridaMin) || 0,
@@ -26700,6 +27608,10 @@ window.renderizarParadasWAEditables = function() {
         const tieneUrlMaps = /^https?:\/\//i.test(String(p.linkMaps || ''));
         const tieneAmbosUbicYMaps = Boolean(p.linkMaps && p.ubicacion);
         const pagoEst = p.pagoEstado || 'no_especificado';
+        const coordsOk = window.esCoordenadaValidaAdmin ? window.esCoordenadaValidaAdmin(p.lat, p.lng) : (Number(p.lat) && Number(p.lng) && Number(p.lat) !== 0);
+        const badgeGpsHtml = coordsOk
+            ? `<span style="font-size:10px; font-weight:800; background:#dcfce7; color:#166534; border:1px solid #86efac; padding:2px 6px; border-radius:999px;" title="Lat ${Number(p.lat).toFixed(5)}, Lng ${Number(p.lng).toFixed(5)}">📍 Pin listo</span>`
+            : `<span style="font-size:10px; font-weight:700; background:#fffbeb; color:#b45309; border:1px solid #fcd34d; padding:2px 6px; border-radius:999px;" title="Se intentará resolver al guardar o podrás fijar pin en mapa">⚠️ Pin pendiente</span>`;
 
         return `
         <div class="pwa-parada-edit-card">
@@ -26710,6 +27622,7 @@ window.renderizarParadasWAEditables = function() {
                         <option value="retiro" ${p.tipo === 'retiro' ? 'selected' : ''}>🔵 Retiro</option>
                         <option value="entrega" ${p.tipo === 'entrega' ? 'selected' : ''}>🟢 Entrega Final</option>
                     </select>
+                    ${badgeGpsHtml}
                 </div>
                 <div class="pwa-parada-edit-actions">
                     <button type="button" onclick="window.moverParadaWA(${idx}, -1)" style="background:#f1f5f9; border:1px solid #cbd5e1; color:#334155;" title="Subir parada">↑</button>
@@ -26779,6 +27692,7 @@ window.actualizarCampoParadaWA = function(idx, field, val) {
 window.actualizarUbicacionOMapsParadaWA = function(idx, val, skipRender = false) {
     const p = window._paradasWABorrador[idx];
     if (!p) return;
+    const prevLink = String(p.linkMaps || '').trim();
     const raw = String(val || '').trim();
     const ext = window.extraerLinkMapsWA(raw);
     if (ext.linkMaps) {
@@ -26787,6 +27701,20 @@ window.actualizarUbicacionOMapsParadaWA = function(idx, val, skipRender = false)
     } else {
         p.linkMaps = '';
         p.ubicacion = window.limpiarUrlDeTextoParada ? window.limpiarUrlDeTextoParada(raw) : raw;
+    }
+    if (p.linkMaps !== prevLink) {
+        const direct = window.extraerCoordenadasDirectasUrlMaps ? window.extraerCoordenadasDirectasUrlMaps(p.linkMaps) : null;
+        if (direct && direct.coordenadasResueltas) {
+            p.lat = direct.lat;
+            p.lng = direct.lng;
+            p.coordenadasResueltas = true;
+            p.urlFinalMaps = direct.urlFinal || p.linkMaps;
+        } else {
+            p.lat = 0;
+            p.lng = 0;
+            p.coordenadasResueltas = false;
+            p.urlFinalMaps = '';
+        }
     }
     if (!skipRender) window.renderizarParadasWAEditables();
 };
@@ -26837,6 +27765,9 @@ window.agregarParadaManualWA = function() {
         telefono: '',
         pagoEstado: 'no_especificado',
         pagoDetalle: '',
+        lat: 0,
+        lng: 0,
+        coordenadasResueltas: false,
         completada: false
     }, idx, { clienteNombre: clienteSel }));
     window.renderizarParadasWAEditables();
@@ -26875,9 +27806,16 @@ window.guardarRutaMultiParadaDesdeWA = async function() {
 
     const btn = document.getElementById('btn-guardar-ruta-wa');
     const oldHtml = btn ? btn.innerHTML : '';
-    if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Creando ruta...'; }
+    if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Geolocalizando y creando...'; }
 
     try {
+        if (window.resolverCoordenadasParadaObj) {
+            await Promise.all(paradasRaw.map(p => {
+                const ok = window.esCoordenadaValidaAdmin ? window.esCoordenadaValidaAdmin(p.lat, p.lng) : (Number(p.lat) && Number(p.lng));
+                return ok ? Promise.resolve(p) : window.resolverCoordenadasParadaObj(p);
+            }));
+        }
+
         const rutaIdMaster = `DSP-${String(Date.now()).slice(-5)}`;
         const nowMs = Date.now();
         const ahoraDate = new Date();
@@ -26895,10 +27833,17 @@ window.guardarRutaMultiParadaDesdeWA = async function() {
         const paradasNorm = paradasRaw.map((p, i) => {
             const normP = window.normalizarObjetoParadaWA(p, i, normOpts);
             const rawTipo = normP.tipo === 'entrega' ? 'Entrega' : 'Retiro';
-            const linkRef = normP.linkMaps || '';
-            const mLatLng = linkRef.match(/[?@&](?:q=)?(-?\d+\.\d+),\s*(-?\d+\.\d+)/i);
-            const lat = mLatLng ? parseFloat(mLatLng[1]) : 0;
-            const lng = mLatLng ? parseFloat(mLatLng[2]) : 0;
+            const directUrl = window.extraerCoordenadasDirectasUrlMaps ? window.extraerCoordenadasDirectasUrlMaps(normP.linkMaps || '') : null;
+            const lat = (window.esCoordenadaValidaAdmin && window.esCoordenadaValidaAdmin(normP.lat, normP.lng))
+                ? Number(normP.lat)
+                : ((directUrl && directUrl.coordenadasResueltas) ? directUrl.lat : 0);
+            const lng = (window.esCoordenadaValidaAdmin && window.esCoordenadaValidaAdmin(normP.lat, normP.lng))
+                ? Number(normP.lng)
+                : ((directUrl && directUrl.coordenadasResueltas) ? directUrl.lng : 0);
+            const coordenadasResueltas = window.esCoordenadaValidaAdmin
+                ? window.esCoordenadaValidaAdmin(lat, lng)
+                : (lat !== 0 && lng !== 0);
+
             const descLimpia = window.limpiarUrlDeTextoParada ? window.limpiarUrlDeTextoParada(normP.descripcion) : normP.descripcion;
             const ubicLimpia = window.limpiarUrlDeTextoParada ? window.limpiarUrlDeTextoParada(normP.ubicacion) : normP.ubicacion;
             const notaCompacta = descLimpia || ubicLimpia || (rawTipo === 'Entrega' ? window.tituloEntregaLimpioWA(clienteTitulo) : `Retiro #${i + 1}`);
@@ -26913,6 +27858,7 @@ window.guardarRutaMultiParadaDesdeWA = async function() {
                 descripcion: notaCompacta,
                 ubicacion: ubicLimpia,
                 linkMaps: normP.linkMaps,
+                urlFinalMaps: normP.urlFinalMaps || (directUrl && directUrl.urlFinal) || '',
                 telefono: normP.telefono,
                 pagoEstado: normP.pagoEstado,
                 pagoDetalle: normP.pagoDetalle,
@@ -26925,6 +27871,7 @@ window.guardarRutaMultiParadaDesdeWA = async function() {
                 pagoDinero: i === 0 ? tarifaFinal : 0,
                 lat,
                 lng,
+                coordenadasResueltas,
                 completada: false,
                 estado: 'En Ruta'
             };
@@ -26968,6 +27915,7 @@ window.guardarRutaMultiParadaDesdeWA = async function() {
                 descripcion: p.descripcion,
                 ubicacion: p.ubicacion,
                 linkMaps: p.linkMaps,
+                urlFinalMaps: p.urlFinalMaps || '',
                 telefono: p.telefono,
                 pagoEstado: p.pagoEstado,
                 pagoDetalle: p.pagoDetalle,
@@ -26976,6 +27924,7 @@ window.guardarRutaMultiParadaDesdeWA = async function() {
                 rawConfianza: 'Conocido',
                 lat: p.lat,
                 lng: p.lng,
+                coordenadasResueltas: p.coordenadasResueltas,
                 completada: false,
                 fecha: fechaHoy,
                 fechaSalida: fechaHoy,
@@ -27024,22 +27973,27 @@ window.guardarRutaMultiParadaDesdeWA = async function() {
             if (window.pedidosDBLocal && window.pedidosDBLocal[pedidoId]) {
                 Object.assign(window.pedidosDBLocal[pedidoId], updPed);
             }
-            // Envía únicamente etapa genérica y % a tracking_publico (sin Maps, teléfonos ni pago interno)
+            // Envía únicamente etapa genérica y % a tracking_publico (sin Maps, coordenadas, teléfonos ni pago interno)
             await window.sincronizarProgresoRutaTrackingPublico(pedidoId, paradasNorm, { rutaId: rutaIdMaster });
         }
 
         document.getElementById('modal-pegar-ruta-wa').style.display = 'none';
+        window._rutaEnfocadaMapaAdmin = rutaIdMaster;
         await window.cargarPuntosRuta();
+        if (window.enfocarRutaEnMapa) {
+            window.enfocarRutaEnMapa(rutaIdMaster, { focusScroll: false });
+        }
         if (typeof window.cargarPedidos === 'function') {
             window._pedidosTodosCache = null;
             if (document.getElementById('pedidos-mes-filtro')) document.getElementById('pedidos-mes-filtro').innerHTML = '';
             await window.cargarPedidos();
         }
         if (typeof Swal !== 'undefined') {
+            const pinesListos = paradasNorm.filter(x => x.coordenadasResueltas).length;
             Swal.fire({
                 icon: 'success',
                 title: paradasNorm.length === 1 ? '📋 Despacho en Ruta Creado' : '📋 Ruta Multi-Parada Creada',
-                text: `${paradasNorm.length} parada${paradasNorm.length === 1 ? '' : 's'} asignada${paradasNorm.length === 1 ? '' : 's'} a ${chofer} (${monedaTarifa === 'EUR' ? '€' : '$'}${tarifaFinal.toFixed(2)}).`,
+                text: `${paradasNorm.length} parada${paradasNorm.length === 1 ? '' : 's'} asignada${paradasNorm.length === 1 ? '' : 's'} a ${chofer} (${monedaTarifa === 'EUR' ? '€' : '$'}${tarifaFinal.toFixed(2)}) • ${pinesListos}/${paradasNorm.length} pin${pinesListos === 1 ? '' : 'es'} en mapa.`,
                 confirmButtonColor: '#385723'
             });
         }

@@ -330,3 +330,127 @@ exports.botCobranzaDiario = functionsV1.pubsub.schedule("0 8 * * *")
     }
     return null;
   });
+
+// ============================================================================
+// 🗺️ HTTP V2: EXPANDIR ENLACES CORTOS DE GOOGLE MAPS (maps.app.goo.gl -> lat/lng)
+// ============================================================================
+const { onRequest } = require("firebase-functions/v2/https");
+
+function isAllowedMapsHostCF(hostname = "") {
+  const h = String(hostname || "").toLowerCase().replace(/^www\./, "");
+  if (!h || /^(localhost|127\.|10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|169\.254\.|0\.|\[?::1\]?|fc00:|fe80:)/i.test(h)) {
+    return false;
+  }
+  return (
+    h === "maps.app.goo.gl" ||
+    h === "goo.gl" ||
+    h === "g.co" ||
+    h === "maps.google.com" ||
+    h === "share.google" ||
+    /^(?:[a-z0-9-]+\.)?google\.[a-z.]{2,6}$/i.test(h)
+  );
+}
+
+function parseCoordsMapsCF(raw = "") {
+  const txt = String(raw || "");
+  const res = [
+    /!3d(-?\d{1,2}\.\d+)!4d(-?\d{1,3}\.\d+)/i,
+    /[?&](?:q|ll|destination|origin|center|sll)=(-?\d{1,2}\.\d+)(?:%2C|,|\+|%20|\s)+(-?\d{1,3}\.\d+)/i,
+    /@(-?\d{1,2}\.\d+),(-?\d{1,3}\.\d+)/i,
+    /\/maps\/(?:search|place|dir)\/[^?#]*?(-?\d{1,2}\.\d+),(-?\d{1,3}\.\d+)/i,
+    /staticmap\?[^"']*?center=(-?\d{1,2}\.\d+)(?:%2C|,)(-?\d{1,3}\.\d+)/i,
+    /\[null,null,(-?\d{1,2}\.\d{4,}),(-?\d{1,3}\.\d{4,})\]/
+  ];
+  for (const r of res) {
+    const m = txt.match(r);
+    if (m) {
+      const lat = parseFloat(m[1]);
+      const lng = parseFloat(m[2]);
+      if (Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180 && (Math.abs(lat) > 0.0001 || Math.abs(lng) > 0.0001)) {
+        return { lat, lng };
+      }
+    }
+  }
+  return null;
+}
+
+exports.expandMaps = onRequest({ region: "us-central1", cors: true, timeoutSeconds: 15 }, async (req, res) => {
+  if (req.method !== "GET") {
+    res.status(405).json({ ok: false, error: "Method not allowed" });
+    return;
+  }
+  const rawUrl = String(req.query?.url || "").trim();
+  if (!rawUrl) {
+    res.status(400).json({ ok: false, error: "Falta parámetro url" });
+    return;
+  }
+
+  let currentUrl = rawUrl;
+  try {
+    const u0 = new URL(currentUrl);
+    if (!["http:", "https:"].includes(u0.protocol) || !isAllowedMapsHostCF(u0.hostname)) {
+      res.status(400).json({ ok: false, error: "Solo se permiten enlaces de Google Maps" });
+      return;
+    }
+  } catch (_) {
+    res.status(400).json({ ok: false, error: "URL inválida" });
+    return;
+  }
+
+  try {
+    let direccion = "";
+    for (let hop = 0; hop < 8; hop++) {
+      const uHop = new URL(currentUrl);
+      if (!isAllowedMapsHostCF(uHop.hostname)) break;
+
+      const coordsNow = parseCoordsMapsCF(currentUrl);
+      const mPlace = currentUrl.match(/\/maps\/place\/([^/@?#]+)/i);
+      if (mPlace && mPlace[1] && !direccion) {
+        try { direccion = decodeURIComponent(mPlace[1].replace(/\+/g, " ")).trim(); } catch (_) {}
+      }
+      if (coordsNow) {
+        res.set("Cache-Control", "public, max-age=3600");
+        res.status(200).json({ ok: true, lat: coordsNow.lat, lng: coordsNow.lng, urlFinal: currentUrl, direccion, coordenadasResueltas: true });
+        return;
+      }
+
+      const rFetch = await fetch(currentUrl, {
+        method: "GET",
+        redirect: "manual",
+        headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36", "Accept-Language": "es-VE,es;q=0.9" },
+        signal: AbortSignal.timeout(7000)
+      });
+
+      if (rFetch.status >= 300 && rFetch.status < 400) {
+        const loc = rFetch.headers.get("location");
+        if (rFetch.body?.cancel) rFetch.body.cancel().catch(() => {});
+        if (!loc) break;
+        currentUrl = new URL(loc, currentUrl).toString();
+        try {
+          const uc = new URL(currentUrl);
+          if (/consent\.google\./i.test(uc.hostname) && uc.searchParams.get("continue")) {
+            currentUrl = uc.searchParams.get("continue");
+          }
+        } catch (_) {}
+        continue;
+      }
+
+      const html = (await rFetch.text().catch(() => "")).slice(0, 180000);
+      const coordsHtml = parseCoordsMapsCF(html);
+      if (!direccion) {
+        const og = html.match(/<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)["']/i);
+        if (og && og[1]) direccion = og[1].replace(/\s*[·\-–|]\s*Google Maps\s*$/i, "").trim();
+      }
+      if (coordsHtml) {
+        res.set("Cache-Control", "public, max-age=3600");
+        res.status(200).json({ ok: true, lat: coordsHtml.lat, lng: coordsHtml.lng, urlFinal: currentUrl, direccion, coordenadasResueltas: true });
+        return;
+      }
+      break;
+    }
+    res.status(200).json({ ok: true, lat: null, lng: null, urlFinal: currentUrl, direccion, coordenadasResueltas: false });
+  } catch (err) {
+    console.warn("expandMaps CF error:", err?.message || err);
+    res.status(200).json({ ok: false, lat: null, lng: null, urlFinal: currentUrl, direccion: "", coordenadasResueltas: false });
+  }
+});
