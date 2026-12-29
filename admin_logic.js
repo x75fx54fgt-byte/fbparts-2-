@@ -3,6 +3,7 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
         import { getFirestore, collection, getDocs, getDoc, setDoc, addDoc, doc, updateDoc, deleteDoc, query, where, arrayUnion, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
         import { getStorage, ref as storageRef, uploadBytes, getDownloadURL } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-storage.js";
         import { getMessaging, getToken, onMessage, isSupported } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-messaging.js";
+        import { initContabilidadModule } from "./contabilidad_fiscal.js?v=20261229_v26";
 
         // 🤫 Silenciar banner promocional de Puter.js en consola
         if (typeof puter !== 'undefined') puter.quiet = true;
@@ -168,6 +169,15 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
         window.currentAdminDocId = null;
         window._pedidoOrigenFacturacionId = null;
         window._filtroSoloSinFacturar = false; 
+
+        // 📊 Inicializar Módulo Contabilidad y Tributos (Inversiones F&B Parts, C.A.)
+        initContabilidadModule({
+            db,
+            auth,
+            storage,
+            SecuritySanitizer,
+            firestore: { collection, getDocs, getDoc, setDoc, addDoc, doc, updateDoc, deleteDoc, serverTimestamp }
+        });
 
         // ==========================================
         // 📱 MÓDULO RESILIENTE iOS PWA & SAFARI WEBKIT
@@ -1745,6 +1755,7 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
             if(id === 'rutas') { setTimeout(() => { window.iniciarMapaAdmin(); if (window.cargarMotorizadosYTarifario) window.cargarMotorizadosYTarifario(); window.cargarPuntosRuta(); window.cargarSelectorPedidosRuta(); }, 200); }
             if(id === 'brochure') { window.abrirModalBrochure(); }
             if(id === 'web-destacados') { window.cargarWebBanners(); window.cargarWebDestacados(); }
+            if(id === 'contabilidad' && typeof window.cargarModuloContabilidad === 'function') { window.cargarModuloContabilidad(); }
         };
 
         // ==========================================
@@ -6014,9 +6025,26 @@ REGLAS CRÍTICAS:
         // ==========================================
         // BASE DE CLIENTES (EDICIÓN Y CARGA MASIVA)
         // ==========================================
+        window.alCambiarCamposRetencionCliente = function() {
+            const selTipo = document.getElementById('db-cliente-ret-iva-tipo');
+            const customWrap = document.getElementById('db-cliente-ret-iva-custom-wrap');
+            if (selTipo && customWrap) {
+                customWrap.style.display = selTipo.value === 'custom' ? 'block' : 'none';
+            }
+        };
+
         window.cancelarEdicionCliente = function() {
             document.getElementById('form-cliente-db').reset();
             document.getElementById('db-cliente-id').value = '';
+            const chkRet = document.getElementById('db-cliente-agente-retencion');
+            const selTipo = document.getElementById('db-cliente-ret-iva-tipo');
+            const inpCustom = document.getElementById('db-cliente-ret-iva-custom');
+            const inpIslr = document.getElementById('db-cliente-ret-islr');
+            if (chkRet) chkRet.checked = false;
+            if (selTipo) selTipo.value = '0';
+            if (inpCustom) inpCustom.value = '';
+            if (inpIslr) inpIslr.value = '0';
+            window.alCambiarCamposRetencionCliente();
             document.getElementById('btn-guardar-cliente').textContent = "Guardar en Base de Datos";
             document.getElementById('btn-cancelar-edicion-cli').style.display = 'none';
             document.getElementById('titulo-form-cliente').innerHTML = '<i class="fas fa-user-plus"></i> Registrar Nuevo Cliente';
@@ -6030,6 +6058,24 @@ REGLAS CRÍTICAS:
             document.getElementById('db-cliente-rif').value = cli.rif || '';
             document.getElementById('db-cliente-dir').value = cli.direccion || '';
             document.getElementById('db-cliente-tel').value = cli.telefono || '';
+
+            const chkRet = document.getElementById('db-cliente-agente-retencion');
+            const selTipo = document.getElementById('db-cliente-ret-iva-tipo');
+            const inpCustom = document.getElementById('db-cliente-ret-iva-custom');
+            const inpIslr = document.getElementById('db-cliente-ret-islr');
+            if (chkRet) chkRet.checked = !!cli.esAgenteRetencion;
+            const pctIva = parseFloat(cli.porcentajeRetencionIva) || 0;
+            if (selTipo) {
+                if (cli.porcentajeRetencionIvaTipo === 'custom' || (pctIva > 0 && pctIva !== 75 && pctIva !== 100)) {
+                    selTipo.value = 'custom';
+                    if (inpCustom) inpCustom.value = String(pctIva);
+                } else {
+                    selTipo.value = (pctIva === 75 || pctIva === 100) ? String(pctIva) : '0';
+                    if (inpCustom) inpCustom.value = '';
+                }
+            }
+            if (inpIslr) inpIslr.value = String(parseFloat(cli.porcentajeRetencionIslr) || 0);
+            window.alCambiarCamposRetencionCliente();
             
             document.getElementById('btn-guardar-cliente').textContent = "Actualizar Cliente";
             document.getElementById('btn-cancelar-edicion-cli').style.display = 'block';
@@ -6044,11 +6090,21 @@ REGLAS CRÍTICAS:
             btn.innerHTML = "Guardando..."; btn.disabled = true;
 
             const docId = document.getElementById('db-cliente-id').value;
+            const esAgenteRetencion = !!document.getElementById('db-cliente-agente-retencion')?.checked;
+            const selTipoVal = document.getElementById('db-cliente-ret-iva-tipo')?.value || '0';
+            const customVal = parseFloat(document.getElementById('db-cliente-ret-iva-custom')?.value || '0') || 0;
+            const pctIvaCalc = selTipoVal === 'custom' ? Math.min(100, Math.max(0, customVal)) : (parseFloat(selTipoVal) || 0);
+            const pctIslrCalc = Math.min(100, Math.max(0, parseFloat(document.getElementById('db-cliente-ret-islr')?.value || '0') || 0));
+
             const dataCliente = {
                 nombre: SecuritySanitizer.cleanText(document.getElementById('db-cliente-nombre').value, 120),
                 rif: SecuritySanitizer.cleanText(document.getElementById('db-cliente-rif').value, 30),
                 direccion: SecuritySanitizer.cleanAddress(document.getElementById('db-cliente-dir').value, 300),
-                telefono: SecuritySanitizer.cleanPhone(document.getElementById('db-cliente-tel').value)
+                telefono: SecuritySanitizer.cleanPhone(document.getElementById('db-cliente-tel').value),
+                esAgenteRetencion,
+                porcentajeRetencionIvaTipo: selTipoVal,
+                porcentajeRetencionIva: esAgenteRetencion ? pctIvaCalc : 0,
+                porcentajeRetencionIslr: esAgenteRetencion ? pctIslrCalc : 0
             };
 
             try {
@@ -6138,12 +6194,17 @@ REGLAS CRÍTICAS:
                     if(selectPedido) selectPedido.innerHTML += `<option value="${docId}">${cli.nombre} - ${cli.rif}</option>`;
 
                     if(tbody) {
+                        const pctIvaCli = parseFloat(cli.porcentajeRetencionIva) || 0;
+                        const pctIslrCli = parseFloat(cli.porcentajeRetencionIslr) || 0;
+                        const badgeRetHtml = cli.esAgenteRetencion
+                            ? `<div style="margin-top:4px;"><span style="background:#dcfce7; color:#166534; border:1px solid #86efac; padding:2px 6px; border-radius:4px; font-size:10.5px; font-weight:700;">🏛️ Agente Ret. SPE${pctIvaCli > 0 ? ` • IVA ${pctIvaCli}%` : ''}${pctIslrCli > 0 ? ` • ISLR ${pctIslrCli}%` : ''}</span></div>`
+                            : '';
                         tbody.innerHTML += `
                             <tr>
-                                <td><strong>${cli.nombre}</strong></td>
-                                <td>${cli.rif}</td>
-                                <td>${cli.direccion}</td>
-                                <td>${cli.telefono}</td>
+                                <td><strong>${SecuritySanitizer.escapeHtml(cli.nombre)}</strong>${badgeRetHtml}</td>
+                                <td>${SecuritySanitizer.escapeHtml(cli.rif)}</td>
+                                <td>${SecuritySanitizer.escapeHtml(cli.direccion)}</td>
+                                <td>${SecuritySanitizer.escapeHtml(cli.telefono)}</td>
                                 <td style="display: flex; gap: 5px; justify-content: center; align-items: center; min-width: 90px;">
                                     <button type="button" onclick="editarClienteDB('${docId}')" style="background:#1d6fa5; color:white; border:none; padding:6px 10px; border-radius:4px; cursor:pointer;" title="Editar Datos"><i class="fas fa-edit"></i></button>
                                     <button type="button" onclick="eliminarClienteDB('${docId}')" style="background:#d9534f; color:white; border:none; padding:6px 10px; border-radius:4px; cursor:pointer;" title="Eliminar Cliente"><i class="fas fa-trash"></i></button>
@@ -10757,22 +10818,25 @@ REGLAS CRÍTICAS:
         };
 
         // 5. Navegar desde una alerta hacia el módulo correspondiente
-        window.navegarDesdeAlerta = function(seccionId) {
+        window.navegarDesdeAlerta = function(seccionId, subtabContabilidad) {
             window.toggleNotificaciones(false);
             if (typeof window.mostrarPestana === 'function') {
                 window.mostrarPestana(seccionId);
             }
+            if (seccionId === 'contabilidad' && subtabContabilidad && typeof window.cambiarSubtabContabilidad === 'function') {
+                setTimeout(() => window.cambiarSubtabContabilidad(subtabContabilidad), 80);
+            }
         };
 
-        // 6. Filtrar alertas por pestaña (todas, cobros, guias, stock)
+        // 6. Filtrar alertas por pestaña (todas, cobros, guias, stock, tributos)
         window.filtrarAlertasCentro = function(categoria) {
             window._filtroAlertaActivo = categoria || 'todas';
             document.querySelectorAll('.alerta-tab-btn').forEach(btn => {
                 const f = btn.getAttribute('data-filter');
                 if (f === window._filtroAlertaActivo) {
-                    btn.className = 'alerta-tab-btn flex-1 py-1.5 px-2 rounded-lg font-bold text-center transition bg-white text-[#385723] shadow-sm border border-gray-200';
+                    btn.className = 'alerta-tab-btn flex-1 py-1.5 px-1.5 rounded-lg font-bold text-center transition bg-white text-[#385723] shadow-sm border border-gray-200 whitespace-nowrap';
                 } else {
-                    btn.className = 'alerta-tab-btn flex-1 py-1.5 px-2 rounded-lg font-medium text-center text-gray-600 hover:text-gray-900 transition';
+                    btn.className = 'alerta-tab-btn flex-1 py-1.5 px-1.5 rounded-lg font-medium text-center text-gray-600 hover:text-gray-900 transition whitespace-nowrap';
                 }
             });
             window.renderizarListaAlertas();
@@ -10792,6 +10856,7 @@ REGLAS CRÍTICAS:
                 if (filtro === 'cobros') mensajeVacio = 'No hay cobros vencidos ni cuentas pendientes';
                 if (filtro === 'guias') mensajeVacio = 'No hay envíos en tránsito ni novedades';
                 if (filtro === 'stock') mensajeVacio = 'Inventario en niveles óptimos (sin stock crítico)';
+                if (filtro === 'tributos') mensajeVacio = 'Sin vencimientos fiscales próximos ni alertas de Gaceta';
 
                 lista.innerHTML = `
                     <li class="p-6 text-center text-gray-400 text-xs">
@@ -10802,7 +10867,7 @@ REGLAS CRÍTICAS:
             }
 
             lista.innerHTML = filtradas.map(a => `
-                <li onclick="window.navegarDesdeAlerta('${a.seccion}')" class="p-3 ${a.bgHover || 'hover:bg-gray-50'} transition-colors cursor-pointer flex items-center justify-between gap-3 group">
+                <li onclick="window.navegarDesdeAlerta('${a.seccion}', '${a.subtabContabilidad || ''}')" class="p-3 ${a.bgHover || 'hover:bg-gray-50'} transition-colors cursor-pointer flex items-center justify-between gap-3 group">
                     <div class="flex items-center gap-2.5 min-w-0">
                         <div class="w-8 h-8 rounded-full ${a.iconBg || 'bg-gray-100'} flex items-center justify-center flex-shrink-0">
                             <i class="fas ${a.icon} ${a.iconColor} text-sm"></i>
@@ -11029,17 +11094,33 @@ REGLAS CRÍTICAS:
                 console.warn('⚠️ Error recopilando alertas de stock:', e);
             }
 
+            // D) TRIBUTOS SENIAT & RADAR GACETA OFICIAL
+            let countTributos = 0;
+            try {
+                if (typeof window.obtenerAlertasTributariasCampana === 'function') {
+                    const alertasTrib = window.obtenerAlertasTributariasCampana() || [];
+                    alertasTrib.forEach(at => {
+                        alertas.push(at);
+                        countTributos++;
+                    });
+                }
+            } catch(e) {
+                console.warn('⚠️ Error recopilando alertas tributarias:', e);
+            }
+
             // Actualizar contadores
             window._alertasCentroCache = alertas;
             const elTodas = document.getElementById('count-alertas-todas');
             const elCobros = document.getElementById('count-alertas-cobros');
             const elGuias = document.getElementById('count-alertas-guias');
             const elStock = document.getElementById('count-alertas-stock');
+            const elTributos = document.getElementById('count-alertas-tributos');
 
             if (elTodas) elTodas.textContent = alertas.length;
             if (elCobros) elCobros.textContent = countCobros;
             if (elGuias) elGuias.textContent = countGuias;
             if (elStock) elStock.textContent = countStock;
+            if (elTributos) elTributos.textContent = countTributos;
 
             // Renderizar la lista
             window.renderizarListaAlertas();
@@ -11134,6 +11215,7 @@ REGLAS CRÍTICAS:
             await runSafe('cargarTasaBCV');
             await runSafe('cargarMotorizadosYTarifario');
             await runSafe('cargarPuntosRuta');
+            await runSafe('inicializarAlertasContabilidadBackground');
             runSafe('inicializarEventosComprobante');
             
             setTimeout(() => { 

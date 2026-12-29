@@ -58,6 +58,22 @@ service cloud.firestore {
     //    - Datos privados de Pago Móvil de cada motorizado (solo administradores autenticados):
     //      banco, cedula, telefono, titular, notas (strings)
     //
+    // 15. compras_fiscales:
+    //    - Libro de compras fiscales y planillas de importación / DUA (solo administradores):
+    //      fecha, rifProveedor, razonSocial, nroFactura, nroControl (opt), tipo,
+    //      totalConIvaBs, montoExentoBs, baseImponibleBs, alicuotaIva, creditoFiscalBs,
+    //      categoriaIslr (opt), retencionIvaPracticadaBs (opt), retencionIslrPracticadaBs (opt)
+    //
+    // 16. obligaciones_fiscales:
+    //    - Calendario anual de obligaciones tributarias SENIAT / Municipales (obligaciones: list, metadata)
+    //
+    // 17. alertas_gaceta:
+    //    - Bitácora IA de escaneo de Gaceta Oficial y reformas tributarias
+    //      (status: 'Pendiente de Revisión' | 'Aplicado' | 'Descartado', sources, parameters)
+    //
+    // 18. contabilidad_saldos:
+    //    - Saldos contables mensuales persistidos (excedenteCreditoAnteriorBs, notas, snapshots)
+    //
     // ===============================================================
 
     // ==========================================
@@ -93,6 +109,26 @@ service cloud.firestore {
       return !(field in data) ||
              data[field] == null ||
              (data[field] is list && data[field].size() <= maxSize);
+    }
+
+    function isValidRequiredString(data, field, minLen, maxLen) {
+      return field in data &&
+             data[field] is string &&
+             data[field].size() >= minLen &&
+             data[field].size() <= maxLen;
+    }
+
+    function isValidRequiredNonNegativeNumber(data, field, maxVal) {
+      return field in data &&
+             (data[field] is int || data[field] is float) &&
+             data[field] >= 0 &&
+             data[field] <= maxVal;
+    }
+
+    function isValidOptionalMap(data, field, maxKeys) {
+      return !(field in data) ||
+             data[field] == null ||
+             (data[field] is map && data[field].keys().size() <= maxKeys);
     }
 
     // ==========================================
@@ -158,6 +194,114 @@ service cloud.firestore {
              isValidOptionalString(data, 'titular', 0, 120) &&
              isValidOptionalString(data, 'nota', 0, 500) &&
              isValidOptionalString(data, 'notas', 0, 500);
+    }
+
+    // ==========================================
+    // VALIDADORES DE DOMINIO (CONTABILIDAD Y TRIBUTOS)
+    // ==========================================
+    function isValidCompraFiscal(data) {
+      return data.keys().size() > 0 &&
+             data.keys().size() <= 40 &&
+             isValidRequiredString(data, 'fecha', 1, 40) &&
+             isValidRequiredString(data, 'rifProveedor', 1, 40) &&
+             isValidRequiredString(data, 'razonSocial', 1, 200) &&
+             isValidRequiredString(data, 'nroFactura', 1, 60) &&
+             isValidOptionalString(data, 'nroControl', 0, 60) &&
+             'tipo' in data &&
+             data.tipo is string &&
+             data.tipo in ['Compra Nacional', 'Planilla Importación / DUA'] &&
+             isValidRequiredNonNegativeNumber(data, 'totalConIvaBs', 1000000000000) &&
+             isValidRequiredNonNegativeNumber(data, 'montoExentoBs', 1000000000000) &&
+             isValidRequiredNonNegativeNumber(data, 'baseImponibleBs', 1000000000000) &&
+             isValidRequiredNonNegativeNumber(data, 'alicuotaIva', 100) &&
+             isValidRequiredNonNegativeNumber(data, 'creditoFiscalBs', 1000000000000) &&
+             isValidOptionalString(data, 'categoriaIslr', 0, 120) &&
+             isValidOptionalNonNegativeNumber(data, 'retencionIvaPracticadaBs', 1000000000000) &&
+             isValidOptionalNonNegativeNumber(data, 'retencionIslrPracticadaBs', 1000000000000) &&
+             isValidOptionalNonNegativeNumber(data, 'tasaBcv', 1000000000) &&
+             isValidOptionalNonNegativeNumber(data, 'totalUsd', 100000000) &&
+             isValidOptionalString(data, 'periodo', 0, 30) &&
+             isValidOptionalString(data, 'comprobanteRetencionIva', 0, 80) &&
+             isValidOptionalString(data, 'comprobanteRetencionIslr', 0, 80) &&
+             isValidOptionalString(data, 'estatus', 0, 60) &&
+             isValidOptionalString(data, 'notas', 0, 1000) &&
+             isValidOptionalString(data, 'observaciones', 0, 1000) &&
+             isValidOptionalString(data, 'creadoPor', 0, 120);
+    }
+
+    function isValidObligacionFiscalAnual(data) {
+      return data.keys().size() > 0 &&
+             data.keys().size() <= 35 &&
+             isValidOptionalList(data, 'obligaciones', 500) &&
+             (!('anio' in data) || data.anio == null ||
+              ((data.anio is int || data.anio is float) && data.anio >= 2000 && data.anio <= 2100) ||
+              (data.anio is string && data.anio.size() >= 1 && data.anio.size() <= 20)) &&
+             isValidOptionalString(data, 'terminalRif', 0, 20) &&
+             isValidOptionalString(data, 'tipoContribuyente', 0, 80) &&
+             isValidOptionalString(data, 'municipio', 0, 120) &&
+             isValidOptionalString(data, 'fuente', 0, 250) &&
+             isValidOptionalString(data, 'notas', 0, 2000) &&
+             isValidOptionalString(data, 'actualizadoPor', 0, 120) &&
+             isValidOptionalBool(data, 'activo');
+    }
+
+    function isValidAlertaGaceta(data) {
+      return data.keys().size() > 0 &&
+             data.keys().size() <= 40 &&
+             (!('status' in data) || data.status == null ||
+              (data.status is string && data.status in ['Pendiente de Revisión', 'Aplicado', 'Descartado'])) &&
+             (!('sources' in data) || data.sources == null ||
+              (data.sources is list && data.sources.size() <= 100) ||
+              (data.sources is string && data.sources.size() <= 5000)) &&
+             (!('fuentes' in data) || data.fuentes == null ||
+              (data.fuentes is list && data.fuentes.size() <= 100) ||
+              (data.fuentes is string && data.fuentes.size() <= 5000)) &&
+             (!('parameters' in data) || data.parameters == null ||
+              (data.parameters is map && data.parameters.keys().size() <= 60) ||
+              (data.parameters is list && data.parameters.size() <= 60)) &&
+             (!('parametros' in data) || data.parametros == null ||
+              (data.parametros is map && data.parametros.keys().size() <= 60) ||
+              (data.parametros is list && data.parametros.size() <= 60)) &&
+             isValidOptionalString(data, 'titulo', 0, 300) &&
+             isValidOptionalString(data, 'resumen', 0, 10000) &&
+             isValidOptionalString(data, 'descripcion', 0, 10000) &&
+             isValidOptionalString(data, 'gaceta', 0, 150) &&
+             isValidOptionalString(data, 'nroGaceta', 0, 150) &&
+             isValidOptionalString(data, 'fecha', 0, 60) &&
+             isValidOptionalString(data, 'fechaGaceta', 0, 60) &&
+             isValidOptionalString(data, 'organismo', 0, 150) &&
+             isValidOptionalString(data, 'impacto', 0, 2000) &&
+             isValidOptionalString(data, 'notas', 0, 2000) &&
+             isValidOptionalString(data, 'revisadoPor', 0, 120) &&
+             isValidOptionalString(data, 'aplicadoPor', 0, 120);
+    }
+
+    function isValidContabilidadSaldo(data) {
+      return data.keys().size() > 0 &&
+             data.keys().size() <= 40 &&
+             isValidOptionalNonNegativeNumber(data, 'excedenteCreditoAnteriorBs', 1000000000000) &&
+             isValidOptionalNonNegativeNumber(data, 'excedenteCreditoSiguienteBs', 1000000000000) &&
+             isValidOptionalNonNegativeNumber(data, 'excedenteMesSiguienteBs', 1000000000000) &&
+             isValidOptionalNonNegativeNumber(data, 'debitoFiscalBs', 1000000000000) &&
+             isValidOptionalNonNegativeNumber(data, 'creditoFiscalBs', 1000000000000) &&
+             isValidOptionalNonNegativeNumber(data, 'ivaPorPagarBs', 1000000000000) &&
+             isValidOptionalNonNegativeNumber(data, 'retencionesIvaSoportadasBs', 1000000000000) &&
+             isValidOptionalNonNegativeNumber(data, 'retencionesIvaAcumuladasBs', 1000000000000) &&
+             isValidOptionalString(data, 'periodo', 0, 30) &&
+             isValidOptionalString(data, 'notas', 0, 5000) &&
+             isValidOptionalString(data, 'nota', 0, 5000) &&
+             isValidOptionalString(data, 'observaciones', 0, 5000) &&
+             isValidOptionalString(data, 'estatus', 0, 60) &&
+             isValidOptionalString(data, 'estado', 0, 60) &&
+             isValidOptionalString(data, 'fechaCierre', 0, 60) &&
+             isValidOptionalString(data, 'actualizadoPor', 0, 120) &&
+             isValidOptionalMap(data, 'snapshot', 80) &&
+             isValidOptionalMap(data, 'declaracion', 80) &&
+             isValidOptionalMap(data, 'resumenDeclaracion', 80) &&
+             isValidOptionalMap(data, 'forma30', 80) &&
+             isValidOptionalList(data, 'snapshots', 200) &&
+             isValidOptionalList(data, 'declaraciones', 200) &&
+             isValidOptionalBool(data, 'cerrado');
     }
 
     // ==========================================
@@ -352,6 +496,34 @@ service cloud.firestore {
     // Tokens de notificaciones Web Push (PWA iPhone / Admin)
     match /fcm_tokens/{tokenId} {
       allow read, write: if isAuthenticated();
+    }
+
+    // Módulo Contabilidad y Tributos: Libro de Compras Fiscales y DUA
+    match /compras_fiscales/{compraId} {
+      allow read: if isAuthenticated();
+      allow create, update: if isAuthenticated() && isValidCompraFiscal(request.resource.data);
+      allow delete: if isAuthenticated();
+    }
+
+    // Calendario anual de obligaciones fiscales SENIAT / Municipales
+    match /obligaciones_fiscales/{anioId} {
+      allow read: if isAuthenticated();
+      allow create, update: if isAuthenticated() && isValidObligacionFiscalAnual(request.resource.data);
+      allow delete: if isAuthenticated();
+    }
+
+    // Bitácora IA de Gaceta Oficial y reformas tributarias
+    match /alertas_gaceta/{alertaId} {
+      allow read: if isAuthenticated();
+      allow create, update: if isAuthenticated() && isValidAlertaGaceta(request.resource.data);
+      allow delete: if isAuthenticated();
+    }
+
+    // Saldos contables mensuales, excedentes de crédito fiscal y snapshots de declaraciones
+    match /contabilidad_saldos/{periodoId} {
+      allow read: if isAuthenticated();
+      allow create, update: if isAuthenticated() && isValidContabilidadSaldo(request.resource.data);
+      allow delete: if isAuthenticated();
     }
 
     // ==========================================

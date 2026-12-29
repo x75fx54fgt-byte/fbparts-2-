@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
     <script>
-        window.FB_PWA_VERSION = '2026.12.23-v25';
+        window.FB_PWA_VERSION = '2026.12.29-v26';
         window._pwaErroresLog = window._pwaErroresLog || [];
         window.registrarErrorPWA = function(tipo, mensaje, archivo, linea) {
             try {
@@ -114,10 +114,13 @@
         };
         var toggleNotificaciones = window.toggleNotificaciones;
 
-        window.navegarDesdeAlerta = function(seccionId) {
+        window.navegarDesdeAlerta = function(seccionId, subtabContabilidad) {
             window.toggleNotificaciones(false);
             if (typeof window.mostrarPestana === 'function') {
                 window.mostrarPestana(seccionId);
+            }
+            if (seccionId === 'contabilidad' && subtabContabilidad && typeof window.cambiarSubtabContabilidad === 'function') {
+                setTimeout(() => window.cambiarSubtabContabilidad(subtabContabilidad), 80);
             }
         };
         var navegarDesdeAlerta = window.navegarDesdeAlerta;
@@ -179,8 +182,8 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js" crossorigin="anonymous"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js" crossorigin="anonymous"></script>
 
-    <link rel="stylesheet" href="styles.css?v=20261223_v25">
-    <link rel="stylesheet" href="styles-mobile-admin.css?v=20261223_v25">
+    <link rel="stylesheet" href="styles.css?v=20261229_v26">
+    <link rel="stylesheet" href="styles-mobile-admin.css?v=20261229_v26">
 
     <style>
 
@@ -1474,6 +1477,7 @@
                 <button type="button" title="Landed Cost" class="tab-btn w-full flex items-center gap-3 px-4 py-2.5 rounded-xl text-sm font-medium" onclick="mostrarPestana('importacion', this)"><i class="fas fa-calculator text-gray-400"></i><span>Landed Cost</span></button>
                 <button type="button" title="Control de Reventas" class="tab-btn w-full flex items-center gap-3 px-4 py-2.5 rounded-xl text-sm font-medium" onclick="mostrarPestana('reventas', this)"><i class="fas fa-calculator text-gray-400"></i><span>Control de Reventas</span></button>
                 <button type="button" title="Cierre Mensual" class="tab-btn w-full flex items-center gap-3 px-4 py-2.5 rounded-xl text-sm font-medium" onclick="mostrarPestana('cierre-mensual', this)"><i class="fas fa-file-invoice-dollar text-gray-400"></i><span>Cierre Mensual</span></button>
+                <button type="button" title="📊 Contabilidad y Tributos" class="tab-btn w-full flex items-center gap-3 px-4 py-2.5 rounded-xl text-sm font-medium" onclick="mostrarPestana('contabilidad', this)"><i class="fas fa-landmark text-gray-400"></i><span>📊 Contabilidad y Tributos</span></button>
             </nav>
 
             <!-- Perfil y Controles PWA (Fijo abajo) -->
@@ -1495,7 +1499,7 @@
                     </button>
                 </div>
                 <div id="sidebar-pwa-version-box" class="text-center text-[10px] text-gray-400 font-mono">
-                    PWA v<span id="sidebar-pwa-version">2026.12.23-v25</span>
+                    PWA v<span id="sidebar-pwa-version">2026.12.29-v26</span>
                 </div>
             </div>
         </aside>
@@ -1600,18 +1604,21 @@
                             </div>
 
                             <!-- PESTAÑAS COMPACTAS -->
-                            <div class="flex border-b border-gray-200 bg-gray-50 p-1.5 gap-1 text-xs">
-                                <button type="button" class="alerta-tab-btn flex-1 py-1.5 px-2 rounded-lg font-bold text-center transition bg-white text-[#385723] shadow-sm border border-gray-200" data-filter="todas" onclick="window.filtrarAlertasCentro('todas')">
+                            <div class="flex border-b border-gray-200 bg-gray-50 p-1.5 gap-1 text-[11px] overflow-x-auto">
+                                <button type="button" class="alerta-tab-btn flex-1 py-1.5 px-1.5 rounded-lg font-bold text-center transition bg-white text-[#385723] shadow-sm border border-gray-200 whitespace-nowrap" data-filter="todas" onclick="window.filtrarAlertasCentro('todas')">
                                     Todas (<span id="count-alertas-todas">0</span>)
                                 </button>
-                                <button type="button" class="alerta-tab-btn flex-1 py-1.5 px-2 rounded-lg font-medium text-center text-gray-600 hover:text-gray-900 transition" data-filter="cobros" onclick="window.filtrarAlertasCentro('cobros')">
+                                <button type="button" class="alerta-tab-btn flex-1 py-1.5 px-1.5 rounded-lg font-medium text-center text-gray-600 hover:text-gray-900 transition whitespace-nowrap" data-filter="cobros" onclick="window.filtrarAlertasCentro('cobros')">
                                     Cobros (<span id="count-alertas-cobros">0</span>)
                                 </button>
-                                <button type="button" class="alerta-tab-btn flex-1 py-1.5 px-2 rounded-lg font-medium text-center text-gray-600 hover:text-gray-900 transition" data-filter="guias" onclick="window.filtrarAlertasCentro('guias')">
+                                <button type="button" class="alerta-tab-btn flex-1 py-1.5 px-1.5 rounded-lg font-medium text-center text-gray-600 hover:text-gray-900 transition whitespace-nowrap" data-filter="guias" onclick="window.filtrarAlertasCentro('guias')">
                                     Envíos (<span id="count-alertas-guias">0</span>)
                                 </button>
-                                <button type="button" class="alerta-tab-btn flex-1 py-1.5 px-2 rounded-lg font-medium text-center text-gray-600 hover:text-gray-900 transition" data-filter="stock" onclick="window.filtrarAlertasCentro('stock')">
+                                <button type="button" class="alerta-tab-btn flex-1 py-1.5 px-1.5 rounded-lg font-medium text-center text-gray-600 hover:text-gray-900 transition whitespace-nowrap" data-filter="stock" onclick="window.filtrarAlertasCentro('stock')">
                                     Stock (<span id="count-alertas-stock">0</span>)
+                                </button>
+                                <button type="button" class="alerta-tab-btn flex-1 py-1.5 px-1.5 rounded-lg font-medium text-center text-gray-600 hover:text-gray-900 transition whitespace-nowrap" data-filter="tributos" onclick="window.filtrarAlertasCentro('tributos')">
+                                    Tributos (<span id="count-alertas-tributos">0</span>)
                                 </button>
                             </div>
 
@@ -2531,6 +2538,33 @@
                                     <div class="form-group"><label>RIF o C.I.</label><input type="text" id="db-cliente-rif" placeholder="Ej: J-07001736-8" required></div>
                                     <div class="form-group"><label>Dirección / Ciudad</label><input type="text" id="db-cliente-dir" placeholder="Ej: MARACAIBO, VENEZUELA" required></div>
                                     <div class="form-group"><label>Teléfono</label><input type="text" id="db-cliente-tel" placeholder="Ej: 0261-700-5555" required></div>
+
+                                    <!-- ⚙️ Perfil de Agente de Retención SENIAT del Cliente -->
+                                    <div style="background: #f0fdf4; border: 1.5px solid #c3e6cb; border-radius: 8px; padding: 10px 12px; margin-bottom: 12px;">
+                                        <label style="display: flex; align-items: center; gap: 8px; cursor: pointer; font-weight: 700; color: #166534; font-size: 13px; margin-bottom: 8px;">
+                                            <input type="checkbox" id="db-cliente-agente-retencion" style="width: 17px; height: 17px; accent-color: #385723;" onchange="window.alCambiarCamposRetencionCliente && window.alCambiarCamposRetencionCliente()">
+                                            <span>Es Agente de Retención (Sujeto Pasivo Especial)</span>
+                                        </label>
+                                        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
+                                            <div class="form-group" style="margin: 0;">
+                                                <label style="font-size: 11.5px;">% Retención IVA habitual</label>
+                                                <select id="db-cliente-ret-iva-tipo" onchange="window.alCambiarCamposRetencionCliente && window.alCambiarCamposRetencionCliente()" style="font-size: 13px;">
+                                                    <option value="0">0% (No retiene)</option>
+                                                    <option value="75">75% IVA</option>
+                                                    <option value="100">100% IVA</option>
+                                                    <option value="custom">Personalizado</option>
+                                                </select>
+                                            </div>
+                                            <div class="form-group" style="margin: 0;">
+                                                <label style="font-size: 11.5px;">% Retención ISLR habitual</label>
+                                                <input type="number" step="0.1" min="0" max="100" id="db-cliente-ret-islr" value="0" placeholder="Ej: 0, 2, 5">
+                                            </div>
+                                        </div>
+                                        <div id="db-cliente-ret-iva-custom-wrap" style="display: none; margin-top: 8px;">
+                                            <label style="font-size: 11.5px; font-weight: 700; color: #166534; display: block; margin-bottom: 3px;">% Retención IVA Personalizado</label>
+                                            <input type="number" step="0.01" min="0" max="100" id="db-cliente-ret-iva-custom" placeholder="Ej: 50">
+                                        </div>
+                                    </div>
                                     
                                     <div style="display: flex; gap: 10px;">
                                         <button type="button" id="btn-cancelar-edicion-cli" onclick="cancelarEdicionCliente()" style="display: none; background: #6c757d; color: white; border: none; padding: 12px; font-family: 'Oswald', sans-serif; font-size: 15px; cursor: pointer; border-radius: 4px; width: 100%; transition: background .2s;">Cancelar</button>
@@ -4595,6 +4629,283 @@
             <!-- Placeholder oculto por retrocompatibilidad -->
             <div id="tab-brochure" class="tab-content" style="display: none;"></div>
 
+            <!-- ========================================================================= -->
+            <!-- 📊 MÓDULO: CONTABILIDAD Y TRIBUTOS (SENIAT / FISCAL vs GERENCIAL)         -->
+            <!-- ========================================================================= -->
+            <div id="tab-contabilidad" class="tab-content">
+                <div id="vista-contabilidad">
+                    <!-- Cabecera del módulo con selector Año / Mes y Perfil Fiscal Dinámico -->
+                    <div class="contab-header-bar">
+                        <div style="min-width: 240px; flex: 1;">
+                            <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+                                <h2 style="margin: 0; font-family: 'Oswald', sans-serif; font-size: 24px; color: #385723;">
+                                    📊 Contabilidad y Tributos
+                                </h2>
+                                <span id="contab-perfil-badge" style="background: #dcfce7; color: #166534; border: 1px solid #86efac; padding: 4px 10px; border-radius: 999px; font-size: 11.5px; font-weight: 800;">
+                                    Inversiones F&amp;B Parts, C.A. • RIF: J-50397111-8 • Terminal 8 • Contribuyente Ordinario
+                                </span>
+                            </div>
+                            <div style="font-size: 12px; color: #64748b; margin-top: 4px;">
+                                Arranque limpio <strong>01/01/2027</strong> • Separación estricta entre Libros Fiscales SENIAT y Control Gerencial Privado.
+                            </div>
+                        </div>
+
+                        <div class="contab-period-controls">
+                            <select id="contab-anio-select" class="contab-period-select" onchange="window.alCambiarPeriodoContabilidad()" aria-label="Año Fiscal">
+                                <option value="2027" selected>2027</option>
+                                <option value="2028">2028</option>
+                                <option value="2029">2029</option>
+                                <option value="2026">2026 (Histórico)</option>
+                            </select>
+                            <select id="contab-mes-select" class="contab-period-select" onchange="window.alCambiarPeriodoContabilidad()" aria-label="Mes Fiscal">
+                                <option value="01" selected>Enero</option>
+                                <option value="02">Febrero</option>
+                                <option value="03">Marzo</option>
+                                <option value="04">Abril</option>
+                                <option value="05">Mayo</option>
+                                <option value="06">Junio</option>
+                                <option value="07">Julio</option>
+                                <option value="08">Agosto</option>
+                                <option value="09">Septiembre</option>
+                                <option value="10">Octubre</option>
+                                <option value="11">Noviembre</option>
+                                <option value="12">Diciembre</option>
+                            </select>
+                            <button type="button" onclick="window.abrirModalPerfilFiscal()" style="background: #385723; color: #fff; border: none; padding: 9px 14px; border-radius: 8px; font-size: 13px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; min-height: 40px;">
+                                ⚙️ Perfil y Parámetros Fiscales
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Banner de consulta histórica (cuando año < 2027) -->
+                    <div id="contab-banner-historico" style="display: none; background: #fffbeb; border: 1.5px solid #fcd34d; color: #92400e; padding: 10px 14px; border-radius: 10px; font-size: 12.5px; font-weight: 700;">
+                        <i class="fas fa-history"></i> Modo consulta histórica (anterior al arranque oficial 01/01/2027). Estos registros no se acumulan al ejercicio 2027.
+                    </div>
+
+                    <!-- 6 Pestañas internas limpias -->
+                    <div class="contab-tablist" role="tablist" aria-label="Secciones de Contabilidad y Tributos">
+                        <button type="button" role="tab" aria-selected="true" class="contab-subtab-btn active" data-contab-tab="declarar" onclick="window.cambiarSubtabContabilidad('declarar')">
+                            🧾 Listo para Declarar + Consejos
+                        </button>
+                        <button type="button" role="tab" aria-selected="false" class="contab-subtab-btn" data-contab-tab="ventas" onclick="window.cambiarSubtabContabilidad('ventas')">
+                            📘 Libro de Ventas
+                        </button>
+                        <button type="button" role="tab" aria-selected="false" class="contab-subtab-btn" data-contab-tab="compras" onclick="window.cambiarSubtabContabilidad('compras')">
+                            📗 Libro de Compras
+                        </button>
+                        <button type="button" role="tab" aria-selected="false" class="contab-subtab-btn" data-contab-tab="calendario" onclick="window.cambiarSubtabContabilidad('calendario')">
+                            📅 Calendario SENIAT 2027
+                        </button>
+                        <button type="button" role="tab" aria-selected="false" class="contab-subtab-btn" data-contab-tab="radar" onclick="window.cambiarSubtabContabilidad('radar')">
+                            ⚖️ Radar Reforma y Gaceta IA
+                        </button>
+                        <button type="button" role="tab" aria-selected="false" class="contab-subtab-btn" data-contab-tab="gerencial" onclick="window.cambiarSubtabContabilidad('gerencial')">
+                            📈 Control Gerencial Interno
+                        </button>
+                    </div>
+
+                    <!-- TAB 1: 🧾 LISTO PARA DECLARAR + CONSEJOS -->
+                    <section class="contab-tabpanel active" data-contab-panel="declarar" role="tabpanel">
+                        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 12px;">
+                            <div style="font-size: 12.5px; color: #475569;">
+                                <span style="background: #dcfce7; color: #166534; padding: 3px 8px; border-radius: 6px; font-weight: 800;">SOLO FISCAL OFICIAL</span>
+                                Excluye automáticamente N/E y pedidos sin facturar. Pulsa cualquier casilla para copiar el monto exacto.
+                            </div>
+                            <button type="button" onclick="window.generarPaqueteContableMes()" style="background: #1d6fa5; color: #fff; border: none; padding: 9px 14px; border-radius: 8px; font-size: 13px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;">
+                                📑 Paquete Contable del Mes (Imprimir / PDF)
+                            </button>
+                        </div>
+
+                        <div id="contab-declarar-resumen-iva" class="card-form" style="margin-bottom: 16px;"></div>
+
+                        <div class="contab-box-grid">
+                            <div id="contab-declarar-municipal" class="card-form" style="margin-bottom: 0;"></div>
+                            <div id="contab-declarar-islr-igtf-mes" class="card-form" style="margin-bottom: 0;"></div>
+                        </div>
+
+                        <div id="contab-declarar-islr-anual" class="card-form" style="margin-bottom: 16px;"></div>
+
+                        <div class="card-form" style="margin-bottom: 0;">
+                            <h3 style="margin-top: 0; color: #385723;"><i class="fas fa-lightbulb"></i> 💡 Consejos Tributarios y Acciones del Mes</h3>
+                            <div id="contab-consejos-dinamicos"></div>
+                        </div>
+                    </section>
+
+                    <!-- TAB 2: 📘 LIBRO DE VENTAS -->
+                    <section class="contab-tabpanel" data-contab-panel="ventas" role="tabpanel">
+                        <div class="card-form" style="margin-bottom: 14px;">
+                            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 12px;">
+                                <div style="display: flex; flex-wrap: wrap; gap: 8px;">
+                                    <button type="button" onclick="window.abrirModalVentaFiscal()" style="background: #385723; color: #fff; border: none; padding: 9px 14px; border-radius: 8px; font-size: 13px; font-weight: 700; cursor: pointer;">
+                                        + Registrar Factura Fiscal / Reporte Z
+                                    </button>
+                                    <button type="button" onclick="window.exportarLibroVentasCSV()" style="background: #166534; color: #fff; border: none; padding: 9px 14px; border-radius: 8px; font-size: 13px; font-weight: 700; cursor: pointer;">
+                                        📥 Exportar Libro de Ventas (Excel / CSV)
+                                    </button>
+                                    <button type="button" onclick="window.generarPaqueteContableMes()" style="background: #1d6fa5; color: #fff; border: none; padding: 9px 14px; border-radius: 8px; font-size: 13px; font-weight: 700; cursor: pointer;">
+                                        📑 Paquete Contable del Mes
+                                    </button>
+                                </div>
+                                <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center;">
+                                    <input type="text" id="contab-ventas-buscar" oninput="window.filtrarTablaLibroVentasContab()" placeholder="Buscar factura, RIF o cliente..." style="padding: 8px 12px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 13px; min-width: 210px;">
+                                    <select id="contab-ventas-filtro-auditoria" onchange="window.filtrarTablaLibroVentasContab()" style="padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 13px;">
+                                        <option value="todas">Todas las facturas</option>
+                                        <option value="errores">Solo con errores / alertas</option>
+                                        <option value="pendiente_pdf">Retención pendiente de PDF</option>
+                                        <option value="con_retencion">Solo con retención IVA</option>
+                                    </select>
+                                </div>
+                            </div>
+
+                            <div id="contab-ventas-resumen-strip" class="contab-mini-stat-grid"></div>
+
+                            <div style="overflow-x: auto;">
+                                <table class="data-table contab-fiscal-table">
+                                    <thead>
+                                        <tr>
+                                            <th>N° Op.</th>
+                                            <th>Fecha</th>
+                                            <th>RIF Cliente</th>
+                                            <th>Nombre / Razón Social</th>
+                                            <th>N° Factura Fiscal</th>
+                                            <th>N° Control</th>
+                                            <th style="text-align:right;">Total Ventas c/IVA (Bs)</th>
+                                            <th style="text-align:right;">Ventas Exentas (Bs)</th>
+                                            <th style="text-align:right;">Base Imponible (Bs)</th>
+                                            <th style="text-align:center;">% Alíc.</th>
+                                            <th style="text-align:right;">Débito Fiscal IVA (Bs)</th>
+                                            <th style="text-align:center;">% Ret.</th>
+                                            <th style="text-align:right;">IVA Retenido (Bs)</th>
+                                            <th>N° Comprobante</th>
+                                            <th style="text-align:right;">IGTF Percibido (Bs)</th>
+                                            <th>Auditoría / Retención</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="contab-ventas-tbody"></tbody>
+                                    <tfoot id="contab-ventas-tfoot"></tfoot>
+                                </table>
+                            </div>
+                        </div>
+                    </section>
+
+                    <!-- TAB 3: 📗 LIBRO DE COMPRAS -->
+                    <section class="contab-tabpanel" data-contab-panel="compras" role="tabpanel">
+                        <div class="card-form" style="margin-bottom: 14px;">
+                            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 12px;">
+                                <div style="display: flex; flex-wrap: wrap; gap: 8px;">
+                                    <button type="button" onclick="window.abrirModalCompraFiscal()" style="background: #166534; color: #fff; border: none; padding: 9px 14px; border-radius: 8px; font-size: 13px; font-weight: 700; cursor: pointer;">
+                                        + Registrar Factura de Compra / Importación Fiscal
+                                    </button>
+                                    <button type="button" onclick="window.exportarLibroComprasCSV()" style="background: #385723; color: #fff; border: none; padding: 9px 14px; border-radius: 8px; font-size: 13px; font-weight: 700; cursor: pointer;">
+                                        📥 Exportar Libro de Compras (Excel / CSV)
+                                    </button>
+                                    <button type="button" onclick="window.generarPaqueteContableMes()" style="background: #1d6fa5; color: #fff; border: none; padding: 9px 14px; border-radius: 8px; font-size: 13px; font-weight: 700; cursor: pointer;">
+                                        📑 Paquete Contable del Mes
+                                    </button>
+                                </div>
+                            </div>
+
+                            <div id="contab-compras-resumen-strip" class="contab-mini-stat-grid"></div>
+
+                            <div style="overflow-x: auto;">
+                                <table class="data-table contab-fiscal-table">
+                                    <thead>
+                                        <tr>
+                                            <th>N° Op.</th>
+                                            <th>Fecha</th>
+                                            <th>RIF Proveedor</th>
+                                            <th>Razón Social</th>
+                                            <th>N° Factura / DUA</th>
+                                            <th>N° Control</th>
+                                            <th>Tipo</th>
+                                            <th style="text-align:right;">Total c/IVA (Bs)</th>
+                                            <th style="text-align:right;">Exento (Bs)</th>
+                                            <th style="text-align:right;">Base Imponible (Bs)</th>
+                                            <th style="text-align:center;">% Alíc.</th>
+                                            <th style="text-align:right;">Crédito Fiscal (Bs)</th>
+                                            <th>Categoría ISLR</th>
+                                            <th>Acciones</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="contab-compras-tbody"></tbody>
+                                    <tfoot id="contab-compras-tfoot"></tfoot>
+                                </table>
+                            </div>
+                        </div>
+                    </section>
+
+                    <!-- TAB 4: 📅 CALENDARIO SENIAT 2027 -->
+                    <section class="contab-tabpanel" data-contab-panel="calendario" role="tabpanel">
+                        <div id="contab-calendario-condicion-info" style="background: #f0fdf4; border: 1.5px solid #bbf7d0; color: #166534; padding: 12px 14px; border-radius: 10px; font-size: 13px; margin-bottom: 12px;"></div>
+
+                        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 14px;">
+                            <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center;">
+                                <select id="contab-calendario-filtro-tipo" onchange="window.filtrarCalendarioContab()" style="padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 13px;">
+                                    <option value="todos">Todas las obligaciones</option>
+                                    <option value="IVA">IVA Mensual</option>
+                                    <option value="RET_ISLR">Retenciones ISLR</option>
+                                    <option value="MUNICIPAL">Impuesto Municipal</option>
+                                    <option value="ISLR_ANUAL">Definitiva ISLR Anual</option>
+                                </select>
+                                <select id="contab-calendario-filtro-estado" onchange="window.filtrarCalendarioContab()" style="padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 13px;">
+                                    <option value="todos">Todos los estados</option>
+                                    <option value="pendientes">Pendientes por declarar</option>
+                                    <option value="declaradas">Solo declaradas</option>
+                                </select>
+                            </div>
+                            <div style="display: flex; flex-wrap: wrap; gap: 8px;">
+                                <button type="button" id="btn-importar-spe-providencia" onclick="window.abrirModalImportarProvidenciaSPE()" style="display: none; background: #6b21a8; color: #fff; border: none; padding: 8px 14px; border-radius: 8px; font-size: 12.5px; font-weight: 700; cursor: pointer; align-items: center; gap: 6px;">
+                                    ✨ Importar Providencia SENIAT (Imagen/PDF)
+                                </button>
+                                <button type="button" onclick="window.regenerarCalendarioAnio()" style="background: #eef3f0; color: #385723; border: 1px solid #c3e6cb; padding: 8px 12px; border-radius: 8px; font-size: 12.5px; font-weight: 700; cursor: pointer;">
+                                    🔄 Sincronizar Reglas Vigentes
+                                </button>
+                            </div>
+                        </div>
+
+                        <div id="contab-calendario-grid" class="contab-cal-grid"></div>
+                    </section>
+
+                    <!-- TAB 5: ⚖️ RADAR REFORMA Y GACETA IA -->
+                    <section class="contab-tabpanel" data-contab-panel="radar" role="tabpanel">
+                        <div id="contab-radar-recordatorio" style="display: none; background: #fffbeb; border: 1.5px solid #fcd34d; color: #92400e; padding: 12px 14px; border-radius: 10px; font-size: 13px; align-items: center; gap: 10px; margin-bottom: 12px;"></div>
+
+                        <div class="card-form" style="margin-bottom: 16px;">
+                            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+                                <div style="display: flex; flex-wrap: wrap; gap: 10px;">
+                                    <button type="button" id="btn-radar-busqueda-web" onclick="window.consultarNovedadesGacetaIA()" style="background: #1d4ed8; color: #fff; border: none; padding: 10px 16px; border-radius: 8px; font-size: 13px; font-weight: 800; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;">
+                                        🔍 Consultar Novedades en Gaceta Oficial / SENIAT (IA con Búsqueda Web)
+                                    </button>
+                                    <button type="button" onclick="window.abrirModalAnalizarGaceta()" style="background: #385723; color: #fff; border: none; padding: 10px 16px; border-radius: 8px; font-size: 13px; font-weight: 800; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;">
+                                        📄 Analizar Gaceta Oficial o Providencia (Subir PDF / Foto / Pegar Texto)
+                                    </button>
+                                </div>
+                                <button type="button" onclick="window.configurarGeminiKeyContabilidad()" style="background: #f8fafc; color: #475569; border: 1px solid #cbd5e1; padding: 8px 12px; border-radius: 8px; font-size: 12px; font-weight: 700; cursor: pointer;">
+                                    🔑 API Key Gemini
+                                </button>
+                            </div>
+                        </div>
+
+                        <div id="contab-radar-resultado-activo" style="margin-bottom: 18px;"></div>
+
+                        <div class="card-form" style="margin-bottom: 0;">
+                            <h3 style="margin-top: 0; color: #385723;"><i class="fas fa-archive"></i> Historial de Vigilancia Tributaria (<code>alertas_gaceta</code>)</h3>
+                            <div id="contab-radar-historial"></div>
+                        </div>
+                    </section>
+
+                    <!-- TAB 6: 📈 CONTROL GERENCIAL INTERNO (USO PRIVADO) -->
+                    <section class="contab-tabpanel" data-contab-panel="gerencial" role="tabpanel">
+                        <div style="background: #f8fafc; border: 1.5px solid #94a3b8; border-left: 5px solid #0284c7; padding: 12px 14px; border-radius: 10px; font-size: 12.5px; color: #334155; margin-bottom: 14px;">
+                            <strong>🔒 Tablero Privado (Uso Gerencial Interno):</strong> Consolida el flujo real completo (Facturas + N/E + Pedidos sin facturar + Reventas + Importaciones + Liquidaciones de Motorizados en USD y Chofer Ejecutivo en EUR/Bs). <strong>NUNCA</strong> exporta, suma ni altera los Libros Fiscales ni declaraciones SENIAT.
+                        </div>
+
+                        <div id="contab-gerencial-kpis" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; margin-bottom: 16px;"></div>
+                        <div id="contab-gerencial-detalle"></div>
+                    </section>
+                </div>
+            </div>
+
             
 
             
@@ -5614,6 +5925,298 @@
 
     <!-- CONTENEDOR EXCLUSIVO PARA IMPRESIÓN (FUERA DE APP-WRAPPER) -->
     <div id="print-container" class="print-only"></div>
+
+    <!-- ⚙️ MODAL: PERFIL Y PARÁMETROS FISCALES DINÁMICOS -->
+    <div id="modal-contab-perfil" class="modal-overlay" style="display: none;">
+        <div class="modal-content" style="max-width: 760px; max-height: 92dvh; overflow-y: auto; background: #fff; border-radius: 14px; padding: 0; border: 1.5px solid #c3e6cb;">
+            <div style="background: #385723; color: #fff; padding: 14px 18px; display: flex; justify-content: space-between; align-items: center; position: sticky; top: 0; z-index: 5;">
+                <h3 style="margin: 0; font-family: 'Oswald', sans-serif; font-size: 20px;"><i class="fas fa-cog"></i> Perfil Fiscal y Parámetros Tributarios Dinámicos</h3>
+                <button type="button" onclick="window.cerrarModalPerfilFiscal()" style="background: rgba(255,255,255,0.2); color: #fff; border: none; width: 32px; height: 32px; border-radius: 8px; cursor: pointer; font-weight: 700;">✕</button>
+            </div>
+            <form onsubmit="window.guardarPerfilYParametrosFiscales(event)" style="padding: 16px 18px; display: flex; flex-direction: column; gap: 14px;">
+                <div style="background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 10px; padding: 12px;">
+                    <div style="font-size: 13px; font-weight: 800; color: #385723; margin-bottom: 10px;">1. Perfil Fiscal (<code>configuracion/perfil_fiscal</code>)</div>
+                    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px;">
+                        <div class="form-group" style="margin: 0;"><label>Razón Social</label><input type="text" id="pf-razon-social" required></div>
+                        <div class="form-group" style="margin: 0;"><label>RIF</label><input type="text" id="pf-rif" placeholder="J-50397111-8" required></div>
+                        <div class="form-group" style="margin: 0;">
+                            <label>Condición SENIAT</label>
+                            <select id="pf-condicion">
+                                <option value="ordinario">Contribuyente Ordinario</option>
+                                <option value="especial">Sujeto Pasivo Especial (SPE)</option>
+                            </select>
+                        </div>
+                        <div class="form-group" style="margin: 0;"><label>Arranque Contabilidad (Fecha)</label><input type="date" id="pf-fecha-inicio" required></div>
+                        <div class="form-group" style="margin: 0;"><label>Cierre Ejercicio (MM-DD)</label><input type="text" id="pf-cierre" value="12-31" required></div>
+                    </div>
+                </div>
+
+                <div style="background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 10px; padding: 12px;">
+                    <div style="font-size: 13px; font-weight: 800; color: #385723; margin-bottom: 10px;">2. Parámetros Tributarios (<code>configuracion/parametros_tributarios</code>)</div>
+                    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px;">
+                        <div class="form-group" style="margin: 0;"><label>Alícuota IVA General (%)</label><input type="number" step="0.1" id="pt-iva-general" required></div>
+                        <div class="form-group" style="margin: 0;"><label>Alícuota IVA Reducida (%)</label><input type="number" step="0.1" id="pt-iva-reducida" required></div>
+                        <div class="form-group" style="margin: 0;"><label>Alícuota IGTF (%)</label><input type="number" step="0.1" id="pt-igtf" required></div>
+                        <div class="form-group" style="margin: 0;"><label>Alícuota Municipal (%)</label><input type="number" step="0.01" id="pt-municipal" required></div>
+                        <div class="form-group" style="margin: 0;"><label>Día Límite IVA Ord.</label><input type="number" min="1" max="28" id="pt-dia-iva" required></div>
+                        <div class="form-group" style="margin: 0;"><label>Día Límite Ret. ISLR</label><input type="number" min="1" max="28" id="pt-dia-islr" required></div>
+                        <div class="form-group" style="margin: 0;"><label>Día Límite Municipal</label><input type="number" min="1" max="28" id="pt-dia-muni" required></div>
+                        <div class="form-group" style="margin: 0;"><label>Valor UT Vigente (Bs)</label><input type="number" step="0.01" min="0.01" id="pt-valor-ut" required></div>
+                    </div>
+                    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; margin-top: 10px; padding-top: 10px; border-top: 1px dashed #cbd5e1;">
+                        <div class="form-group" style="margin: 0;"><label>Vigente Desde (Preserva histórico)</label><input type="date" id="pt-vigente-desde" required></div>
+                        <div class="form-group" style="margin: 0;"><label>Referencia Gaceta / Motivo</label><input type="text" id="pt-gaceta-ref" placeholder="Ej: Gaceta Oficial N° 6.XXX"></div>
+                    </div>
+                </div>
+
+                <div style="background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 10px; padding: 12px;">
+                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+                        <span style="font-size: 13px; font-weight: 800; color: #385723;">3. Tramos ISLR Tarifa N° 2 (Hasta UT | Tasa % | Sustraendo UT)</span>
+                        <button type="button" onclick="window.agregarTramoIslrEditor()" style="background: #eef3f0; color: #385723; border: 1px solid #c3e6cb; padding: 5px 10px; border-radius: 6px; font-size: 12px; font-weight: 700; cursor: pointer;">+ Agregar Tramo</button>
+                    </div>
+                    <div id="pt-tramos-container"></div>
+                </div>
+
+                <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 10px 12px;">
+                    <div style="font-size: 12px; font-weight: 800; color: #475569; margin-bottom: 6px;">Historial de Vigencias (<code>historialVigencias</code>)</div>
+                    <div id="pt-historial-vigencias" style="max-height: 140px; overflow-y: auto;"></div>
+                </div>
+
+                <div class="modal-actions" style="display: flex; gap: 10px; justify-content: flex-end; padding-top: 6px;">
+                    <button type="button" onclick="window.cerrarModalPerfilFiscal()" style="background: #e2e8f0; color: #334155; border: none; padding: 10px 16px; border-radius: 8px; font-weight: 700; cursor: pointer;">Cancelar</button>
+                    <button type="submit" style="background: #385723; color: #fff; border: none; padding: 10px 18px; border-radius: 8px; font-weight: 700; cursor: pointer;"><i class="fas fa-save"></i> Guardar Configuración Fiscal</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- ✏️ MINI-MODAL: CONTROL MANUAL DE RETENCIÓN POR FACTURA -->
+    <div id="modal-contab-retencion" class="modal-overlay" style="display: none;">
+        <div class="modal-content" style="max-width: 560px; max-height: 92dvh; overflow-y: auto; background: #fff; border-radius: 14px; padding: 0; border: 1.5px solid #bae6fd;">
+            <div style="background: #0e7490; color: #fff; padding: 14px 18px; display: flex; justify-content: space-between; align-items: center;">
+                <h3 style="margin: 0; font-family: 'Oswald', sans-serif; font-size: 19px;">✏️ Control de Retención por Factura</h3>
+                <button type="button" onclick="window.cerrarModalRetencionManual()" style="background: rgba(255,255,255,0.2); color: #fff; border: none; width: 32px; height: 32px; border-radius: 8px; cursor: pointer; font-weight: 700;">✕</button>
+            </div>
+            <form onsubmit="window.guardarRetencionManual(event)" style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px;">
+                <input type="hidden" id="ret-man-doc-id">
+                <div id="ret-man-info" style="background: #f0f9ff; border: 1px solid #bae6fd; padding: 10px 12px; border-radius: 8px; font-size: 12.5px; color: #0c4a6e;"></div>
+
+                <div class="form-group" style="margin: 0;">
+                    <label>¿Retiene este cliente? (Sí / No)</label>
+                    <select id="ret-man-retiene" onchange="window.actualizarCamposRetencionManual(true)">
+                        <option value="si">Sí — Aplica Retención (Agente SPE)</option>
+                        <option value="no">No — Cliente no retiene en esta factura</option>
+                    </select>
+                </div>
+
+                <div id="ret-man-campos-si" style="display: flex; flex-direction: column; gap: 10px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 12px;">
+                    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+                        <div class="form-group" style="margin: 0;">
+                            <label>% Retención IVA</label>
+                            <select id="ret-man-pct-tipo" onchange="window.actualizarCamposRetencionManual(true)">
+                                <option value="75">75% IVA</option>
+                                <option value="100">100% IVA</option>
+                                <option value="custom">Personalizado</option>
+                            </select>
+                        </div>
+                        <div class="form-group" style="margin: 0;">
+                            <label>Monto IVA Retenido (Bs)</label>
+                            <input type="number" step="0.01" min="0" id="ret-man-monto-iva">
+                        </div>
+                    </div>
+                    <input type="number" step="0.01" min="0" max="100" id="ret-man-pct-custom" placeholder="% IVA personalizado" oninput="window.actualizarCamposRetencionManual(true)" style="display: none;">
+                    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+                        <div class="form-group" style="margin: 0;"><label>N° Comprobante Retención</label><input type="text" id="ret-man-comprobante" placeholder="Ej: 20270100001234"></div>
+                        <div class="form-group" style="margin: 0;"><label>Monto ISLR Retenido (Bs)</label><input type="number" step="0.01" min="0" id="ret-man-monto-islr" value="0.00"></div>
+                    </div>
+                    <div class="form-group" style="margin: 0;"><label>Link PDF de Respaldo (opcional)</label><input type="text" id="ret-man-link-pdf" placeholder="https://..."></div>
+                </div>
+
+                <div class="form-group" style="margin: 0;"><label>Nota / Observación</label><input type="text" id="ret-man-nota" placeholder="Ej: Confirmado por WhatsApp, PDF en camino"></div>
+
+                <div class="modal-actions" style="display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; padding-top: 6px;">
+                    <button type="button" onclick="window.quitarOverrideRetencionManual()" style="background: #fff7ed; color: #c2410c; border: 1px solid #fed7aa; padding: 9px 12px; border-radius: 8px; font-size: 12px; font-weight: 700; cursor: pointer;">Restaurar Automático</button>
+                    <div style="display: flex; gap: 8px;">
+                        <button type="button" onclick="window.cerrarModalRetencionManual()" style="background: #e2e8f0; color: #334155; border: none; padding: 9px 14px; border-radius: 8px; font-weight: 700; cursor: pointer;">Cancelar</button>
+                        <button type="submit" style="background: #0e7490; color: #fff; border: none; padding: 9px 16px; border-radius: 8px; font-weight: 700; cursor: pointer;"><i class="fas fa-save"></i> Guardar</button>
+                    </div>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- 📘 MODAL: REGISTRAR / EDITAR FACTURA FISCAL O REPORTE Z -->
+    <div id="modal-contab-venta-fiscal" class="modal-overlay" style="display: none;">
+        <div class="modal-content" style="max-width: 660px; max-height: 92dvh; overflow-y: auto; background: #fff; border-radius: 14px; padding: 0; border: 1.5px solid #c3e6cb;">
+            <div style="background: #385723; color: #fff; padding: 14px 18px; display: flex; justify-content: space-between; align-items: center;">
+                <h3 id="vf-modal-titulo" style="margin: 0; font-family: 'Oswald', sans-serif; font-size: 19px;"><i class="fas fa-plus-circle"></i> Registrar Factura Fiscal / Reporte Z</h3>
+                <button type="button" onclick="window.cerrarModalVentaFiscal()" style="background: rgba(255,255,255,0.2); color: #fff; border: none; width: 32px; height: 32px; border-radius: 8px; cursor: pointer; font-weight: 700;">✕</button>
+            </div>
+            <form onsubmit="window.guardarVentaFiscalModal(event)" style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px;">
+                <input type="hidden" id="vf-doc-id">
+                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px;">
+                    <div class="form-group" style="margin: 0;"><label>Fecha de Emisión</label><input type="date" id="vf-fecha" required></div>
+                    <div class="form-group" style="margin: 0;">
+                        <label>Tipo de Documento</label>
+                        <select id="vf-tipo">
+                            <option value="Factura Fiscal">Factura Fiscal</option>
+                            <option value="Reporte Z">Reporte Z (Máquina Fiscal)</option>
+                            <option value="nota_entrega">Nota de Entrega N/E (Excluir de Libros)</option>
+                        </select>
+                    </div>
+                    <div class="form-group" style="margin: 0;"><label>N° Factura Fiscal / Z</label><input type="text" id="vf-nro" required placeholder="Ej: 00001234"></div>
+                    <div class="form-group" style="margin: 0;"><label>N° de Control</label><input type="text" id="vf-nro-control" placeholder="Ej: 00-0001234"></div>
+                    <div class="form-group" style="margin: 0;"><label>RIF / C.I. Cliente</label><input type="text" id="vf-rif" placeholder="J-12345678-9"></div>
+                    <div class="form-group" style="margin: 0;"><label>Nombre / Razón Social</label><input type="text" id="vf-cliente" placeholder="Razón social del cliente" required></div>
+                    <div class="form-group" style="margin: 0;"><label>% Alícuota IVA</label><input type="number" step="0.1" min="0" id="vf-alicuota" oninput="window.recalcularVentaFiscalModal('base')"></div>
+                    <div class="form-group" style="margin: 0;"><label>Tasa BCV Ref. (Bs/USD)</label><input type="number" step="0.01" min="0" id="vf-tasa"></div>
+                    <div class="form-group" style="margin: 0;"><label>Ventas Exentas (Bs)</label><input type="number" step="0.01" min="0" id="vf-exento" oninput="window.recalcularVentaFiscalModal('base')"></div>
+                    <div class="form-group" style="margin: 0;"><label>Base Imponible (Bs)</label><input type="number" step="0.01" min="0" id="vf-base" oninput="window.recalcularVentaFiscalModal('base')"></div>
+                    <div class="form-group" style="margin: 0;"><label>Débito Fiscal IVA (Bs)</label><input type="number" step="0.01" min="0" id="vf-debito"></div>
+                    <div class="form-group" style="margin: 0;"><label>Total con IVA (Bs)</label><input type="number" step="0.01" min="0" id="vf-total" oninput="window.recalcularVentaFiscalModal('total')"></div>
+                    <div class="form-group" style="margin: 0;"><label>IGTF Percibido 3% (Bs)</label><input type="number" step="0.01" min="0" id="vf-igtf" value="0.00"></div>
+                </div>
+                <div class="modal-actions" style="display: flex; gap: 10px; justify-content: flex-end; padding-top: 6px;">
+                    <button type="button" onclick="window.cerrarModalVentaFiscal()" style="background: #e2e8f0; color: #334155; border: none; padding: 10px 16px; border-radius: 8px; font-weight: 700; cursor: pointer;">Cancelar</button>
+                    <button type="submit" style="background: #385723; color: #fff; border: none; padding: 10px 18px; border-radius: 8px; font-weight: 700; cursor: pointer;"><i class="fas fa-save"></i> Guardar Registro</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- 📗 MODAL: REGISTRAR / EDITAR COMPRA O IMPORTACIÓN FISCAL -->
+    <div id="modal-contab-compra" class="modal-overlay" style="display: none;">
+        <div class="modal-content" style="max-width: 680px; max-height: 92dvh; overflow-y: auto; background: #fff; border-radius: 14px; padding: 0; border: 1.5px solid #c3e6cb;">
+            <div style="background: #166534; color: #fff; padding: 14px 18px; display: flex; justify-content: space-between; align-items: center;">
+                <h3 id="cf-modal-titulo" style="margin: 0; font-family: 'Oswald', sans-serif; font-size: 19px;"><i class="fas fa-plus-circle"></i> Registrar Factura de Compra / Importación Fiscal</h3>
+                <button type="button" onclick="window.cerrarModalCompraFiscal()" style="background: rgba(255,255,255,0.2); color: #fff; border: none; width: 32px; height: 32px; border-radius: 8px; cursor: pointer; font-weight: 700;">✕</button>
+            </div>
+            <form onsubmit="window.guardarCompraFiscal(event)" style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px;">
+                <input type="hidden" id="cf-doc-id">
+                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px;">
+                    <div class="form-group" style="margin: 0;"><label>Fecha</label><input type="date" id="cf-fecha" onchange="window.alCambiarFechaCompraFiscal()" required></div>
+                    <div class="form-group" style="margin: 0;">
+                        <label>Tipo de Documento</label>
+                        <select id="cf-tipo">
+                            <option value="Compra Nacional">Compra Nacional</option>
+                            <option value="Planilla Importación / DUA">Planilla Importación / DUA</option>
+                        </select>
+                    </div>
+                    <div class="form-group" style="margin: 0;"><label>RIF Proveedor / Aduana</label><input type="text" id="cf-rif" placeholder="J-00000000-0" required></div>
+                    <div class="form-group" style="margin: 0;"><label>Razón Social</label><input type="text" id="cf-razon" placeholder="Nombre del proveedor o agente aduanal" required></div>
+                    <div class="form-group" style="margin: 0;"><label>N° Factura / Planilla DUA</label><input type="text" id="cf-nro-fac" required></div>
+                    <div class="form-group" style="margin: 0;"><label>N° Control</label><input type="text" id="cf-nro-ctrl" placeholder="00-0000000"></div>
+                    <div class="form-group" style="margin: 0;"><label>Total con IVA (Bs)</label><input type="number" step="0.01" min="0" id="cf-total" oninput="window.recalcularCompraFiscal('total')" required></div>
+                    <div class="form-group" style="margin: 0;"><label>Monto Exento (Bs)</label><input type="number" step="0.01" min="0" id="cf-exento" value="0.00" oninput="window.recalcularCompraFiscal('total')"></div>
+                    <div class="form-group" style="margin: 0;"><label>Base Imponible (Bs)</label><input type="number" step="0.01" min="0" id="cf-base" oninput="window.recalcularCompraFiscal('base')" required></div>
+                    <div class="form-group" style="margin: 0;"><label>% Alícuota IVA</label><input type="number" step="0.1" min="0" id="cf-alicuota" oninput="window.recalcularCompraFiscal('base')" required></div>
+                    <div class="form-group" style="margin: 0;"><label>Crédito Fiscal IVA (Bs)</label><input type="number" step="0.01" min="0" id="cf-credito" oninput="window.recalcularCompraFiscal('credito')" required></div>
+                    <div class="form-group" style="margin: 0;">
+                        <label>Categoría Deducible ISLR</label>
+                        <select id="cf-cat-islr">
+                            <option value="Costo de Mercancía / Repuestos">Costo de Mercancía / Repuestos</option>
+                            <option value="Alquiler y Servicios">Alquiler y Servicios</option>
+                            <option value="Fletes Facturados">Fletes Facturados</option>
+                            <option value="Honorarios / Otros Gastos">Honorarios / Otros Gastos</option>
+                        </select>
+                    </div>
+                    <div class="form-group" style="margin: 0;"><label>Ret. ISLR Practicada a Tercero (Bs)</label><input type="number" step="0.01" min="0" id="cf-ret-islr" value="0.00"></div>
+                </div>
+                <div class="form-group" style="margin: 0;"><label>Observación / Referencia</label><input type="text" id="cf-nota" placeholder="Opcional"></div>
+                <div class="modal-actions" style="display: flex; gap: 10px; justify-content: flex-end; padding-top: 6px;">
+                    <button type="button" onclick="window.cerrarModalCompraFiscal()" style="background: #e2e8f0; color: #334155; border: none; padding: 10px 16px; border-radius: 8px; font-weight: 700; cursor: pointer;">Cancelar</button>
+                    <button type="submit" style="background: #166534; color: #fff; border: none; padding: 10px 18px; border-radius: 8px; font-weight: 700; cursor: pointer;"><i class="fas fa-save"></i> Guardar en Libro de Compras</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- 📅 MODAL: REGISTRAR DECLARACIÓN DE OBLIGACIÓN SENIAT -->
+    <div id="modal-contab-declarar-ob" class="modal-overlay" style="display: none;">
+        <div class="modal-content" style="max-width: 500px; background: #fff; border-radius: 14px; padding: 0; border: 1.5px solid #c3e6cb;">
+            <div style="background: #385723; color: #fff; padding: 14px 18px; display: flex; justify-content: space-between; align-items: center;">
+                <h3 style="margin: 0; font-family: 'Oswald', sans-serif; font-size: 19px;">📅 Registro de Declaración Fiscal</h3>
+                <button type="button" onclick="window.cerrarModalDeclararObligacion()" style="background: rgba(255,255,255,0.2); color: #fff; border: none; width: 32px; height: 32px; border-radius: 8px; cursor: pointer; font-weight: 700;">✕</button>
+            </div>
+            <form onsubmit="window.guardarEstadoObligacion(event)" style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px;">
+                <input type="hidden" id="ob-decl-id">
+                <div id="ob-decl-titulo" style="font-weight: 800; color: #0f172a; font-size: 14px; background: #f8fafc; padding: 10px; border-radius: 8px; border: 1px solid #e2e8f0;"></div>
+                <div class="form-group" style="margin: 0;">
+                    <label>Estatus</label>
+                    <select id="ob-decl-estado">
+                        <option value="declarado">🟢 Declarado / Presentado</option>
+                        <option value="pendiente">⏳ Pendiente por Declarar</option>
+                    </select>
+                </div>
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+                    <div class="form-group" style="margin: 0;"><label>Fecha de Presentación</label><input type="date" id="ob-decl-fecha"></div>
+                    <div class="form-group" style="margin: 0;"><label>N° Planilla / Certificado</label><input type="text" id="ob-decl-planilla" placeholder="Ej: 202700012345"></div>
+                </div>
+                <div class="form-group" style="margin: 0;"><label>Nota</label><input type="text" id="ob-decl-nota" placeholder="Banco / Referencia de pago"></div>
+                <div class="modal-actions" style="display: flex; gap: 10px; justify-content: flex-end;">
+                    <button type="button" onclick="window.cerrarModalDeclararObligacion()" style="background: #e2e8f0; color: #334155; border: none; padding: 9px 14px; border-radius: 8px; font-weight: 700; cursor: pointer;">Cancelar</button>
+                    <button type="submit" style="background: #385723; color: #fff; border: none; padding: 9px 16px; border-radius: 8px; font-weight: 700; cursor: pointer;"><i class="fas fa-check"></i> Guardar Estatus</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- ✨ MODAL: IMPORTAR PROVIDENCIA SENIAT SPE TERMINAL 8 (IA) -->
+    <div id="modal-contab-spe-import" class="modal-overlay" style="display: none;">
+        <div class="modal-content" style="max-width: 660px; max-height: 92dvh; overflow-y: auto; background: #fff; border-radius: 14px; padding: 0; border: 1.5px solid #e9d5ff;">
+            <div style="background: #6b21a8; color: #fff; padding: 14px 18px; display: flex; justify-content: space-between; align-items: center;">
+                <h3 style="margin: 0; font-family: 'Oswald', sans-serif; font-size: 19px;">✨ Importar Providencia SENIAT SPE (Terminal 8)</h3>
+                <button type="button" onclick="window.cerrarModalImportarProvidenciaSPE()" style="background: rgba(255,255,255,0.2); color: #fff; border: none; width: 32px; height: 32px; border-radius: 8px; cursor: pointer; font-weight: 700;">✕</button>
+            </div>
+            <div style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px;">
+                <p style="margin: 0; font-size: 12.5px; color: #475569; background: #faf5ff; padding: 10px 12px; border-radius: 8px; border: 1px solid #e9d5ff;">
+                    Sube la imagen o PDF de la Providencia SENIAT de Sujetos Pasivos Especiales. Gemini extraerá <strong>únicamente</strong> las fechas explícitas del terminal de RIF correspondiente sin inventar días.
+                </p>
+                <div class="form-group" style="margin: 0;">
+                    <label>Subir Imagen / PDF de Providencia SENIAT</label>
+                    <input type="file" id="spe-import-file-input" multiple accept="image/*,.pdf" onchange="window.alSeleccionarArchivoProvidenciaSPE(event)">
+                    <div id="spe-import-files-list" style="margin-top: 6px; font-size: 12px; color: #6b21a8;"></div>
+                </div>
+                <div class="form-group" style="margin: 0;">
+                    <label>O pega aquí el texto/tabla de la Providencia</label>
+                    <textarea id="spe-import-texto" rows="4" placeholder="Pega el texto oficial de la Providencia SENIAT..." style="width: 100%; padding: 8px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 13px;"></textarea>
+                </div>
+                <div style="display: flex; gap: 10px; justify-content: flex-end;">
+                    <button type="button" onclick="window.cerrarModalImportarProvidenciaSPE()" style="background: #e2e8f0; color: #334155; border: none; padding: 9px 14px; border-radius: 8px; font-weight: 700; cursor: pointer;">Cancelar</button>
+                    <button type="button" id="btn-analizar-spe-ia" onclick="window.analizarProvidenciaSPEConIA()" style="background: #6b21a8; color: #fff; border: none; padding: 9px 16px; border-radius: 8px; font-weight: 700; cursor: pointer;">✨ Extraer Fechas con Gemini</button>
+                </div>
+                <div id="spe-import-preview" style="display: none; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 10px; padding: 12px;"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 📄 MODAL: ANALIZAR GACETA OFICIAL / PROVIDENCIA CON IA -->
+    <div id="modal-contab-gaceta" class="modal-overlay" style="display: none;">
+        <div class="modal-content" style="max-width: 660px; max-height: 92dvh; overflow-y: auto; background: #fff; border-radius: 14px; padding: 0; border: 1.5px solid #c3e6cb;">
+            <div style="background: #1e3a8a; color: #fff; padding: 14px 18px; display: flex; justify-content: space-between; align-items: center;">
+                <h3 style="margin: 0; font-family: 'Oswald', sans-serif; font-size: 19px;">📄 Analizar Gaceta Oficial o Providencia con IA</h3>
+                <button type="button" onclick="window.cerrarModalAnalizarGaceta()" style="background: rgba(255,255,255,0.2); color: #fff; border: none; width: 32px; height: 32px; border-radius: 8px; cursor: pointer; font-weight: 700;">✕</button>
+            </div>
+            <div style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px;">
+                <p style="margin: 0; font-size: 12.5px; color: #1e40af; background: #eff6ff; padding: 10px 12px; border-radius: 8px; border: 1px solid #bfdbfe;">
+                    Sube un PDF, foto o pega el texto de la Gaceta Oficial / Providencia. Se comparará contra <code>configuracion/parametros_tributarios</code> para proponerte cambios Nivel 1 (tasas/tramos) o Nivel 2 (estructura/código) sin aplicar nada sin tu confirmación.
+                </p>
+                <div class="form-group" style="margin: 0;">
+                    <label>Subir PDF, Captura o TXT</label>
+                    <input type="file" id="gaceta-file-input" multiple accept="image/*,.pdf,.txt" onchange="window.alSeleccionarArchivoGaceta(event)">
+                    <div id="gaceta-files-list" style="margin-top: 6px; font-size: 12px; color: #1e3a8a;"></div>
+                </div>
+                <div class="form-group" style="margin: 0;">
+                    <label>O pega aquí el texto oficial</label>
+                    <textarea id="gaceta-texto-input" rows="5" placeholder="Pega los artículos o texto completo de la Gaceta / Providencia..." style="width: 100%; padding: 8px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 13px;"></textarea>
+                </div>
+                <div class="modal-actions" style="display: flex; gap: 10px; justify-content: flex-end;">
+                    <button type="button" onclick="window.cerrarModalAnalizarGaceta()" style="background: #e2e8f0; color: #334155; border: none; padding: 9px 14px; border-radius: 8px; font-weight: 700; cursor: pointer;">Cancelar</button>
+                    <button type="button" id="btn-ejecutar-gaceta-ia" onclick="window.ejecutarAnalisisDocumentoGaceta()" style="background: #1e3a8a; color: #fff; border: none; padding: 9px 16px; border-radius: 8px; font-weight: 700; cursor: pointer;">⚖️ Analizar y Comparar con IA</button>
+                </div>
+            </div>
+        </div>
+    </div>
 
     <!-- ✨ MODAL IMPORTADOR INTELIGENTE DE ÓRDENES (IA) -->
     <div id="modal-leer-orden-ia" class="modal-overlay" style="display: none;">
@@ -6818,7 +7421,7 @@
             }
         }, 8000);
     </script>
-    <script type="module" src="admin_logic.js?v=20261223_v25"></script>
+    <script type="module" src="admin_logic.js?v=20261229_v26"></script>
 
 
     <!-- MODAL AUDITORIA INTERNA -->
@@ -7759,7 +8362,7 @@
             </button>
         </div>
         <div style="text-align: center; font-size: 10px; color: #94a3b8; padding: 4px 12px calc(6px + env(safe-area-inset-bottom, 0px)) 12px; font-family: monospace; background: #fafafa;">
-            F&B Parts Admin PWA v2026.12.23-v25
+            F&B Parts Admin PWA v2026.12.29-v26
         </div>
     </div>
 

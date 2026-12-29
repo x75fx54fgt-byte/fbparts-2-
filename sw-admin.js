@@ -66,8 +66,8 @@ self.addEventListener('notificationclick', (event) => {
 // 📦 GESTIÓN DE CACHÉ PWA Y ESTRATEGIAS OFFLINE
 // =========================================================================
 
-const SW_VERSION = '2026.12.23-v25';
-const CACHE_NAME = 'fbparts-admin-pwa-v25';
+const SW_VERSION = '2026.12.29-v26';
+const CACHE_NAME = 'fbparts-admin-pwa-v26';
 
 // Recursos base del App Shell (solo estáticos)
 const APP_SHELL = [
@@ -76,6 +76,7 @@ const APP_SHELL = [
     './manifest-admin.json',
     './styles.css',
     './styles-mobile-admin.css',
+    './contabilidad_fiscal.js',
     './img/logo-fb-parts.png',
     './img/icon-192.png',
     './img/icon-512.png',
