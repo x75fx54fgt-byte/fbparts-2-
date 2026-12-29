@@ -3,7 +3,7 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
         import { getFirestore, collection, getDocs, getDoc, setDoc, addDoc, doc, updateDoc, deleteDoc, query, where, arrayUnion, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
         import { getStorage, ref as storageRef, uploadBytes, getDownloadURL } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-storage.js";
         import { getMessaging, getToken, onMessage, isSupported } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-messaging.js";
-        import { initContabilidadModule } from "./contabilidad_fiscal.js?v=20261229_v34";
+        import { initContabilidadModule } from "./contabilidad_fiscal.js?v=20261229_v35";
 
         // 🤫 Silenciar banner promocional de Puter.js en consola
         if (typeof puter !== 'undefined') puter.quiet = true;
@@ -4277,7 +4277,7 @@ REGLAS CRÍTICAS:
             try {
                 if (typeof puter !== 'undefined' && puter.ai) {
                     try {
-                        const resp = await puter.ai.chat(promptIA, window._guiaImagenActualBase64, { model: 'gemini-3.8-flash' });
+                        const resp = await puter.ai.chat(promptIA, window._guiaImagenActualBase64, { model: 'gemini-3.6-flash' });
                         dataExtraida = window.parsearJSONRespuestaGuia(resp);
                     } catch (eModel) {
                         try {
@@ -4304,7 +4304,8 @@ REGLAS CRÍTICAS:
                             apiKey: geminiKey,
                             prompt: promptIA,
                             adjuntos: [{ mimeType, base64: base64Data }],
-                            generationConfig: { temperature: 0.1, maxOutputTokens: 1024 }
+                            generationConfig: { temperature: 0.1, maxOutputTokens: 1024 },
+                            allowPuterFallback: false
                         });
                         dataExtraida = window.parsearJSONRespuestaGuia(rGem?.rawText || '');
                     }
@@ -9100,18 +9101,32 @@ REGLAS CRÍTICAS:
             - Devuelve ÚNICAMENTE el texto listo para enviar por correo. No incluyas "Asunto:" ni comillas raras.`;
 
             try {
-                // Llamada nativa a la IA de Puter
-                const respuesta = await puter.ai.chat(promptTexto);
-                
-                // Puter.js devuelve el texto directamente o un objeto, extraemos el texto
-                const textoFinal = typeof respuesta === 'string' ? respuesta : respuesta.message.content;
-                
-                document.getElementById('ia-respuesta').value = textoFinal.trim();
+                let textoFinal = '';
+                try {
+                    const respuesta = await puter.ai.chat(promptTexto);
+                    textoFinal = window.extraerTextoRespuestaPuter
+                        ? window.extraerTextoRespuestaPuter(respuesta)
+                        : (typeof respuesta === 'string' ? respuesta : (respuesta?.message?.content || ''));
+                } catch (puterErr) {
+                    if (window.cargarConfigGeminiIA) await window.cargarConfigGeminiIA();
+                    const gKey = window.obtenerApiKeyGemini ? window.obtenerApiKeyGemini(false) : '';
+                    if (gKey && window.llamarGeminiIA) {
+                        const rGem = await window.llamarGeminiIA({
+                            apiKey: gKey,
+                            prompt: promptTexto,
+                            allowPuterFallback: false
+                        });
+                        textoFinal = rGem?.rawText || '';
+                    } else {
+                        throw puterErr;
+                    }
+                }
+
+                document.getElementById('ia-respuesta').value = String(textoFinal || '').trim();
                 btn.innerHTML = '<i class="fas fa-check"></i> ¡Correo Listo!';
-                
             } catch (error) {
-                console.error("Error con Puter API:", error);
-                alert("⚠️ Ocurrió un error con la IA de Puter:\n" + error.message);
+                console.error("Error con IA en correos:", error);
+                alert("⚠️ Ocurrió un error con la IA:\n" + (error?.userMessage || error?.message || error));
                 btn.innerHTML = '<i class="fas fa-exclamation-triangle"></i> Error';
             }
 
@@ -12504,13 +12519,13 @@ REGLAS OBLIGATORIAS:
             let origenAnalisis = 'ia';
             let errorAPI = '';
 
-            // 1A. Puter.js (Gemini 3.8 Flash -> modelo por defecto)
+            // 1A. Puter.js (Gemini 3.6 Flash -> modelo por defecto)
             if (typeof puter !== 'undefined' && puter.ai && typeof puter.ai.chat === 'function') {
                 try {
                     const fullPrompt = `${promptSistema}\n\n${promptUsuario}`;
                     let respuesta;
                     try {
-                        respuesta = await puter.ai.chat(fullPrompt, { model: 'gemini-3.8-flash' });
+                        respuesta = await puter.ai.chat(fullPrompt, { model: 'gemini-3.6-flash' });
                     } catch (eModel) {
                         respuesta = await puter.ai.chat(fullPrompt);
                     }
@@ -12540,7 +12555,8 @@ REGLAS OBLIGATORIAS:
                             generationConfig: {
                                 temperature: 0.1,
                                 responseMimeType: 'application/json'
-                            }
+                            },
+                            allowPuterFallback: false
                         });
                         const candidate = parsearRespuestaIAOrden(rGem?.rawText || '');
                         if (candidate && candidate.items && candidate.items.length > 0) {
@@ -12869,27 +12885,26 @@ REGLAS OBLIGATORIAS:
         };
 
         /**
-         * Configuración persistente en Firestore (configuracion/gemini_ia) + Motor Centralizado Gemini con Rotación Automática y Cooldown
+         * Configuración persistente en Firestore (configuracion/gemini_ia) + Motor Centralizado Híbrido (Gemini API con rotación + Puter.js fallback)
          */
-        window._GEMINI_MODELO_DEFAULT = 'gemini-2.5-flash';
+        window._GEMINI_MODELO_DEFAULT = 'gemini-3.6-flash';
         window._GEMINI_MODELS_CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutos
         window._GEMINI_COOLDOWN_429_MS = 60 * 1000;         // 60 segundos
         window._GEMINI_COOLDOWN_404_MS = 5 * 60 * 1000;     // 5 minutos
         window._GEMINI_COOLDOWN_503_MS = 30 * 1000;         // 30 segundos
         window._geminiConfig = window._geminiConfig || { apiKey: '', modelo: window._GEMINI_MODELO_DEFAULT };
         window._geminiConfigLoaded = Boolean(window._geminiConfigLoaded);
-        window._geminiModelsDiscoveryCache = window._geminiModelsDiscoveryCache || { key: '', fetchedAt: 0, models: null };
+        window._geminiModelsDiscoveryCache = window._geminiModelsDiscoveryCache || { key: '', fetchedAt: 0, models: null, ok: false };
         window._geminiModelCooldowns = window._geminiModelCooldowns || {};
 
-        const GEMINI_NON_TEXT_RE = /(?:live|decision|tts|image|imagen|veo|embedding|aqa|deep-research|computer-use|robotics|audio|native)/i;
-        const GEMINI_SEARCH_PRIORITY = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash'];
-        const GEMINI_GENERAL_PRIORITY = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-3.6-flash', 'gemini-helium', 'gemini-2.0-flash'];
+        const GEMINI_EXCLUDED_RE = /(?:2\.5|2\.0|4-argon|nano-banana|transcribe|omni|tts|image|imagen|veo|live|embedding|aqa|decision|computer-use|deep-research|robotics|audio|native)/i;
+        const GEMINI_GENERAL_PRIORITY = ['gemini-3.6-flash', 'gemini-3.5-flash-lite', 'gemini-3.8-flash', 'gemini-helium'];
 
         function esModeloTextoGeminiValido(raw) {
             const shortName = String(raw || '').trim().replace(/^models\//i, '').toLowerCase();
             if (!shortName) return false;
             if (!shortName.startsWith('gemini-') && shortName !== 'gemini-helium') return false;
-            return !GEMINI_NON_TEXT_RE.test(shortName);
+            return !GEMINI_EXCLUDED_RE.test(shortName);
         }
 
         function normalizarNombreModeloGemini(raw) {
@@ -12911,6 +12926,82 @@ REGLAS OBLIGATORIAS:
             if (!msg) return status ? `HTTP ${status}` : 'Error desconocido';
             return msg.slice(0, 140);
         }
+
+        window.extraerTextoRespuestaPuter = function(resp) {
+            if (!resp) return '';
+            if (typeof resp === 'string') return resp;
+            if (resp?.message?.content) {
+                const c = resp.message.content;
+                return Array.isArray(c) ? c.map(b => b?.text || (typeof b === 'string' ? b : '')).join('\n') : String(c);
+            }
+            if (resp?.content) {
+                const c = resp.content;
+                return Array.isArray(c) ? c.map(b => b?.text || (typeof b === 'string' ? b : '')).join('\n') : String(c);
+            }
+            if (resp?.text) return String(resp.text);
+            return '';
+        };
+
+        window.ejecutarPuterFallbackIA = async function(opts = {}) {
+            if (typeof puter === 'undefined' || !puter.ai || typeof puter.ai.chat !== 'function') {
+                throw new Error('Puter AI no está disponible en esta sesión.');
+            }
+            const sysTxt = typeof opts.systemInstruction === 'string'
+                ? opts.systemInstruction
+                : (opts.systemInstruction?.parts || []).map(p => p?.text || '').join('\n');
+            let userTxt = String(opts.prompt || opts.promptUsuario || '');
+            if (!userTxt && Array.isArray(opts.contents)) {
+                userTxt = opts.contents
+                    .flatMap(c => c?.parts || [])
+                    .map(p => p?.text || '')
+                    .filter(Boolean)
+                    .join('\n');
+            }
+
+            const imgUrls = [];
+            let hasPdf = false;
+            const textExtras = [];
+
+            const listaAdj = Array.isArray(opts.adjuntos) ? opts.adjuntos : [];
+            for (const adj of listaAdj) {
+                if (!adj?.base64) continue;
+                const mime = String(adj.mimeType || 'application/octet-stream').toLowerCase();
+                if (mime.startsWith('image/')) {
+                    imgUrls.push(`data:${mime};base64,${adj.base64}`);
+                } else if (mime.startsWith('text/')) {
+                    try {
+                        const bin = atob(adj.base64);
+                        const bytes = Uint8Array.from(bin, c => c.charCodeAt(0));
+                        const decoded = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
+                        if (decoded) textExtras.push(`[ADJUNTO ${adj.name || 'archivo.txt'}]:\n${decoded.slice(0, 18000)}`);
+                    } catch (_) {}
+                } else if (mime === 'application/pdf') {
+                    hasPdf = true;
+                }
+            }
+
+            if (hasPdf && imgUrls.length === 0 && textExtras.length === 0) {
+                throw new Error('Para analizar archivos PDF cuando Gemini API no tiene cuota, sube una foto/captura o pega el texto (o configura una Gemini API Key con cuota disponible).');
+            }
+
+            const promptFinal = [sysTxt, userTxt, ...textExtras].filter(Boolean).join('\n\n');
+            const resp = imgUrls.length > 0
+                ? await puter.ai.chat(promptFinal, imgUrls.length === 1 ? imgUrls[0] : imgUrls)
+                : await puter.ai.chat(promptFinal);
+
+            const rawText = window.extraerTextoRespuestaPuter(resp);
+            if (!rawText || !rawText.trim()) {
+                throw new Error('Puter AI devolvió una respuesta vacía.');
+            }
+            return {
+                rawText,
+                data: null,
+                model: 'puter-ai',
+                groundingMetadata: null,
+                fuentes: [],
+                usedFallback: true
+            };
+        };
 
         window.obtenerModeloGeminiActivo = function() {
             return normalizarNombreModeloGemini(window._geminiConfig?.modelo || window._GEMINI_MODELO_DEFAULT);
@@ -12967,7 +13058,7 @@ REGLAS OBLIGATORIAS:
             const modeloClean = normalizarNombreModeloGemini(modeloOpt || window._geminiConfig?.modelo || window._GEMINI_MODELO_DEFAULT);
             window._geminiConfig = { apiKey: keyClean, modelo: modeloClean };
             window._geminiConfigLoaded = true;
-            window._geminiModelsDiscoveryCache = { key: '', fetchedAt: 0, models: null };
+            window._geminiModelsDiscoveryCache = { key: '', fetchedAt: 0, models: null, ok: false };
             window._geminiModelCooldowns = {};
             if (keyClean) {
                 storageGuardar('fb_gemini_api_key', keyClean);
@@ -13059,9 +13150,9 @@ REGLAS OBLIGATORIAS:
             const keyClean = String(apiKey || '').trim();
             if (!keyClean) return [];
 
-            const cache = window._geminiModelsDiscoveryCache || { key: '', fetchedAt: 0, models: null };
+            const cache = window._geminiModelsDiscoveryCache || { key: '', fetchedAt: 0, models: null, ok: false };
             const ttl = Number(window._GEMINI_MODELS_CACHE_TTL_MS) || (30 * 60 * 1000);
-            if (!opts.forceRefresh && cache.key === keyClean && Array.isArray(cache.models) && (Date.now() - cache.fetchedAt) < ttl) {
+            if (!opts.forceRefresh && cache.key === keyClean && cache.ok && Array.isArray(cache.models) && (Date.now() - cache.fetchedAt) < ttl) {
                 return cache.models;
             }
 
@@ -13071,7 +13162,8 @@ REGLAS OBLIGATORIAS:
                     ...(opts.signal ? { signal: opts.signal } : {})
                 });
             } catch (_) {
-                return Array.isArray(cache.models) && cache.key === keyClean ? cache.models : [];
+                window._geminiModelsDiscoveryCache = { key: keyClean, fetchedAt: Date.now(), models: [], ok: false };
+                return [];
             }
 
             if (resp.status === 401 || resp.status === 403) {
@@ -13084,7 +13176,8 @@ REGLAS OBLIGATORIAS:
             }
 
             if (!resp.ok) {
-                return Array.isArray(cache.models) && cache.key === keyClean ? cache.models : [];
+                window._geminiModelsDiscoveryCache = { key: keyClean, fetchedAt: Date.now(), models: [], ok: false };
+                return [];
             }
 
             const data = await resp.json().catch(() => null);
@@ -13107,26 +13200,23 @@ REGLAS OBLIGATORIAS:
             window._geminiModelsDiscoveryCache = {
                 key: keyClean,
                 fetchedAt: Date.now(),
-                models: filtrados
+                models: filtrados,
+                ok: true
             };
             return filtrados;
         };
 
         window.obtenerListaRotacionModelosGemini = async function(apiKey, opts = {}) {
             const usaGoogleSearch = Boolean(opts.usaGoogleSearch);
-            const priorityBase = usaGoogleSearch ? GEMINI_SEARCH_PRIORITY : GEMINI_GENERAL_PRIORITY;
+            const priorityBase = GEMINI_GENERAL_PRIORITY;
             const descubiertos = await window.descubrirModelosGeminiDisponibles(apiKey, {
                 usaGoogleSearch,
                 forceRefresh: Boolean(opts.forceRefreshDiscovery),
                 signal: opts.signal
             });
+            const discoveryOk = Boolean(window._geminiModelsDiscoveryCache?.ok && window._geminiModelsDiscoveryCache?.key === String(apiKey || '').trim());
 
-            const esElegible = (modelId) => {
-                const lower = String(modelId || '').toLowerCase();
-                if (!esModeloTextoGeminiValido(lower)) return false;
-                if (usaGoogleSearch && /^gemini-3/i.test(lower)) return false;
-                return true;
-            };
+            const esElegible = (modelId) => esModeloTextoGeminiValido(modelId);
 
             const elegiblesDescubiertos = descubiertos.filter(esElegible);
             const ordenFinal = [];
@@ -13158,7 +13248,7 @@ REGLAS OBLIGATORIAS:
                     return score(b) - score(a);
                 });
                 restantes.forEach(agregarSiNuevo);
-            } else {
+            } else if (!discoveryOk) {
                 priorityBase.forEach(agregarSiNuevo);
             }
 
@@ -13191,10 +13281,28 @@ REGLAS OBLIGATORIAS:
                 await window.cargarConfigGeminiIA();
             }
             let apiKey = String(opts.apiKey || window.obtenerApiKeyGemini(false) || '').trim();
-            if (!apiKey && opts.pedirSiFalta) {
+
+            const usaGoogleSearch = Boolean(
+                opts.usarGoogleSearch
+                || (Array.isArray(opts.tools) && opts.tools.some(t => t && 'google_search' in t))
+            );
+            const puedeUsarPuterFallback = Boolean(
+                !usaGoogleSearch
+                && opts.allowPuterFallback !== false
+                && typeof puter !== 'undefined'
+                && puter.ai
+                && typeof puter.ai.chat === 'function'
+            );
+
+            if (!apiKey && opts.pedirSiFalta && !puedeUsarPuterFallback) {
                 apiKey = await window.configurarApiKeyGeminiAsync();
             }
+
             if (!apiKey) {
+                if (puedeUsarPuterFallback) {
+                    console.info('[Gemini -> Puter] Sin Gemini API Key configurada; usando Puter AI automáticamente.');
+                    return await window.ejecutarPuterFallbackIA(opts);
+                }
                 const eKey = new Error('Se requiere una Gemini API Key activa para usar esta función.');
                 eKey.userMessage = eKey.message;
                 throw eKey;
@@ -13223,11 +13331,6 @@ REGLAS OBLIGATORIAS:
             if (Array.isArray(opts.tools) && opts.tools.length > 0) {
                 bodyPayload.tools = opts.tools;
             }
-
-            const usaGoogleSearch = Boolean(
-                opts.usarGoogleSearch
-                || (Array.isArray(opts.tools) && opts.tools.some(t => t && 'google_search' in t))
-            );
 
             const candidatos = await window.obtenerListaRotacionModelosGemini(apiKey, {
                 usaGoogleSearch,
@@ -13331,7 +13434,23 @@ REGLAS OBLIGATORIAS:
             const resumenModelos = fallos
                 .map(f => `${f.model} (HTTP ${f.status || 'ERR'}: ${f.snippet})`)
                 .join(' | ');
-            console.warn('[Gemini Rotación] Todos los modelos fallaron:', resumenModelos || 'Sin modelos candidatos disponibles.');
+            console.warn('[Gemini Rotación] Todos los modelos Gemini fallaron:', resumenModelos || 'Sin modelos candidatos válidos.');
+
+            // Fallback transparente a Puter.js para tareas SIN búsqueda web
+            let puterErrMsg = '';
+            if (puedeUsarPuterFallback) {
+                try {
+                    console.info('[Gemini -> Puter] Activando fallback automático a Puter AI...');
+                    const puterRes = await window.ejecutarPuterFallbackIA(opts);
+                    return {
+                        ...puterRes,
+                        intentos: [...fallos, { model: 'puter-ai', status: 200 }]
+                    };
+                } catch (ePuterFb) {
+                    puterErrMsg = String(ePuterFb?.message || ePuterFb || 'Error en Puter AI').slice(0, 160);
+                    console.warn('[Gemini -> Puter] Falló también el fallback Puter AI:', puterErrMsg);
+                }
+            }
 
             const tiene429 = fallos.some(f => f.status === 429);
             const tieneLimitZero = /limit:\s*0\b/i.test(resumenModelos);
@@ -13348,8 +13467,9 @@ REGLAS OBLIGATORIAS:
             const sufijoAlternativa = usaGoogleSearch
                 ? ' Puedes usar "📄 Analizar Gaceta Oficial o Providencia (Subir PDF / Foto / Pegar Texto)" como alternativa.'
                 : '';
+            const sufijoPuter = puterErrMsg ? `\nRespaldo Puter AI: ${puterErrMsg}` : '';
 
-            const msgFinal = `${prefijo}${sufijoAlternativa}\nModelos probados: ${resumenModelos || 'ninguno disponible'}`;
+            const msgFinal = `${prefijo}${sufijoAlternativa}${sufijoPuter}\nModelos probados: ${resumenModelos || 'ninguno disponible'}`;
             const errFinal = new Error(msgFinal);
             errFinal.status = fallos[fallos.length - 1]?.status || 429;
             errFinal.userMessage = msgFinal;
@@ -13669,9 +13789,9 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
 
             let respPuter = null;
             try {
-                respPuter = await puter.ai.chat(promptPuter, { model: 'gemini-3.8-flash' });
+                respPuter = await puter.ai.chat(promptPuter, { model: 'gemini-3.6-flash' });
             } catch (mErr) {
-                console.warn("Fallo con modelo gemini-3.8-flash en Puter, reintentando con modelo por defecto:", mErr);
+                console.warn("Fallo con modelo gemini-3.6-flash en Puter, reintentando con modelo por defecto:", mErr);
                 try {
                     respPuter = await puter.ai.chat(promptPuter);
                 } catch (mErr2) {
@@ -13682,7 +13802,8 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
                         const rGem = await window.llamarGeminiIA({
                             apiKey: geminiKey,
                             prompt: promptPuter,
-                            generationConfig: { temperature: 0.2, maxOutputTokens: 1024 }
+                            generationConfig: { temperature: 0.2, maxOutputTokens: 1024 },
+                            allowPuterFallback: false
                         });
                         respPuter = rGem?.rawText || '';
                     } else {
@@ -14028,7 +14149,7 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
             try {
                 const pingPromise = (async () => {
                     try {
-                        return await puter.ai.chat('Ping', { model: 'gemini-3.8-flash' });
+                        return await puter.ai.chat('Ping', { model: 'gemini-3.6-flash' });
                     } catch (p1) {
                         return await puter.ai.chat('Ping');
                     }
@@ -23678,7 +23799,7 @@ REGLAS CRÍTICAS:
             try {
                 if (typeof puter !== 'undefined' && puter.ai) {
                     try {
-                        const resp = await puter.ai.chat(promptIA, window._precioFotoBase64, { model: 'gemini-3.8-flash' });
+                        const resp = await puter.ai.chat(promptIA, window._precioFotoBase64, { model: 'gemini-3.6-flash' });
                         dataExtraida = window.parsearJSONRespuestaPrecioFoto(resp);
                     } catch (ePuterModel) {
                         try {
@@ -23704,7 +23825,8 @@ REGLAS CRÍTICAS:
                             apiKey: geminiKey,
                             prompt: promptIA,
                             adjuntos: [{ mimeType, base64: base64Data }],
-                            generationConfig: { temperature: 0.1, maxOutputTokens: 1024 }
+                            generationConfig: { temperature: 0.1, maxOutputTokens: 1024 },
+                            allowPuterFallback: false
                         });
                         dataExtraida = window.parsearJSONRespuestaPrecioFoto(rGem?.rawText || '');
                     }
@@ -24668,19 +24790,19 @@ REGLAS CRÍTICAS:
                     let resp = null;
                     if (soloImagenes.length === 1) {
                         try {
-                            resp = await puter.ai.chat(fullPrompt, soloImagenes[0], { model: 'gemini-3.8-flash' });
+                            resp = await puter.ai.chat(fullPrompt, soloImagenes[0], { model: 'gemini-3.6-flash' });
                         } catch (e1) {
                             resp = await puter.ai.chat(fullPrompt, soloImagenes[0]);
                         }
                     } else if (soloImagenes.length > 1) {
                         try {
-                            resp = await puter.ai.chat(fullPrompt, soloImagenes, { model: 'gemini-3.8-flash' });
+                            resp = await puter.ai.chat(fullPrompt, soloImagenes, { model: 'gemini-3.6-flash' });
                         } catch (eMulti) {
                             resp = await puter.ai.chat(fullPrompt, soloImagenes[soloImagenes.length - 1]);
                         }
                     } else {
                         try {
-                            resp = await puter.ai.chat(fullPrompt, { model: 'gemini-3.8-flash' });
+                            resp = await puter.ai.chat(fullPrompt, { model: 'gemini-3.6-flash' });
                         } catch (e2) {
                             resp = await puter.ai.chat(fullPrompt);
                         }
@@ -24712,7 +24834,8 @@ REGLAS CRÍTICAS:
                             generationConfig: {
                                 temperature: 0.1,
                                 responseMimeType: 'application/json'
-                            }
+                            },
+                            allowPuterFallback: false
                         });
                         parsedJson = limpiarJSONRespuestaAsistenteIA(rGem?.rawText || '');
                         if (!parsedJson) errorUltimo = 'Gemini API no devolvió un JSON válido.';
@@ -29300,17 +29423,20 @@ Responde ÚNICAMENTE con un JSON válido siguiendo exactamente esta estructura:
     let origenAnalisis = 'local';
     const motivosFalloGemini = [];
 
+    let usoFallbackPuter = false;
     try {
         if (window.cargarConfigGeminiIA) await window.cargarConfigGeminiIA();
         const gKey = window.obtenerApiKeyGemini ? window.obtenerApiKeyGemini(false) : '';
-        if (gKey && window.llamarGeminiIA) {
+        if (window.llamarGeminiIA) {
             try {
                 const rG = await window.llamarGeminiIA({
                     apiKey: gKey,
                     systemInstruction: promptSys,
                     prompt: `MENSAJE DE WHATSAPP:\n${texto}`,
-                    generationConfig: { temperature: 0.1, responseMimeType: 'application/json' }
+                    generationConfig: { temperature: 0.1, responseMimeType: 'application/json' },
+                    allowPuterFallback: true
                 });
+                if (rG?.usedFallback) usoFallbackPuter = true;
                 parsed = limpiarJSON(rG?.rawText || '');
                 if (parsed && Array.isArray(parsed.paradas) && parsed.paradas.length > 0) {
                     origenAnalisis = 'gemini';
@@ -29320,16 +29446,15 @@ Responde ÚNICAMENTE con un JSON válido siguiendo exactamente esta estructura:
             } catch (errModel) {
                 const msgEx = errModel?.userMessage || errModel?.message || String(errModel);
                 motivosFalloGemini.push(msgEx);
-                console.warn('[Pegar Ruta WA] Fallo API Gemini ->', msgEx);
+                console.warn('[Pegar Ruta WA] Fallo API IA ->', msgEx);
             }
         } else {
-            motivosFalloGemini.push('API Key de Gemini no configurada');
-            console.info('[Pegar Ruta WA] Sin API Key de Gemini guardada; intentando Puter/Parser Local.');
+            motivosFalloGemini.push('Motor llamarGeminiIA no disponible');
         }
 
-        if (!parsed && typeof puter !== 'undefined' && puter.ai && typeof puter.ai.chat === 'function') {
+        if (!parsed && !usoFallbackPuter && typeof puter !== 'undefined' && puter.ai && typeof puter.ai.chat === 'function') {
             try {
-                const respP = await puter.ai.chat(`${promptSys}\n\nMENSAJE DE WHATSAPP:\n${texto}`, { model: 'gemini-3.8-flash' });
+                const respP = await puter.ai.chat(`${promptSys}\n\nMENSAJE DE WHATSAPP:\n${texto}`);
                 parsed = limpiarJSON(respP);
                 if (parsed && Array.isArray(parsed.paradas) && parsed.paradas.length > 0) {
                     origenAnalisis = 'gemini';
@@ -30259,9 +30384,14 @@ Responde ÚNICAMENTE con un JSON válido:
     try {
         if (typeof puter !== 'undefined' && puter.ai && typeof puter.ai.chat === 'function') {
             try {
-                const respP = await puter.ai.chat(`${promptSys}\n\n${promptUsr}`, { model: 'gemini-3.8-flash' });
+                const respP = await puter.ai.chat(`${promptSys}\n\n${promptUsr}`, { model: 'gemini-3.6-flash' });
                 parsed = limpiarJSON(respP);
-            } catch(eP) {}
+            } catch(eP) {
+                try {
+                    const respP2 = await puter.ai.chat(`${promptSys}\n\n${promptUsr}`);
+                    parsed = limpiarJSON(respP2);
+                } catch(eP2) {}
+            }
         }
         if (!parsed && window.llamarGeminiIA) {
             if (window.cargarConfigGeminiIA) await window.cargarConfigGeminiIA();
@@ -30271,7 +30401,8 @@ Responde ÚNICAMENTE con un JSON válido:
                     apiKey: gKey,
                     systemInstruction: promptSys,
                     prompt: promptUsr,
-                    generationConfig: { temperature: 0.1, responseMimeType: 'application/json' }
+                    generationConfig: { temperature: 0.1, responseMimeType: 'application/json' },
+                    allowPuterFallback: false
                 });
                 parsed = limpiarJSON(rG?.rawText || '');
             }
@@ -31496,9 +31627,14 @@ Responde ÚNICAMENTE con un JSON válido con esta estructura exacta:
     try {
         if (typeof puter !== 'undefined' && puter.ai && typeof puter.ai.chat === 'function') {
             try {
-                const respP = await puter.ai.chat(`${promptSys}\n\nHISTORIAL CRUDO:\n${rawText}`, { model: 'gemini-3.8-flash' });
+                const respP = await puter.ai.chat(`${promptSys}\n\nHISTORIAL CRUDO:\n${rawText}`, { model: 'gemini-3.6-flash' });
                 parsed = limpiarJSON(respP);
-            } catch(eP) { console.warn('Puter IA fallback intl:', eP); }
+            } catch(eP) {
+                try {
+                    const respDef = await puter.ai.chat(`${promptSys}\n\nHISTORIAL CRUDO:\n${rawText}`);
+                    parsed = limpiarJSON(respDef);
+                } catch(eP2) { console.warn('Puter IA fallback intl:', eP2); }
+            }
         }
         if (!parsed && window.llamarGeminiIA) {
             if (window.cargarConfigGeminiIA) await window.cargarConfigGeminiIA();
@@ -31508,7 +31644,8 @@ Responde ÚNICAMENTE con un JSON válido con esta estructura exacta:
                     apiKey: gKey,
                     systemInstruction: promptSys,
                     prompt: `HISTORIAL CRUDO:\n${rawText}`,
-                    generationConfig: { temperature: 0.1, responseMimeType: 'application/json' }
+                    generationConfig: { temperature: 0.1, responseMimeType: 'application/json' },
+                    allowPuterFallback: false
                 });
                 parsed = limpiarJSON(rG?.rawText || '');
             }

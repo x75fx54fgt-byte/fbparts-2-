@@ -2363,7 +2363,7 @@ export function initContabilidadModule(deps) {
 
         const pendientes = state.alertasGaceta.filter(a => a.estado === 'Pendiente de Revisión');
         const ultimoTs = state.alertasGaceta[0]?.timestamp || 0;
-        const diasSinScan = ultimoTs ? Math.floor((Date.now() - ultimaTs) / 86400000) : 999;
+        const diasSinScan = ultimoTs ? Math.floor((Date.now() - ultimoTs) / 86400000) : 999;
 
         if (recEl) {
             if (pendientes.length > 0 || diasSinScan > 7) {
@@ -3724,11 +3724,139 @@ export function initContabilidadModule(deps) {
         }
     }
 
-    async function ejecutarGeminiREST({ promptSistema, promptUsuario, usarGoogleSearch = false, adjuntos = [] }) {
-        const apiKey = await obtenerGeminiKeySilenciosaAsync(true);
-        if (!apiKey) {
-            throw new Error('Se requiere una Gemini API Key activa para esta consulta. Configúrala con el botón "🔑 API Key Gemini".');
+    function extraerTextoPuterContab(resp) {
+        if (!resp) return '';
+        if (typeof window.extraerTextoRespuestaPuter === 'function') {
+            return window.extraerTextoRespuestaPuter(resp);
         }
+        if (typeof resp === 'string') return resp;
+        if (resp?.message?.content) {
+            const c = resp.message.content;
+            return Array.isArray(c) ? c.map(b => b?.text || (typeof b === 'string' ? b : '')).join('\n') : String(c);
+        }
+        if (resp?.content) {
+            const c = resp.content;
+            return Array.isArray(c) ? c.map(b => b?.text || (typeof b === 'string' ? b : '')).join('\n') : String(c);
+        }
+        if (resp?.text) return String(resp.text);
+        return '';
+    }
+
+    function extraerFuentesWebPuter(resp, jsonParsed) {
+        const fuentes = [];
+        const vistos = new Set();
+        const agregar = (uri, title = '') => {
+            const u = String(uri || '').trim();
+            if (!/^https?:\/\//i.test(u) || vistos.has(u)) return;
+            vistos.add(u);
+            fuentes.push({ uri: u, title: String(title || u).trim() });
+        };
+
+        const citasRaw = [
+            ...(Array.isArray(resp?.citations) ? resp.citations : []),
+            ...(Array.isArray(resp?.message?.citations) ? resp.message.citations : [])
+        ];
+        citasRaw.forEach(c => {
+            if (typeof c === 'string') agregar(c);
+            else if (c && typeof c === 'object') agregar(c.url || c.uri || c.link, c.title || c.name);
+        });
+
+        const anots = [
+            ...(Array.isArray(resp?.annotations) ? resp.annotations : []),
+            ...(Array.isArray(resp?.message?.annotations) ? resp.message.annotations : [])
+        ];
+        anots.forEach(a => {
+            const uc = a?.url_citation || a;
+            if (uc?.url || uc?.uri) agregar(uc.url || uc.uri, uc.title);
+        });
+
+        if (jsonParsed && typeof jsonParsed === 'object') {
+            [...(jsonParsed.cambiosOficiales || []), ...(jsonParsed.enDiscusion || [])].forEach(item => {
+                const match = String(item?.fuente || '').match(/https?:\/\/[^\s<>"')\]]+/i);
+                if (match) agregar(match[0], item?.gaceta || item?.tema || match[0]);
+            });
+        }
+        return fuentes;
+    }
+
+    async function ejecutarGeminiREST({ promptSistema, promptUsuario, usarGoogleSearch = false, adjuntos = [] }) {
+        // 1) BÚSQUEDA WEB EN VIVO (Radar Reforma y Gaceta IA): Puter.js como motor PRINCIPAL
+        if (usarGoogleSearch) {
+            const erroresWeb = [];
+            const promptWeb = `${promptSistema}\n\n${promptUsuario}`;
+
+            if (typeof puter !== 'undefined' && puter.ai && typeof puter.ai.chat === 'function') {
+                const intentosWebPuter = [
+                    { tag: 'puter:perplexity/sonar-pro', run: () => puter.ai.chat(promptWeb, { model: 'perplexity/sonar-pro' }) },
+                    { tag: 'puter:perplexity/sonar', run: () => puter.ai.chat(promptWeb, { model: 'perplexity/sonar' }) },
+                    { tag: 'puter:web_search', run: () => puter.ai.chat(promptWeb, { tools: [{ type: 'web_search' }] }) }
+                ];
+                for (const intento of intentosWebPuter) {
+                    try {
+                        const respP = await intento.run();
+                        const rawText = extraerTextoPuterContab(respP);
+                        if (rawText && rawText.trim().length > 15) {
+                            const jsonParsed = extraerJsonTolerante(rawText);
+                            const fuentes = extraerFuentesWebPuter(respP, jsonParsed);
+                            return {
+                                rawText,
+                                json: jsonParsed,
+                                fuentes,
+                                model: intento.tag
+                            };
+                        }
+                        erroresWeb.push(`${intento.tag}: respuesta vacía`);
+                    } catch (eP) {
+                        const msgP = String(eP?.message || eP || 'no disponible').replace(/[\r\n]+/g, ' ').slice(0, 140);
+                        erroresWeb.push(`${intento.tag}: ${msgP}`);
+                        console.warn(`[Radar Gaceta Web] Fallo ${intento.tag}:`, msgP);
+                    }
+                }
+            } else {
+                erroresWeb.push('Puter AI no está cargado en esta sesión');
+            }
+
+            // Respaldo secundario con Gemini API + google_search SOLO si hay API Key guardada
+            const apiKeyWeb = await obtenerGeminiKeySilenciosaAsync(false);
+            if (apiKeyWeb && typeof window.llamarGeminiIA === 'function') {
+                try {
+                    const resGemWeb = await window.llamarGeminiIA({
+                        apiKey: apiKeyWeb,
+                        systemInstruction: promptSistema,
+                        prompt: promptUsuario,
+                        usarGoogleSearch: true,
+                        tools: [{ google_search: {} }],
+                        generationConfig: { temperature: 0.1 },
+                        allowPuterFallback: false,
+                        pedirSiFalta: false
+                    });
+                    return {
+                        rawText: resGemWeb.rawText || '',
+                        json: extraerJsonTolerante(resGemWeb.rawText || ''),
+                        fuentes: resGemWeb.fuentes || [],
+                        model: resGemWeb.model || 'gemini-google-search'
+                    };
+                } catch (eGemWeb) {
+                    const msgG = String(eGemWeb?.userMessage || eGemWeb?.message || 'Error en Gemini Google Search').replace(/[\r\n]+/g, ' ').slice(0, 220);
+                    erroresWeb.push(`Gemini Search: ${msgG}`);
+                }
+            } else if (!apiKeyWeb) {
+                erroresWeb.push('Sin Gemini API Key configurada para respaldo secundario');
+            }
+
+            // Regla estricta anti-alucinación: JAMÁS inventar con un modelo sin conexión web
+            const errOffline = new Error(
+                'Ningún motor con búsqueda web en vivo respondió para consultar la Gaceta Oficial / SENIAT (no se usó un modelo sin conexión para evitar alucinaciones).\n\n'
+                + '👉 Usa el botón verde "📄 Analizar Gaceta Oficial o Providencia (Subir PDF / Foto / Pegar Texto)" para analizar la gaceta o providencia directamente.\n\n'
+                + 'Motores verificados: ' + erroresWeb.join(' | ')
+            );
+            errOffline.userMessage = errOffline.message;
+            throw errOffline;
+        }
+
+        // 2) SIN BÚSQUEDA WEB (Analizar Gaceta PDF/Foto/Texto e Importar Providencia SPE):
+        // Gemini API gratuito con rotación válida primero; fallback automático transparente a Puter.js si falla o falta clave
+        const apiKey = await obtenerGeminiKeySilenciosaAsync(false);
 
         if (typeof window.llamarGeminiIA === 'function') {
             const res = await window.llamarGeminiIA({
@@ -3736,19 +3864,29 @@ export function initContabilidadModule(deps) {
                 systemInstruction: promptSistema,
                 prompt: promptUsuario,
                 adjuntos,
-                usarGoogleSearch: Boolean(usarGoogleSearch),
-                tools: usarGoogleSearch ? [{ google_search: {} }] : undefined,
-                generationConfig: usarGoogleSearch
-                    ? { temperature: 0.1 }
-                    : { temperature: 0.1, responseMimeType: 'application/json' },
-                pedirSiFalta: true
+                usarGoogleSearch: false,
+                generationConfig: { temperature: 0.1, responseMimeType: 'application/json' },
+                allowPuterFallback: true,
+                pedirSiFalta: false
             });
             return {
                 rawText: res.rawText || '',
                 json: extraerJsonTolerante(res.rawText || ''),
                 fuentes: res.fuentes || [],
-                model: res.model || 'gemini-2.5-flash'
+                model: res.model || 'gemini-3.6-flash'
             };
+        }
+
+        if (typeof puter !== 'undefined' && puter.ai && typeof puter.ai.chat === 'function') {
+            const imgs = (adjuntos || [])
+                .filter(a => a?.base64 && /^image\//i.test(String(a?.mimeType || '')))
+                .map(a => `data:${a.mimeType};base64,${a.base64}`);
+            const promptComb = `${promptSistema}\n\n${promptUsuario}`;
+            const respP = imgs.length > 0
+                ? await puter.ai.chat(promptComb, imgs.length === 1 ? imgs[0] : imgs)
+                : await puter.ai.chat(promptComb);
+            const rawText = extraerTextoPuterContab(respP);
+            return { rawText, json: extraerJsonTolerante(rawText), fuentes: [], model: 'puter-ai' };
         }
 
         throw new Error('El motor centralizado window.llamarGeminiIA no está inicializado.');
@@ -3988,11 +4126,11 @@ Separa estrictamente "✅ Oficial en Gaceta" de "⚠️ En Discusión / Proyecto
             toast('success', 'Consulta en Gaceta Oficial completada');
         } catch (err) {
             console.error('[Radar Gaceta IA]', err);
-            const msgLimpio = err?.userMessage || err?.message || 'No se pudo consultar la Gaceta Oficial con Gemini IA.';
+            const msgLimpio = err?.userMessage || err?.message || 'No se pudo consultar la Gaceta Oficial con IA.';
             const resBox = document.getElementById('contab-radar-resultado-activo');
             if (resBox) {
                 resBox.innerHTML = `<div style="background:#fef2f2; border:1.5px solid #fca5a5; color:#991b1b; padding:12px 14px; border-radius:10px; font-size:13px; line-height:1.45;">
-                    <strong>⚠️ Consulta en Gaceta Oficial / SENIAT no completada:</strong><br>${esc(msgLimpio)}
+                    <strong>⚠️ Consulta en Gaceta Oficial / SENIAT no completada:</strong><br>${esc(msgLimpio).replace(/\n/g, '<br>')}
                 </div>`;
             }
             alert(msgLimpio);
