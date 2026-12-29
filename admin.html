@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
     <script>
-        window.FB_PWA_VERSION = '2026.12.29-v31';
+        window.FB_PWA_VERSION = '2026.12.29-v32';
         window._pwaErroresLog = window._pwaErroresLog || [];
         window.registrarErrorPWA = function(tipo, mensaje, archivo, linea) {
             try {
@@ -182,8 +182,8 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js" crossorigin="anonymous"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js" crossorigin="anonymous"></script>
 
-    <link rel="stylesheet" href="styles.css?v=20261229_v31">
-    <link rel="stylesheet" href="styles-mobile-admin.css?v=20261229_v31">
+    <link rel="stylesheet" href="styles.css?v=20261229_v32">
+    <link rel="stylesheet" href="styles-mobile-admin.css?v=20261229_v32">
 
     <style>
 
@@ -1499,7 +1499,7 @@
                     </button>
                 </div>
                 <div id="sidebar-pwa-version-box" class="text-center text-[10px] text-gray-400 font-mono">
-                    PWA v<span id="sidebar-pwa-version">2026.12.29-v31</span>
+                    PWA v<span id="sidebar-pwa-version">2026.12.29-v32</span>
                 </div>
             </div>
         </aside>
@@ -3797,13 +3797,23 @@
                                     <i class="fas fa-map-pin" style="color:#0284c7;"></i>
                                     <span>Mapa Referencial</span>
                                     <span id="mapa-ruta-activa-label" style="font-size:10.5px; font-weight:700; color:#0369a1; background:#e0f2fe; padding:2px 8px; border-radius:999px;">Todas las rutas activas</span>
+                                    <span id="mapa-motor-badge" class="mapa-motor-badge">⏳ Verificando mapa...</span>
                                 </div>
-                                <button type="button" id="btn-mapa-ver-todas" onclick="window.enfocarRutaEnMapa(null)" style="display:none; background:#f1f5f9; color:#334155; border:1px solid #cbd5e1; padding:4px 9px; border-radius:6px; font-size:11px; font-weight:700; cursor:pointer;">
-                                    🗺️ Mostrar todas
-                                </button>
+                                <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                                    <button type="button" id="btn-mapa-reubicar" onclick="window.reubicarParadasRuta()" class="mapa-toolbar-btn" title="Re-intentar geolocalización de paradas pendientes">
+                                        🔄 Re-ubicar paradas
+                                    </button>
+                                    <button type="button" id="btn-mapa-ver-todas" onclick="window.enfocarRutaEnMapa(null)" class="mapa-toolbar-btn" style="display:none; background:#f1f5f9;">
+                                        🗺️ Mostrar todas
+                                    </button>
+                                    <button type="button" id="btn-config-gmaps" onclick="window.abrirModalConfigGoogleMaps()" class="mapa-toolbar-btn" title="Configurar API Key de Google Maps Platform">
+                                        ⚙️ Configurar Google Maps
+                                    </button>
+                                </div>
                             </div>
+                            <div id="mapa-gmaps-aviso" class="mapa-gmaps-aviso" style="display:none;"></div>
                             <div id="mapa-fijar-pin-banner" style="display:none; background:#fffbeb; border:1.5px solid #f59e0b; color:#92400e; padding:8px 10px; border-radius:8px; margin-bottom:8px; font-size:11.5px; font-weight:700;"></div>
-                            <div id="admin-map" style="height: 275px; border-radius: 8px; z-index: 1;"></div>
+                            <div id="admin-map" style="height: 295px; border-radius: 8px; position: relative; z-index: 1; overflow: hidden;"></div>
                             <div id="mapa-ruta-resumen-bar" style="display:none; margin-top:8px;"></div>
                         </div>
                     </div>
@@ -6015,6 +6025,55 @@
     </div>
 
     <!-- ========================================== -->
+    <!-- ⚙️ DIALOG NATIVO: CONFIGURACIÓN GOOGLE MAPS -->
+    <!-- ========================================== -->
+    <dialog id="modal-config-gmaps" class="fb-native-dialog" aria-labelledby="titulo-modal-config-gmaps" onclick="if(event.target===this) window.cerrarModalConfigGoogleMaps()">
+        <div class="fb-native-dialog-body">
+            <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:2px solid #0284c7; padding-bottom:10px; margin-bottom:12px; gap:8px;">
+                <h1 id="titulo-modal-config-gmaps" style="margin:0; font-size:16px; color:#0369a1; font-weight:900; display:flex; align-items:center; gap:7px;">
+                    <span>⚙️</span> Configurar Google Maps Platform
+                </h1>
+                <button type="button" autofocus aria-label="Cerrar configuración de Google Maps" onclick="window.cerrarModalConfigGoogleMaps()" style="background:#f1f5f9; border:none; width:34px; height:34px; border-radius:50%; cursor:pointer; font-size:18px; font-weight:bold; color:#334155;">&times;</button>
+            </div>
+
+            <div style="background:#f0f9ff; border:1px solid #bae6fd; border-radius:9px; padding:10px 12px; margin-bottom:12px; font-size:11.5px; color:#0c4a6e; line-height:1.45;">
+                <strong>APIs requeridas en Google Cloud Console:</strong><br>
+                • <code>Maps JavaScript API</code> (mapa + pines <code>AdvancedMarkerElement</code>)<br>
+                • <code>Routes API</code> (trazado real por calles y duración)<br>
+                • <code>Geocoding API</code> (respaldo de direcciones de texto)<br>
+                <span style="display:block; margin-top:4px; color:#475569;">🔒 Aplica restricción por dominio HTTP referrer en tu proyecto GCP (ej. <code>https://www.fybparts.com/*</code>). Se guarda de forma segura en Firestore (<code>configuracion/google_maps</code>).</span>
+            </div>
+
+            <div style="margin-bottom:12px;">
+                <label for="gmaps-api-key-input" style="display:block; font-size:11.5px; font-weight:800; color:#334155; margin-bottom:5px;">API Key de Google Maps Platform *</label>
+                <div style="display:flex; gap:6px; align-items:center;">
+                    <input type="password" id="gmaps-api-key-input" autocomplete="off" spellcheck="false" placeholder="AIzaSy..." style="flex:1; padding:9px 10px; border:1.5px solid #cbd5e1; border-radius:8px; font-size:13px; font-family:monospace; box-sizing:border-box;">
+                    <button type="button" onclick="window.toggleVisibilidadKeyGoogleMaps()" aria-label="Mostrar u ocultar clave" style="background:#f1f5f9; border:1px solid #cbd5e1; padding:9px 11px; border-radius:8px; cursor:pointer; font-size:13px;" title="Mostrar / ocultar clave">👁️</button>
+                </div>
+            </div>
+
+            <div style="margin-bottom:12px;">
+                <label for="gmaps-map-id-input" style="display:block; font-size:11.5px; font-weight:800; color:#334155; margin-bottom:5px;">Map ID (Opcional — deja vacío para <code>DEMO_MAP_ID</code>)</label>
+                <input type="text" id="gmaps-map-id-input" autocomplete="off" spellcheck="false" placeholder="DEMO_MAP_ID o tu Map ID personalizado" style="width:100%; padding:8px 10px; border:1px solid #cbd5e1; border-radius:8px; font-size:12.5px; font-family:monospace; box-sizing:border-box;">
+            </div>
+
+            <div id="gmaps-config-estado" style="display:none; padding:8px 10px; border-radius:8px; font-size:11.5px; font-weight:700; margin-bottom:12px;"></div>
+
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-top:6px;">
+                <button type="button" id="btn-limpiar-gmaps-key" onclick="window.eliminarConfigGoogleMaps()" style="display:none; background:#fef2f2; color:#b91c1c; border:1px solid #fca5a5; padding:8px 12px; border-radius:8px; font-size:12px; font-weight:700; cursor:pointer;">
+                    🗑️ Quitar Clave
+                </button>
+                <div style="display:flex; gap:8px; margin-left:auto; flex-wrap:wrap;">
+                    <button type="button" onclick="window.cerrarModalConfigGoogleMaps()" class="btn-cancel">Cancelar</button>
+                    <button type="button" id="btn-guardar-config-gmaps" onclick="window.guardarConfigGoogleMaps()" style="background:#0284c7; color:#ffffff; border:none; padding:9px 16px; border-radius:8px; font-size:12.5px; font-weight:800; cursor:pointer;">
+                        💾 Guardar y Activar
+                    </button>
+                </div>
+            </div>
+        </div>
+    </dialog>
+
+    <!-- ========================================== -->
     <!-- 🤖 WIDGET FLOTANTE: ANALISTA IA CON MEMORIA -->
     <!-- ========================================== -->
     <div id="admin-ai-widget" style="position: fixed; bottom: 25px; right: 25px; z-index: 99999; font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif;">
@@ -7614,7 +7673,7 @@
             }
         }, 8000);
     </script>
-    <script type="module" src="admin_logic.js?v=20261229_v31"></script>
+    <script type="module" src="admin_logic.js?v=20261229_v32"></script>
 
 
     <!-- MODAL AUDITORIA INTERNA -->
@@ -8555,7 +8614,7 @@
             </button>
         </div>
         <div style="text-align: center; font-size: 10px; color: #94a3b8; padding: 4px 12px calc(6px + env(safe-area-inset-bottom, 0px)) 12px; font-family: monospace; background: #fafafa;">
-            F&B Parts Admin PWA v2026.12.29-v31
+            F&B Parts Admin PWA v2026.12.29-v32
         </div>
     </div>
 

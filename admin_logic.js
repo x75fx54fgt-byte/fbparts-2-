@@ -3,7 +3,7 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
         import { getFirestore, collection, getDocs, getDoc, setDoc, addDoc, doc, updateDoc, deleteDoc, query, where, arrayUnion, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
         import { getStorage, ref as storageRef, uploadBytes, getDownloadURL } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-storage.js";
         import { getMessaging, getToken, onMessage, isSupported } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-messaging.js";
-        import { initContabilidadModule } from "./contabilidad_fiscal.js?v=20261229_v31";
+        import { initContabilidadModule } from "./contabilidad_fiscal.js?v=20261229_v32";
 
         // 🤫 Silenciar banner promocional de Puter.js en consola
         if (typeof puter !== 'undefined') puter.quiet = true;
@@ -14785,37 +14785,473 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
             "Moto C": "#8e44ad"  // Morado
         };
 
-        window.iniciarMapaAdmin = function() {
+        // =========================================================================
+        // 🗺️ GOOGLE MAPS PLATFORM INTERNO (CONFIG FIRESTORE + LOADER + ROUTES API)
+        // =========================================================================
+        window._googleMapsConfig = window._googleMapsConfig || { apiKey: '', mapId: '' };
+        window._googleMapsEstado = window._googleMapsEstado || 'idle'; // idle | loading | ready | error
+        window._googleMapsErrorMsg = window._googleMapsErrorMsg || '';
+        window._googleMapsLoadedKey = window._googleMapsLoadedKey || '';
+        window._googleMapsInitPromise = null;
+        window._googleRoutesCache = window._googleRoutesCache || {};
+        window._rutaDistanciaRealMap = window._rutaDistanciaRealMap || {};
+        window._gmapsWaypointsOverlays = window._gmapsWaypointsOverlays || [];
+        window._gmapsPolylineOverlays = window._gmapsPolylineOverlays || [];
+        window._gmapsMotoMarkers = window._gmapsMotoMarkers || {};
+        window._gmapsTempMarker = null;
+        window._gmapsInfoWindow = null;
+
+        window.actualizarEstadoBadgeMapaAdmin = function() {
+            const badge = document.getElementById('mapa-motor-badge');
+            const aviso = document.getElementById('mapa-gmaps-aviso');
+            const key = String(window._googleMapsConfig?.apiKey || '').trim();
+            const esc = (v) => SecuritySanitizer.escapeHtml(String(v ?? ''));
+
+            if (window._googleMapsEstado === 'ready' && window.mapaGoogleAdmin) {
+                if (badge) {
+                    badge.textContent = '🗺️ Google Maps';
+                    badge.className = 'mapa-motor-badge is-google';
+                }
+                if (aviso) {
+                    aviso.style.display = 'none';
+                    aviso.innerHTML = '';
+                }
+                return;
+            }
+
+            if (!key) {
+                if (badge) {
+                    badge.textContent = '🗺️ Mapa Referencial (Respaldo)';
+                    badge.className = 'mapa-motor-badge is-fallback';
+                }
+                if (aviso) {
+                    aviso.innerHTML = `
+                        <span>⚙️ Configura la <strong>API Key de Google Maps Platform</strong> en Firestore para activar pines oficiales y rutas reales por calles (usando mapa referencial temporal).</span>
+                        <button type="button" onclick="window.abrirModalConfigGoogleMaps()" style="background:#0284c7; color:#fff; border:none; padding:4px 10px; border-radius:6px; font-size:11px; font-weight:800; cursor:pointer;">⚙️ Pegar API Key</button>
+                    `;
+                    aviso.style.display = 'flex';
+                }
+            } else if (window._googleMapsEstado === 'error') {
+                if (badge) {
+                    badge.textContent = '⚠️ Google Maps (Respaldo)';
+                    badge.className = 'mapa-motor-badge is-fallback';
+                }
+                if (aviso) {
+                    const errTxt = window._googleMapsErrorMsg || 'Verifica la clave o APIs habilitadas (Maps JS, Routes, Geocoding).';
+                    aviso.innerHTML = `
+                        <span>⚠️ <strong>Google Maps no pudo cargar:</strong> ${esc(errTxt)} — Usando mapa referencial temporal.</span>
+                        <button type="button" onclick="window.abrirModalConfigGoogleMaps()" style="background:#b45309; color:#fff; border:none; padding:4px 10px; border-radius:6px; font-size:11px; font-weight:800; cursor:pointer;">⚙️ Revisar API Key</button>
+                    `;
+                    aviso.style.display = 'flex';
+                }
+            } else {
+                if (badge) {
+                    badge.textContent = '⏳ Cargando Google Maps...';
+                    badge.className = 'mapa-motor-badge';
+                }
+            }
+        };
+
+        window.cargarConfigGoogleMaps = async function(forceRefresh = false) {
+            if (!forceRefresh && window._googleMapsConfigLoaded && window._googleMapsConfig) {
+                return window._googleMapsConfig;
+            }
+            try {
+                const snap = await getDoc(doc(db, 'configuracion', 'google_maps'));
+                if (snap.exists()) {
+                    const d = snap.data() || {};
+                    window._googleMapsConfig = {
+                        apiKey: String(d.apiKey || '').trim(),
+                        mapId: String(d.mapId || '').trim()
+                    };
+                } else {
+                    window._googleMapsConfig = { apiKey: '', mapId: '' };
+                }
+                window._googleMapsConfigLoaded = true;
+            } catch (err) {
+                console.warn('[Google Maps Config] Error leyendo configuracion/google_maps:', err?.message || err);
+            }
+            return window._googleMapsConfig;
+        };
+
+        window.abrirModalConfigGoogleMaps = async function() {
+            const dlg = document.getElementById('modal-config-gmaps');
+            if (!dlg) return;
+            const cfg = await window.cargarConfigGoogleMaps(true);
+            const inKey = document.getElementById('gmaps-api-key-input');
+            const inMapId = document.getElementById('gmaps-map-id-input');
+            const btnDel = document.getElementById('btn-limpiar-gmaps-key');
+            const estadoEl = document.getElementById('gmaps-config-estado');
+
+            if (inKey) {
+                inKey.type = 'password';
+                inKey.value = cfg.apiKey || '';
+            }
+            if (inMapId) inMapId.value = cfg.mapId || '';
+            if (btnDel) btnDel.style.display = cfg.apiKey ? 'inline-flex' : 'none';
+            if (estadoEl) {
+                if (cfg.apiKey && window._googleMapsEstado === 'ready') {
+                    estadoEl.textContent = '✅ Google Maps Platform activo en este navegador.';
+                    estadoEl.style.cssText = 'display:block; padding:8px 10px; border-radius:8px; font-size:11.5px; font-weight:700; margin-bottom:12px; background:#ecfdf5; color:#047857; border:1px solid #6ee7b7;';
+                } else if (window._googleMapsEstado === 'error' && window._googleMapsErrorMsg) {
+                    estadoEl.textContent = `⚠️ Último error: ${window._googleMapsErrorMsg}`;
+                    estadoEl.style.cssText = 'display:block; padding:8px 10px; border-radius:8px; font-size:11.5px; font-weight:700; margin-bottom:12px; background:#fef2f2; color:#991b1b; border:1px solid #fca5a5;';
+                } else {
+                    estadoEl.style.display = 'none';
+                    estadoEl.textContent = '';
+                }
+            }
+
+            if (typeof dlg.showModal === 'function') {
+                if (!dlg.open) dlg.showModal();
+            } else {
+                dlg.setAttribute('open', 'open');
+            }
+        };
+
+        window.cerrarModalConfigGoogleMaps = function() {
+            const dlg = document.getElementById('modal-config-gmaps');
+            if (!dlg) return;
+            if (typeof dlg.close === 'function' && dlg.open) {
+                dlg.close();
+            } else {
+                dlg.removeAttribute('open');
+            }
+        };
+
+        window.toggleVisibilidadKeyGoogleMaps = function() {
+            const inKey = document.getElementById('gmaps-api-key-input');
+            if (!inKey) return;
+            inKey.type = inKey.type === 'password' ? 'text' : 'password';
+        };
+
+        window.guardarConfigGoogleMaps = async function() {
+            const inKey = document.getElementById('gmaps-api-key-input');
+            const inMapId = document.getElementById('gmaps-map-id-input');
+            const btnSave = document.getElementById('btn-guardar-config-gmaps');
+            const apiKey = String(inKey ? inKey.value : '').trim();
+            const mapId = SecuritySanitizer.cleanText(String(inMapId ? inMapId.value : '').trim(), 80);
+
+            if (!apiKey || apiKey.length < 18 || /\s/.test(apiKey)) {
+                alert('⚠️ Ingresa una API Key válida de Google Maps Platform (sin espacios).');
+                return;
+            }
+
+            const prevKey = window._googleMapsLoadedKey || '';
+            const oldHtml = btnSave ? btnSave.innerHTML : '';
+            if (btnSave) { btnSave.disabled = true; btnSave.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Guardando...'; }
+
+            try {
+                await setDoc(doc(db, 'configuracion', 'google_maps'), {
+                    apiKey,
+                    mapId: mapId || 'DEMO_MAP_ID',
+                    updatedAt: new Date().toISOString()
+                }, { merge: true });
+
+                window._googleMapsConfig = { apiKey, mapId: mapId || 'DEMO_MAP_ID' };
+                window._googleMapsConfigLoaded = true;
+                window._googleMapsErrorMsg = '';
+                window._googleRoutesCache = {};
+                window._rutaDistanciaRealMap = {};
+
+                window.cerrarModalConfigGoogleMaps();
+
+                if (prevKey && prevKey !== apiKey && window.google?.maps) {
+                    if (typeof window.mostrarToastAdmin === 'function') {
+                        window.mostrarToastAdmin('✅ Nueva API Key guardada. Recargando para aplicar la clave limpia...', 'success');
+                    }
+                    setTimeout(() => window.location.reload(), 650);
+                    return;
+                }
+
+                window._googleMapsEstado = 'idle';
+                window.mapaGoogleAdmin = null;
+                window._googleMapsInitPromise = null;
+                await window.iniciarMapaAdmin({ forceGoogleReload: true });
+                if (typeof window.mostrarToastAdmin === 'function' && window._googleMapsEstado === 'ready') {
+                    window.mostrarToastAdmin('✅ Google Maps Platform activado correctamente.', 'success');
+                }
+            } catch (err) {
+                console.error('Error guardando configuracion/google_maps:', err);
+                alert('❌ No se pudo guardar en Firestore: ' + (err?.message || err));
+            } finally {
+                if (btnSave) { btnSave.disabled = false; btnSave.innerHTML = oldHtml || '💾 Guardar y Activar'; }
+            }
+        };
+
+        window.eliminarConfigGoogleMaps = async function() {
+            if (!confirm('¿Quitar la API Key de Google Maps guardada y volver al mapa referencial temporal?')) return;
+            try {
+                await setDoc(doc(db, 'configuracion', 'google_maps'), {
+                    apiKey: '',
+                    updatedAt: new Date().toISOString()
+                }, { merge: true });
+                window._googleMapsConfig = { apiKey: '', mapId: '' };
+                window._googleMapsConfigLoaded = true;
+                window._googleMapsEstado = 'idle';
+                window._googleMapsErrorMsg = '';
+                window.mapaGoogleAdmin = null;
+                window._gmapsWaypointsOverlays = [];
+                window._gmapsPolylineOverlays = [];
+                window._gmapsMotoMarkers = {};
+                window._rutaDistanciaRealMap = {};
+                window.cerrarModalConfigGoogleMaps();
+                await window.iniciarMapaAdmin();
+            } catch (err) {
+                alert('❌ No se pudo limpiar la configuración: ' + (err?.message || err));
+            }
+        };
+
+        window.cargarGoogleMapsSDK = function(apiKey) {
+            const keyClean = String(apiKey || '').trim();
+            if (!keyClean) return Promise.reject(new Error('Sin API Key configurada'));
+
+            if (window.google?.maps && typeof window.google.maps.importLibrary === 'function') {
+                return Promise.resolve(window.google.maps);
+            }
+            if (window._googleMapsSdkPromise) {
+                return window._googleMapsSdkPromise;
+            }
+
+            window._googleMapsLoadedKey = keyClean;
+            window._googleMapsErrorMsg = '';
+
+            const prevAuthFail = window.gm_authFailure;
+            window.gm_authFailure = function() {
+                window._googleMapsEstado = 'error';
+                window._googleMapsErrorMsg = 'API Key rechazada por Google (revisa restricciones HTTP referrer, facturación o APIs habilitadas).';
+                window.mapaGoogleAdmin = null;
+                window.actualizarEstadoBadgeMapaAdmin();
+                window.iniciarLeafletFallbackAdmin();
+                if (typeof prevAuthFail === 'function') {
+                    try { prevAuthFail(); } catch (_) {}
+                }
+            };
+
+            window._googleMapsSdkPromise = new Promise((resolve, reject) => {
+                try {
+                    // Cargador oficial dinámico inline de Google Maps Platform (v=weekly, loading=async, importLibrary)
+                    ((g) => {
+                        var h, a, k, p = "The Google Maps JavaScript API", c = "google", l = "importLibrary", q = "__ib__", m = document, b = window;
+                        b = b[c] || (b[c] = {});
+                        var d = b.maps || (b.maps = {}), r = new Set(), e = new URLSearchParams();
+                        var u = () => h || (h = new Promise(async (f, n) => {
+                            await (a = m.createElement("script"));
+                            e.set("libraries", [...r] + "");
+                            for (k in g) e.set(k.replace(/[A-Z]/g, t => "_" + t[0].toLowerCase()), g[k]);
+                            e.set("callback", c + ".maps." + q);
+                            e.set("loading", "async");
+                            a.src = `https://maps.${c}apis.com/maps/api/js?` + e;
+                            a.dataset.fbGmapsLoader = "1";
+                            d[q] = f;
+                            a.onerror = () => (h = n(Error(p + " could not load.")));
+                            a.nonce = m.querySelector("script[nonce]")?.nonce || "";
+                            m.head.append(a);
+                        }));
+                        d[l] ? console.warn(p + " only loads once. Ignoring:", g) : d[l] = (f, ...n) => r.add(f) && u().then(() => d[l](f, ...n));
+                    })({
+                        key: keyClean,
+                        v: "weekly",
+                        language: "es",
+                        region: "VE"
+                    });
+
+                    window.google.maps.importLibrary('maps')
+                        .then(() => resolve(window.google.maps))
+                        .catch((errLib) => {
+                            window._googleMapsSdkPromise = null;
+                            reject(errLib);
+                        });
+                } catch (errBoot) {
+                    window._googleMapsSdkPromise = null;
+                    reject(errBoot);
+                }
+            });
+
+            return window._googleMapsSdkPromise;
+        };
+
+        window.construirLinkRutaCompletaGoogleMaps = function(puntos = []) {
+            const validos = (Array.isArray(puntos) ? puntos : []).filter(p => p && window.esCoordenadaValidaAdmin && window.esCoordenadaValidaAdmin(p.lat, p.lng));
+            if (validos.length === 0) return '';
+            if (validos.length === 1) {
+                return `https://www.google.com/maps/search/?api=1&query=${validos[0].lat},${validos[0].lng}`;
+            }
+            const orig = `${validos[0].lat},${validos[0].lng}`;
+            const dest = `${validos[validos.length - 1].lat},${validos[validos.length - 1].lng}`;
+            const mids = validos.slice(1, -1).slice(0, 23).map(p => `${p.lat},${p.lng}`);
+            const params = new URLSearchParams({
+                api: '1',
+                origin: orig,
+                destination: dest,
+                travelmode: 'driving'
+            });
+            if (mids.length > 0) params.set('waypoints', mids.join('|'));
+            return `https://www.google.com/maps/dir/?${params.toString()}`;
+        };
+
+        window.calcularRutaRealGoogleMaps = async function(puntosConCoords = []) {
+            const pts = (Array.isArray(puntosConCoords) ? puntosConCoords : []).filter(p => p && window.esCoordenadaValidaAdmin(p.lat, p.lng));
+            if (pts.length < 2) {
+                return { path: pts.map(p => ({ lat: Number(p.lat), lng: Number(p.lng) })), isRoadRoute: false, km: 0, durationMin: 0, source: 'single' };
+            }
+
+            const wayKey = pts.map(p => `${Number(p.lat).toFixed(5)},${Number(p.lng).toFixed(5)}`).join('|');
+            if (window._googleRoutesCache[wayKey]) {
+                return window._googleRoutesCache[wayKey];
+            }
+
+            const cfg = window._googleMapsConfig || {};
+            const apiKey = String(cfg.apiKey || '').trim();
+            const originLit = { lat: Number(pts[0].lat), lng: Number(pts[0].lng) };
+            const destLit = { lat: Number(pts[pts.length - 1].lat), lng: Number(pts[pts.length - 1].lng) };
+            const midsSlice = pts.slice(1, -1).slice(0, 25);
+
+            // 1) Intento primario: librería moderna Google Maps JS 'routes' (Route.computeRoutes)
+            if (window.google?.maps && typeof window.google.maps.importLibrary === 'function') {
+                try {
+                    const { Route } = await window.google.maps.importLibrary('routes');
+                    if (Route && typeof Route.computeRoutes === 'function') {
+                        const intermediatesJs = midsSlice.map(p => ({ location: { lat: Number(p.lat), lng: Number(p.lng) } }));
+                        const modesToTry = ['TWO_WHEELER', 'DRIVING'];
+                        for (const mode of modesToTry) {
+                            try {
+                                const req = {
+                                    origin: originLit,
+                                    destination: destLit,
+                                    ...(intermediatesJs.length > 0 ? { intermediates: intermediatesJs, optimizeWaypointOrder: false } : {}),
+                                    travelMode: mode,
+                                    fields: ['path', 'distanceMeters', 'durationMillis', 'legs'],
+                                    internalUsageAttributionIds: ['gmp_git_agentskills_v1']
+                                };
+                                const res = await Route.computeRoutes(req);
+                                const route0 = res && Array.isArray(res.routes) ? res.routes[0] : null;
+                                if (route0 && Array.isArray(route0.path) && route0.path.length >= 2) {
+                                    let distM = Number(route0.distanceMeters) || 0;
+                                    let durMs = Number(route0.durationMillis) || 0;
+                                    if ((!distM || !durMs) && Array.isArray(route0.legs)) {
+                                        if (!distM) distM = route0.legs.reduce((s, lg) => s + (Number(lg?.distanceMeters) || 0), 0);
+                                        if (!durMs) durMs = route0.legs.reduce((s, lg) => s + (Number(lg?.durationMillis) || 0), 0);
+                                    }
+                                    const out = {
+                                        path: route0.path,
+                                        isRoadRoute: true,
+                                        km: Math.round((distM / 1000) * 10) / 10,
+                                        durationMin: durMs > 0 ? Math.max(1, Math.round(durMs / 60000)) : 0,
+                                        travelMode: mode,
+                                        source: 'js_routes_api'
+                                    };
+                                    window._googleRoutesCache[wayKey] = out;
+                                    return out;
+                                }
+                            } catch (errMode) {
+                                if (mode === 'DRIVING') {
+                                    console.warn('[Google Routes JS] No se pudo calcular ruta por calles:', errMode?.message || errMode);
+                                }
+                            }
+                        }
+                    }
+                } catch (errLib) {
+                    console.warn('[Google Routes JS] Librería routes no disponible en sesión:', errLib?.message || errLib);
+                }
+            }
+
+            // 2) Respaldo automático: REST Routes API directions/v2:computeRoutes + decodePath
+            if (apiKey && window.google?.maps && typeof window.google.maps.importLibrary === 'function') {
+                const toRestWp = (pt) => ({ location: { latLng: { latitude: Number(pt.lat), longitude: Number(pt.lng) } } });
+                const intermediatesRest = midsSlice.map(toRestWp);
+                for (const restMode of ['TWO_WHEELER', 'DRIVE']) {
+                    try {
+                        const rHttp = await fetch('https://routes.googleapis.com/directions/v2:computeRoutes', {
+                            method: 'POST',
+                            headers: {
+                                'Content-Type': 'application/json',
+                                'X-Goog-Api-Key': apiKey,
+                                'X-Goog-FieldMask': 'routes.distanceMeters,routes.duration,routes.polyline.encodedPolyline'
+                            },
+                            body: JSON.stringify({
+                                origin: toRestWp(pts[0]),
+                                destination: toRestWp(pts[pts.length - 1]),
+                                ...(intermediatesRest.length > 0 ? { intermediates: intermediatesRest, optimizeWaypointOrder: false } : {}),
+                                travelMode: restMode
+                            })
+                        });
+                        if (!rHttp.ok) continue;
+                        const dataRest = await rHttp.json().catch(() => null);
+                        const routeRest = dataRest && Array.isArray(dataRest.routes) ? dataRest.routes[0] : null;
+                        const encoded = routeRest?.polyline?.encodedPolyline || '';
+                        if (encoded) {
+                            const { encoding } = await window.google.maps.importLibrary('geometry');
+                            const decodedPath = encoding && typeof encoding.decodePath === 'function'
+                                ? encoding.decodePath(encoded)
+                                : [];
+                            if (decodedPath && decodedPath.length >= 2) {
+                                const distM = Number(routeRest.distanceMeters) || 0;
+                                const durSec = parseFloat(String(routeRest.duration || '0').replace(/s$/i, '')) || 0;
+                                const outRest = {
+                                    path: decodedPath,
+                                    isRoadRoute: true,
+                                    km: Math.round((distM / 1000) * 10) / 10,
+                                    durationMin: durSec > 0 ? Math.max(1, Math.round(durSec / 60)) : 0,
+                                    travelMode: restMode,
+                                    source: 'rest_routes_api'
+                                };
+                                window._googleRoutesCache[wayKey] = outRest;
+                                return outRest;
+                            }
+                        }
+                    } catch (errRest) {
+                        if (restMode === 'DRIVE') {
+                            console.warn('[Google Routes REST] Fallback a línea punteada:', errRest?.message || errRest);
+                        }
+                    }
+                }
+            }
+
+            // 3) Respaldo silencioso: línea punteada simple (latcheado en cache para evitar bucles de cuota)
+            const fallbackOut = {
+                path: pts.map(p => ({ lat: Number(p.lat), lng: Number(p.lng) })),
+                isRoadRoute: false,
+                km: 0,
+                durationMin: 0,
+                source: 'dashed_fallback'
+            };
+            window._googleRoutesCache[wayKey] = fallbackOut;
+            return fallbackOut;
+        };
+
+        window.iniciarLeafletFallbackAdmin = function() {
             const mapEl = document.getElementById('admin-map');
             if (!mapEl || typeof L === 'undefined') return;
-            if (window.mapaAdmin) {
-                window.mapaAdmin.invalidateSize();
+            window.mapaGoogleAdmin = null;
+            if (window.mapaLeafletAdmin) {
+                window.mapaAdmin = window.mapaLeafletAdmin;
+                window.mapaLeafletAdmin.invalidateSize();
                 if (window.dibujarRutasEnMapaAdmin) window.dibujarRutasEnMapaAdmin(window._rutaEnfocadaMapaAdmin || null);
                 return;
             }
-            window.mapaAdmin = L.map('admin-map').setView([10.4806, -66.9036], 13);
-            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '&copy; OpenStreetMap' }).addTo(window.mapaAdmin);
-            window.capaLineasMapaAdmin = L.layerGroup().addTo(window.mapaAdmin);
-            window.capaRutasMapaAdmin = L.layerGroup().addTo(window.mapaAdmin);
+            mapEl.innerHTML = '';
+            window.mapaLeafletAdmin = L.map('admin-map').setView([10.4806, -66.9036], 12);
+            window.mapaAdmin = window.mapaLeafletAdmin;
+            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '&copy; OpenStreetMap' }).addTo(window.mapaLeafletAdmin);
+            window.capaLineasMapaAdmin = L.layerGroup().addTo(window.mapaLeafletAdmin);
+            window.capaRutasMapaAdmin = L.layerGroup().addTo(window.mapaLeafletAdmin);
 
-            window.mapaAdmin.on('click', function(e) {
+            window.mapaLeafletAdmin.on('click', function(e) {
                 const latNum = Number(e.latlng.lat.toFixed(6));
                 const lngNum = Number(e.latlng.lng.toFixed(6));
-
                 if (window._pinManualPendiente && window.guardarPinManualDesdeMapa) {
                     window.guardarPinManualDesdeMapa(latNum, lngNum);
                     return;
                 }
-
                 const latStr = latNum.toFixed(5);
                 const lngStr = lngNum.toFixed(5);
                 const inLat = document.getElementById('ruta-lat');
                 const inLng = document.getElementById('ruta-lng');
                 if (inLat) inLat.value = latStr;
                 if (inLng) inLng.value = lngStr;
-
-                if(window.marcadorTemporal) window.mapaAdmin.removeLayer(window.marcadorTemporal);
-                window.marcadorTemporal = L.marker([latStr, lngStr]).addTo(window.mapaAdmin).bindPopup("<b>Fijar coordenada</b><br>Llena los datos a la izquierda").openPopup();
+                if (window.marcadorTemporal) window.mapaLeafletAdmin.removeLayer(window.marcadorTemporal);
+                window.marcadorTemporal = L.marker([latStr, lngStr]).addTo(window.mapaLeafletAdmin).bindPopup("<b>Fijar coordenada</b><br>Llena los datos a la izquierda").openPopup();
             });
 
             window.iniciarRastreoMotorizados();
@@ -14824,10 +15260,135 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
             }
         };
 
+        window.iniciarMapaAdmin = async function(opts = {}) {
+            const mapEl = document.getElementById('admin-map');
+            if (!mapEl) return;
+
+            if (window._googleMapsInitPromise && !opts.forceGoogleReload) {
+                return window._googleMapsInitPromise;
+            }
+
+            window._googleMapsInitPromise = (async () => {
+                const cfg = await window.cargarConfigGoogleMaps(Boolean(opts.forceGoogleReload));
+                const apiKey = String(cfg?.apiKey || '').trim();
+
+                if (!apiKey) {
+                    window._googleMapsEstado = 'idle';
+                    window.actualizarEstadoBadgeMapaAdmin();
+                    window.iniciarLeafletFallbackAdmin();
+                    return;
+                }
+
+                if (window._googleMapsEstado === 'ready' && window.mapaGoogleAdmin && !opts.forceGoogleReload) {
+                    window.actualizarEstadoBadgeMapaAdmin();
+                    if (window.dibujarRutasEnMapaAdmin) await window.dibujarRutasEnMapaAdmin(window._rutaEnfocadaMapaAdmin || null);
+                    return;
+                }
+
+                window._googleMapsEstado = 'loading';
+                window.actualizarEstadoBadgeMapaAdmin();
+
+                try {
+                    await window.cargarGoogleMapsSDK(apiKey);
+                    if (window._googleMapsEstado === 'error') {
+                        throw new Error(window._googleMapsErrorMsg || 'Error de autenticación en Google Maps');
+                    }
+
+                    const [{ Map, InfoWindow }] = await Promise.all([
+                        window.google.maps.importLibrary('maps'),
+                        window.google.maps.importLibrary('marker'),
+                        window.google.maps.importLibrary('core')
+                    ]);
+
+                    if (window.mapaLeafletAdmin) {
+                        try { window.mapaLeafletAdmin.remove(); } catch (_) {}
+                        window.mapaLeafletAdmin = null;
+                        window.marcadoresGuardados = [];
+                        window.marcadoresMotos = {};
+                    }
+                    mapEl.innerHTML = '';
+
+                    window.mapaGoogleAdmin = new Map(mapEl, {
+                        center: { lat: 10.4806, lng: -66.9036 },
+                        zoom: 12,
+                        mapId: (cfg && cfg.mapId) ? cfg.mapId : 'DEMO_MAP_ID',
+                        streetViewControl: false,
+                        mapTypeControl: true,
+                        zoomControl: true,
+                        fullscreenControl: false,
+                        gestureHandling: 'greedy',
+                        internalUsageAttributionIds: ['gmp_git_agentskills_v1']
+                    });
+                    window.mapaAdmin = window.mapaGoogleAdmin;
+                    window._gmapsInfoWindow = new InfoWindow();
+                    window._gmapsMotoMarkers = {};
+                    window._gmapsWaypointsOverlays = [];
+                    window._gmapsPolylineOverlays = [];
+
+                    window.mapaGoogleAdmin.addListener('click', async (e) => {
+                        if (!e || !e.latLng) return;
+                        const latNum = Number(e.latLng.lat().toFixed(6));
+                        const lngNum = Number(e.latLng.lng().toFixed(6));
+
+                        if (window._pinManualPendiente && window.guardarPinManualDesdeMapa) {
+                            window.guardarPinManualDesdeMapa(latNum, lngNum);
+                            return;
+                        }
+
+                        const latStr = latNum.toFixed(5);
+                        const lngStr = lngNum.toFixed(5);
+                        const inLat = document.getElementById('ruta-lat');
+                        const inLng = document.getElementById('ruta-lng');
+                        if (inLat) inLat.value = latStr;
+                        if (inLng) inLng.value = lngStr;
+
+                        try {
+                            const { AdvancedMarkerElement } = await window.google.maps.importLibrary('marker');
+                            if (window._gmapsTempMarker) window._gmapsTempMarker.map = null;
+                            const tempPin = document.createElement('div');
+                            tempPin.className = 'fb-gmaps-pin is-retiro';
+                            tempPin.textContent = '📍';
+                            window._gmapsTempMarker = new AdvancedMarkerElement({
+                                map: window.mapaGoogleAdmin,
+                                position: { lat: latNum, lng: lngNum },
+                                title: 'Coordenada seleccionada'
+                            });
+                            window._gmapsTempMarker.append(tempPin);
+                            if (window._gmapsInfoWindow) {
+                                window._gmapsInfoWindow.setContent('<div style="font-family:system-ui,sans-serif;font-size:12px;"><b>📍 Coordenada fijada</b><br>Completa los datos a la izquierda</div>');
+                                window._gmapsInfoWindow.open({ anchor: window._gmapsTempMarker, map: window.mapaGoogleAdmin });
+                            }
+                        } catch (_) {}
+                    });
+
+                    window._googleMapsEstado = 'ready';
+                    window.actualizarEstadoBadgeMapaAdmin();
+                    window.iniciarRastreoMotorizados();
+                    if (window.dibujarRutasEnMapaAdmin) {
+                        await window.dibujarRutasEnMapaAdmin(window._rutaEnfocadaMapaAdmin || null);
+                    }
+                } catch (errGmaps) {
+                    console.warn('[Google Maps Platform] Error iniciando mapa, usando Leaflet de respaldo:', errGmaps?.message || errGmaps);
+                    window._googleMapsEstado = 'error';
+                    window._googleMapsErrorMsg = errGmaps?.message || 'No se pudo inicializar Google Maps';
+                    window.mapaGoogleAdmin = null;
+                    window.actualizarEstadoBadgeMapaAdmin();
+                    window.iniciarLeafletFallbackAdmin();
+                }
+            })().finally(() => {
+                window._googleMapsInitPromise = null;
+            });
+
+            return window._googleMapsInitPromise;
+        };
+
         window.cancelarModoFijarPinEnMapa = function() {
             window._pinManualPendiente = null;
             const mapEl = document.getElementById('admin-map');
             if (mapEl && mapEl.classList) mapEl.classList.remove('modo-fijar-pin');
+            if (window.mapaGoogleAdmin && typeof window.mapaGoogleAdmin.setOptions === 'function') {
+                try { window.mapaGoogleAdmin.setOptions({ draggableCursor: null }); } catch (_) {}
+            }
             const banner = document.getElementById('mapa-fijar-pin-banner');
             if (banner) {
                 banner.style.display = 'none';
@@ -14866,6 +15427,9 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
 
             const mapEl = document.getElementById('admin-map');
             if (mapEl && mapEl.classList) mapEl.classList.add('modo-fijar-pin');
+            if (window.mapaGoogleAdmin && typeof window.mapaGoogleAdmin.setOptions === 'function') {
+                try { window.mapaGoogleAdmin.setOptions({ draggableCursor: 'crosshair' }); } catch (_) {}
+            }
 
             const banner = document.getElementById('mapa-fijar-pin-banner');
             if (banner) {
@@ -14879,8 +15443,8 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
             }
 
             setTimeout(() => {
-                if (window.mapaAdmin && typeof window.mapaAdmin.invalidateSize === 'function') {
-                    window.mapaAdmin.invalidateSize();
+                if (window.mapaLeafletAdmin && typeof window.mapaLeafletAdmin.invalidateSize === 'function') {
+                    window.mapaLeafletAdmin.invalidateSize();
                 }
             }, 260);
         };
@@ -14955,11 +15519,11 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
                 const stopNum = pend.idx + 1;
                 window.cancelarModoFijarPinEnMapa();
                 window._rutaEnfocadaMapaAdmin = rutaFocus;
+                if (window.dibujarRutasEnMapaAdmin) {
+                    await window.dibujarRutasEnMapaAdmin(rutaFocus, { openFirstPopup: false });
+                }
                 if (window.renderizarDespachosEnRutaCards && window.rutasAgrupadasLocal) {
                     window.renderizarDespachosEnRutaCards(Object.values(window.rutasAgrupadasLocal));
-                }
-                if (window.dibujarRutasEnMapaAdmin) {
-                    window.dibujarRutasEnMapaAdmin(rutaFocus, { openFirstPopup: false });
                 }
 
                 if (typeof Swal !== 'undefined') {
@@ -14979,18 +15543,206 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
             }
         };
 
-        window.dibujarRutasEnMapaAdmin = function(rutaIdFilter = null, opts = {}) {
-            if (!window.mapaAdmin || typeof L === 'undefined') return;
-            if (!window.capaLineasMapaAdmin) window.capaLineasMapaAdmin = L.layerGroup().addTo(window.mapaAdmin);
-            if (!window.capaRutasMapaAdmin) window.capaRutasMapaAdmin = L.layerGroup().addTo(window.mapaAdmin);
+        window._dibujarRutasGoogleMapsInterno = async function(rutasADibujar, { unresolvedSingleRoute, resumenBar, enfoqueValido, opts }) {
+            const [{ Polyline }, { AdvancedMarkerElement }, { LatLngBounds }] = await Promise.all([
+                window.google.maps.importLibrary('maps'),
+                window.google.maps.importLibrary('marker'),
+                window.google.maps.importLibrary('core')
+            ]);
 
-            window.capaLineasMapaAdmin.clearLayers();
-            window.capaRutasMapaAdmin.clearLayers();
-            if (Array.isArray(window.marcadoresGuardados)) {
-                window.marcadoresGuardados.forEach(m => { try { window.mapaAdmin.removeLayer(m); } catch (_) {} });
+            if (Array.isArray(window._gmapsWaypointsOverlays)) {
+                window._gmapsWaypointsOverlays.forEach(mk => { try { mk.map = null; } catch (_) {} });
             }
-            window.marcadoresGuardados = [];
+            if (Array.isArray(window._gmapsPolylineOverlays)) {
+                window._gmapsPolylineOverlays.forEach(pl => { try { pl.setMap(null); } catch (_) {} });
+            }
+            window._gmapsWaypointsOverlays = [];
+            window._gmapsPolylineOverlays = [];
 
+            const esc = (v) => SecuritySanitizer.escapeHtml(String(v ?? ''));
+            const limpiarTxt = window.limpiarUrlDeTextoParada ? window.limpiarUrlDeTextoParada : (t => String(t || '').trim());
+            const tituloEntregaFn = window.tituloEntregaLimpioWA ? window.tituloEntregaLimpioWA : (c => c ? `ENTREGA FINAL — ${c}` : 'ENTREGA FINAL AL CLIENTE');
+
+            const bounds = new LatLngBounds();
+            let puntosDibujados = 0;
+            let primerMarker = null;
+            let roadSummarySingle = null;
+            let rutaMultiUrl = '';
+
+            for (const r of rutasADibujar) {
+                const ordenados = [...(r.puntos || [])].sort((a, b) => (a.orden || 0) - (b.orden || 0));
+                const totalP = ordenados.length;
+                const puntosConCoords = [];
+
+                ordenados.forEach((p, idx) => {
+                    const isDone = p.estado === 'Completada' || p.completada === true;
+                    const tipoLow = String(p.rawTipo || p.tipo || '').toLowerCase();
+                    const esEntrega = tipoLow.includes('entrega') || (totalP >= 2 && !tipoLow.includes('retiro') && idx === totalP - 1);
+                    const latNum = Number(p.lat);
+                    const lngNum = Number(p.lng);
+                    const validCoords = window.esCoordenadaValidaAdmin ? window.esCoordenadaValidaAdmin(latNum, lngNum) : (Number.isFinite(latNum) && Number.isFinite(lngNum) && latNum !== 0 && lngNum !== 0);
+
+                    if (!validCoords) {
+                        if (!isDone && (!enfoqueValido || rutasADibujar.length === 1)) {
+                            unresolvedSingleRoute.push({ rutaId: r.rutaId, idx, tipo: esEntrega ? 'Entrega Final' : 'Retiro' });
+                        }
+                        return;
+                    }
+
+                    const pinDiv = document.createElement('div');
+                    pinDiv.className = `fb-gmaps-pin ${isDone ? 'is-done' : (esEntrega ? 'is-entrega' : 'is-retiro')}`;
+                    pinDiv.textContent = isDone ? `#${idx + 1}✓` : `#${idx + 1}`;
+
+                    let descClean = limpiarTxt(p.descripcion || p.rawNota || p.nota || p.direccionPrivada || '');
+                    if (!descClean) descClean = esEntrega ? tituloEntregaFn(r.cliente || '') : `Retiro #${idx + 1}`;
+                    const telRaw = String(p.telefono || p.rawTlf || p.tlf || '').trim();
+                    const telNorm = window.normalizarTelefonoVenezuela ? window.normalizarTelefonoVenezuela(telRaw) : telRaw;
+                    const telHref = telNorm.replace(/[^+\d]/g, '');
+                    const gmapsHref = /^https?:\/\//i.test(String(p.linkMaps || ''))
+                        ? p.linkMaps
+                        : (/^https?:\/\//i.test(String(p.urlFinalMaps || '')) ? p.urlFinalMaps : `https://www.google.com/maps/search/?api=1&query=${latNum},${lngNum}`);
+
+                    const pagoEst = p.pagoEstado || '';
+                    const pagoTxtPopup = pagoEst === 'pagado'
+                        ? '✅ Pago realizado'
+                        : (pagoEst === 'pagar_en_sitio' ? '💵 Pagar en sitio' : (pagoEst === 'cobrar_cliente' ? '💰 Cobrar cliente' : (esEntrega ? '' : '⚪ Pago sin especificar')));
+                    const tipoTextoPopup = isDone ? `${esEntrega ? 'Entrega Final' : 'Retiro'} (Completada)` : (esEntrega ? 'Entrega Final' : 'Retiro');
+
+                    const marker = new AdvancedMarkerElement({
+                        map: window.mapaGoogleAdmin,
+                        position: { lat: latNum, lng: lngNum },
+                        title: `#${idx + 1} ${tipoTextoPopup} — ${descClean.slice(0, 60)}`,
+                        zIndex: isDone ? 10 : (esEntrega ? 30 : 20)
+                    });
+                    marker.append(pinDiv);
+
+                    const openPopupFn = () => {
+                        if (!window._gmapsInfoWindow) return;
+                        const content = `
+                            <div style="min-width:205px; max-width:265px; font-family:system-ui,sans-serif; font-size:12px; line-height:1.45;">
+                                <div style="font-weight:900; color:#0f172a; margin-bottom:2px;">#${idx + 1} ${esc(tipoTextoPopup)}</div>
+                                <div style="font-weight:700; color:#0369a1; margin-bottom:4px;">👤 ${esc(r.cliente || 'Despacho')} • 🏍️ ${esc(r.chofer || '')}</div>
+                                <div style="color:#1e293b; font-weight:700; margin-bottom:4px; word-break:break-word;">${esc(descClean)}</div>
+                                ${pagoTxtPopup ? `<div style="font-size:11px; font-weight:700; color:#475569; margin-bottom:4px;">${esc(pagoTxtPopup)}</div>` : ''}
+                                ${telHref ? `<div style="margin-bottom:6px;"><a href="tel:${esc(telHref)}" style="color:#15803d; font-weight:800; text-decoration:none;">📞 ${esc(telNorm)}</a></div>` : ''}
+                                <a href="${esc(gmapsHref)}" target="_blank" rel="noopener noreferrer" style="display:inline-block; background:#eff6ff; color:#1d4ed8; border:1px solid #93c5fd; padding:4px 9px; border-radius:6px; font-size:11px; font-weight:800; text-decoration:none;">🗺️ Abrir este punto en Google Maps</a>
+                            </div>
+                        `;
+                        window._gmapsInfoWindow.setContent(content);
+                        window._gmapsInfoWindow.open({ anchor: marker, map: window.mapaGoogleAdmin });
+                    };
+
+                    marker.addListener('click', openPopupFn);
+                    if (!primerMarker) primerMarker = { marker, openPopupFn };
+
+                    window._gmapsWaypointsOverlays.push(marker);
+                    bounds.extend({ lat: latNum, lng: lngNum });
+                    puntosDibujados++;
+                    puntosConCoords.push({ lat: latNum, lng: lngNum });
+                });
+
+                if (puntosConCoords.length >= 2) {
+                    const routeRes = await window.calcularRutaRealGoogleMaps(puntosConCoords);
+                    if (routeRes && Array.isArray(routeRes.path) && routeRes.path.length >= 2) {
+                        const polyOpts = routeRes.isRoadRoute
+                            ? {
+                                path: routeRes.path,
+                                strokeColor: '#2563eb',
+                                strokeWeight: 5,
+                                strokeOpacity: 0.9,
+                                map: window.mapaGoogleAdmin,
+                                zIndex: 5
+                            }
+                            : {
+                                path: routeRes.path,
+                                strokeColor: '#2563eb',
+                                strokeOpacity: 0,
+                                icons: [{
+                                    icon: { path: 'M 0,-1 0,1', strokeOpacity: 0.85, strokeColor: '#2563eb', scale: 3 },
+                                    offset: '0',
+                                    repeat: '14px'
+                                }],
+                                map: window.mapaGoogleAdmin,
+                                zIndex: 5
+                            };
+                        const poly = new Polyline(polyOpts);
+                        window._gmapsPolylineOverlays.push(poly);
+
+                        if (routeRes.isRoadRoute) {
+                            const labelRoad = `Ruta real por calles: ${routeRes.km.toFixed(1)} km${routeRes.durationMin ? ` • ~${routeRes.durationMin} min` : ''}`;
+                            const prevDist = window._rutaDistanciaRealMap[r.rutaId];
+                            window._rutaDistanciaRealMap[r.rutaId] = {
+                                isRoadRoute: true,
+                                km: routeRes.km,
+                                durationMin: routeRes.durationMin,
+                                label: labelRoad
+                            };
+                            if (rutasADibujar.length === 1) roadSummarySingle = labelRoad;
+                            if (window._paradasWABorrador && window.actualizarConsejoTarifaPegarWA) {
+                                window.actualizarConsejoTarifaPegarWA(window._pwaUltimoConsejoIA);
+                            }
+                            if ((!prevDist || prevDist.label !== labelRoad) && window.renderizarDespachosEnRutaCards && window.rutasAgrupadasLocal) {
+                                window.renderizarDespachosEnRutaCards(Object.values(window.rutasAgrupadasLocal));
+                            }
+                        }
+                    }
+                    if (rutasADibujar.length === 1) {
+                        rutaMultiUrl = window.construirLinkRutaCompletaGoogleMaps(puntosConCoords);
+                    }
+                } else if (rutasADibujar.length === 1 && puntosConCoords.length === 1) {
+                    rutaMultiUrl = window.construirLinkRutaCompletaGoogleMaps(puntosConCoords);
+                }
+            }
+
+            if (puntosDibujados >= 2) {
+                try { window.mapaGoogleAdmin.fitBounds(bounds, { top: 34, right: 28, bottom: 34, left: 28 }); } catch (_) {}
+            } else if (puntosDibujados === 1) {
+                const pos = window._gmapsWaypointsOverlays[0]?.position;
+                if (pos) window.mapaGoogleAdmin.setCenter(pos);
+                window.mapaGoogleAdmin.setZoom(14);
+            } else {
+                window.mapaGoogleAdmin.setCenter({ lat: 10.4806, lng: -66.9036 });
+                window.mapaGoogleAdmin.setZoom(12);
+            }
+
+            if (opts && opts.openFirstPopup && primerMarker) {
+                setTimeout(() => { try { primerMarker.openPopupFn(); } catch (_) {} }, 140);
+            }
+
+            if (resumenBar) {
+                const rutaUnica = rutasADibujar.length === 1 ? rutasADibujar[0] : null;
+                const distHaversine = (rutaUnica && window.calcularDistanciaRutaKm) ? window.calcularDistanciaRutaKm(rutaUnica.puntos || []) : { label: '' };
+                const distTextFinal = roadSummarySingle || distHaversine.label || '';
+                const pillsSinUbic = unresolvedSingleRoute.map(u => `
+                    <button type="button" class="despacho-pin-warning-pill" onclick="window.activarModoFijarPinEnMapa('${esc(u.rutaId)}', ${u.idx})">
+                        ⚠️ Falta ubicar Parada #${u.idx + 1} (${esc(u.tipo)}) — Toca para fijar en el mapa o reintentar
+                    </button>
+                `).join('');
+                const btnRetryBar = unresolvedSingleRoute.length > 0
+                    ? `<button type="button" onclick="window.reubicarParadasRuta(${rutaUnica ? `'${esc(rutaUnica.rutaId)}'` : 'null'}, this)" class="mapa-toolbar-btn" style="background:#fef3c7; border-color:#f59e0b; color:#92400e;">🔄 Reintentar ubicación</button>`
+                    : '';
+                const btnRutaFull = rutaMultiUrl
+                    ? `<a href="${esc(rutaMultiUrl)}" target="_blank" rel="noopener noreferrer" class="despacho-gmaps-ruta-btn">🗺️ Abrir Ruta Completa en Google Maps</a>`
+                    : '';
+
+                if (distTextFinal || pillsSinUbic || btnRutaFull) {
+                    resumenBar.innerHTML = `
+                        <div style="display:flex; flex-wrap:wrap; align-items:center; gap:7px;">
+                            ${distTextFinal ? `<span class="despacho-dist-pill" style="margin-bottom:0;">📏 ${esc(distTextFinal)}</span>` : ''}
+                            ${btnRutaFull}
+                            ${pillsSinUbic}
+                            ${btnRetryBar}
+                        </div>
+                    `;
+                    resumenBar.style.display = 'block';
+                } else {
+                    resumenBar.style.display = 'none';
+                    resumenBar.innerHTML = '';
+                }
+            }
+        };
+
+        window.dibujarRutasEnMapaAdmin = async function(rutaIdFilter = null, opts = {}) {
             const todasActivas = window._despachosActivosMap && Object.keys(window._despachosActivosMap).length > 0
                 ? Object.values(window._despachosActivosMap)
                 : Object.values(window.rutasAgrupadasLocal || {}).filter(r => {
@@ -15025,19 +15777,43 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
                 if (btnAll) btnAll.style.display = 'none';
             }
 
+            const unresolvedSingleRoute = [];
+
+            if (window._googleMapsEstado === 'ready' && window.mapaGoogleAdmin && window.google?.maps) {
+                try {
+                    await window._dibujarRutasGoogleMapsInterno(rutasADibujar, { unresolvedSingleRoute, resumenBar, enfoqueValido, opts });
+                    return;
+                } catch (errDrawG) {
+                    console.warn('[Google Maps Draw] Error dibujando en Google Maps:', errDrawG?.message || errDrawG);
+                }
+            }
+
+            // Respaldo Leaflet si Google Maps aún no tiene API Key o falló al cargar
+            if (!window.mapaLeafletAdmin || typeof L === 'undefined') return;
+            if (!window.capaLineasMapaAdmin) window.capaLineasMapaAdmin = L.layerGroup().addTo(window.mapaLeafletAdmin);
+            if (!window.capaRutasMapaAdmin) window.capaRutasMapaAdmin = L.layerGroup().addTo(window.mapaLeafletAdmin);
+
+            window.capaLineasMapaAdmin.clearLayers();
+            window.capaRutasMapaAdmin.clearLayers();
+            if (Array.isArray(window.marcadoresGuardados)) {
+                window.marcadoresGuardados.forEach(m => { try { window.mapaLeafletAdmin.removeLayer(m); } catch (_) {} });
+            }
+            window.marcadoresGuardados = [];
+
             const esc = (v) => SecuritySanitizer.escapeHtml(String(v ?? ''));
             const limpiarTxt = window.limpiarUrlDeTextoParada ? window.limpiarUrlDeTextoParada : (t => String(t || '').trim());
             const tituloEntregaFn = window.tituloEntregaLimpioWA ? window.tituloEntregaLimpioWA : (c => c ? `ENTREGA FINAL — ${c}` : 'ENTREGA FINAL AL CLIENTE');
 
             const allBoundsCoords = [];
             let firstMarkerCreated = null;
-            const unresolvedSingleRoute = [];
+            let rutaMultiUrlL = '';
 
             rutasADibujar.forEach(r => {
                 const ordenados = [...(r.puntos || [])].sort((a, b) => (a.orden || 0) - (b.orden || 0));
                 const totalP = ordenados.length;
-                const colorChofer = (window.coloresMotorizados && window.coloresMotorizados[r.chofer]) || '#0284c7';
+                const colorChofer = (window.coloresMotorizados && window.coloresMotorizados[r.chofer]) || '#2563eb';
                 const polylineCoords = [];
+                const ptsConCoordsL = [];
 
                 ordenados.forEach((p, idx) => {
                     const isDone = p.estado === 'Completada' || p.completada === true;
@@ -15048,7 +15824,9 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
                     const validCoords = window.esCoordenadaValidaAdmin ? window.esCoordenadaValidaAdmin(latNum, lngNum) : (Number.isFinite(latNum) && Number.isFinite(lngNum) && latNum !== 0 && lngNum !== 0);
 
                     if (!validCoords) {
-                        if (!isDone) unresolvedSingleRoute.push({ rutaId: r.rutaId, idx, tipo: esEntrega ? 'Entrega Final' : 'Retiro' });
+                        if (!isDone && (!enfoqueValido || rutasADibujar.length === 1)) {
+                            unresolvedSingleRoute.push({ rutaId: r.rutaId, idx, tipo: esEntrega ? 'Entrega Final' : 'Retiro' });
+                        }
                         return;
                     }
 
@@ -15078,7 +15856,7 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
                             <div style="font-weight:700; color:#0369a1; margin-bottom:4px;">👤 ${esc(r.cliente || 'Despacho')} • ${esc(r.chofer || '')}</div>
                             <div style="color:#334155; font-weight:600; margin-bottom:5px; word-break:break-word;">${esc(descClean)}</div>
                             ${telHref ? `<div style="margin-bottom:4px;"><a href="tel:${esc(telHref)}" style="color:#15803d; font-weight:700; text-decoration:none;">📞 ${esc(telNorm)}</a></div>` : ''}
-                            <a href="${esc(gmapsHref)}" target="_blank" rel="noopener noreferrer" style="display:inline-block; background:#eff6ff; color:#1d4ed8; border:1px solid #93c5fd; padding:3px 8px; border-radius:6px; font-size:11px; font-weight:800; text-decoration:none;">🗺️ Abrir en Google Maps</a>
+                            <a href="${esc(gmapsHref)}" target="_blank" rel="noopener noreferrer" style="display:inline-block; background:#eff6ff; color:#1d4ed8; border:1px solid #93c5fd; padding:3px 8px; border-radius:6px; font-size:11px; font-weight:800; text-decoration:none;">🗺️ Abrir este punto en Google Maps</a>
                         </div>
                     `;
 
@@ -15089,6 +15867,7 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
                     window.marcadoresGuardados.push(marker);
                     if (!firstMarkerCreated) firstMarkerCreated = marker;
                     polylineCoords.push([latNum, lngNum]);
+                    ptsConCoordsL.push({ lat: latNum, lng: lngNum });
                     allBoundsCoords.push([latNum, lngNum]);
                 });
 
@@ -15100,27 +15879,35 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
                         dashArray: '8, 7'
                     }).addTo(window.capaLineasMapaAdmin);
                 }
+                if (rutasADibujar.length === 1 && ptsConCoordsL.length >= 1) {
+                    rutaMultiUrlL = window.construirLinkRutaCompletaGoogleMaps(ptsConCoordsL);
+                }
             });
 
             if (resumenBar) {
                 const rutaUnica = rutasADibujar.length === 1 ? rutasADibujar[0] : null;
-                if (rutaUnica) {
-                    const distResumen = window.calcularDistanciaRutaKm ? window.calcularDistanciaRutaKm(rutaUnica.puntos || []) : { label: '' };
-                    const btnsPins = unresolvedSingleRoute.map(u =>
-                        `<button type="button" class="despacho-pin-btn" onclick="window.activarModoFijarPinEnMapa('${esc(u.rutaId)}', ${u.idx})">📍 Fijar pin #${u.idx + 1} en mapa</button>`
-                    ).join('');
-                    if (distResumen.label || btnsPins) {
-                        resumenBar.innerHTML = `
-                            <div style="display:flex; flex-wrap:wrap; align-items:center; gap:6px;">
-                                ${distResumen.label ? `<span class="despacho-dist-pill" style="margin-bottom:0;">📏 ${esc(distResumen.label)}</span>` : ''}
-                                ${btnsPins}
-                            </div>
-                        `;
-                        resumenBar.style.display = 'block';
-                    } else {
-                        resumenBar.style.display = 'none';
-                        resumenBar.innerHTML = '';
-                    }
+                const distResumen = (rutaUnica && window.calcularDistanciaRutaKm) ? window.calcularDistanciaRutaKm(rutaUnica.puntos || []) : { label: '' };
+                const pillsSinUbic = unresolvedSingleRoute.map(u => `
+                    <button type="button" class="despacho-pin-warning-pill" onclick="window.activarModoFijarPinEnMapa('${esc(u.rutaId)}', ${u.idx})">
+                        ⚠️ Falta ubicar Parada #${u.idx + 1} (${esc(u.tipo)}) — Toca para fijar en el mapa o reintentar
+                    </button>
+                `).join('');
+                const btnRetryL = unresolvedSingleRoute.length > 0
+                    ? `<button type="button" onclick="window.reubicarParadasRuta(${rutaUnica ? `'${esc(rutaUnica.rutaId)}'` : 'null'}, this)" class="mapa-toolbar-btn" style="background:#fef3c7; border-color:#f59e0b; color:#92400e;">🔄 Reintentar ubicación</button>`
+                    : '';
+                const btnRutaL = rutaMultiUrlL
+                    ? `<a href="${esc(rutaMultiUrlL)}" target="_blank" rel="noopener noreferrer" class="despacho-gmaps-ruta-btn">🗺️ Abrir Ruta Completa en Google Maps</a>`
+                    : '';
+                if (distResumen.label || pillsSinUbic || btnRutaL) {
+                    resumenBar.innerHTML = `
+                        <div style="display:flex; flex-wrap:wrap; align-items:center; gap:7px;">
+                            ${distResumen.label ? `<span class="despacho-dist-pill" style="margin-bottom:0;">📏 ${esc(distResumen.label)}</span>` : ''}
+                            ${btnRutaL}
+                            ${pillsSinUbic}
+                            ${btnRetryL}
+                        </div>
+                    `;
+                    resumenBar.style.display = 'block';
                 } else {
                     resumenBar.style.display = 'none';
                     resumenBar.innerHTML = '';
@@ -15129,12 +15916,12 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
 
             if (allBoundsCoords.length >= 2 && typeof L.latLngBounds === 'function') {
                 try {
-                    window.mapaAdmin.fitBounds(L.latLngBounds(allBoundsCoords), { padding: [30, 30], maxZoom: 15 });
+                    window.mapaLeafletAdmin.fitBounds(L.latLngBounds(allBoundsCoords), { padding: [30, 30], maxZoom: 15 });
                 } catch (_) {}
             } else if (allBoundsCoords.length === 1) {
-                window.mapaAdmin.setView(allBoundsCoords[0], 14);
+                window.mapaLeafletAdmin.setView(allBoundsCoords[0], 14);
             } else {
-                window.mapaAdmin.setView([10.4806, -66.9036], 12);
+                window.mapaLeafletAdmin.setView([10.4806, -66.9036], 12);
             }
 
             if (opts.openFirstPopup && firstMarkerCreated && typeof firstMarkerCreated.openPopup === 'function') {
@@ -15144,7 +15931,7 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
             }
         };
 
-        window.enfocarRutaEnMapa = function(rutaId = null, opts = { focusScroll: true }) {
+        window.enfocarRutaEnMapa = async function(rutaId = null, opts = { focusScroll: true }) {
             if (!opts || !opts.keepPinMode) {
                 if (window._pinManualPendiente && window._pinManualPendiente.rutaId !== rutaId) {
                     window.cancelarModoFijarPinEnMapa();
@@ -15159,37 +15946,44 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
                 }
             }
 
-            if (!window.mapaAdmin && window.iniciarMapaAdmin) {
-                window.iniciarMapaAdmin();
+            if (window.iniciarMapaAdmin && (!window.mapaGoogleAdmin && !window.mapaLeafletAdmin)) {
+                await window.iniciarMapaAdmin();
             }
             if (window.dibujarRutasEnMapaAdmin) {
-                window.dibujarRutasEnMapaAdmin(window._rutaEnfocadaMapaAdmin, { openFirstPopup: Boolean(rutaId) });
+                await window.dibujarRutasEnMapaAdmin(window._rutaEnfocadaMapaAdmin, { openFirstPopup: Boolean(rutaId) });
             }
             if (opts && opts.focusScroll) {
                 setTimeout(() => {
-                    if (window.mapaAdmin && typeof window.mapaAdmin.invalidateSize === 'function') {
-                        window.mapaAdmin.invalidateSize();
+                    if (window.mapaLeafletAdmin && typeof window.mapaLeafletAdmin.invalidateSize === 'function') {
+                        window.mapaLeafletAdmin.invalidateSize();
                         if (window.dibujarRutasEnMapaAdmin) {
                             window.dibujarRutasEnMapaAdmin(window._rutaEnfocadaMapaAdmin, { openFirstPopup: false });
                         }
                     }
                 }, 260);
             }
-            if (rutaId && window.resolverCoordenadasPendientesEnRutasActivas) {
+            if (rutaId && !opts?.skipAutoResolve && window.resolverCoordenadasPendientesEnRutasActivas) {
                 window.resolverCoordenadasPendientesEnRutasActivas(rutaId);
             }
         };
 
         window._rutasCoordsAutoResolveDone = window._rutasCoordsAutoResolveDone || new Set();
-        window.resolverCoordenadasPendientesEnRutasActivas = async function(rutaIdOnly = null) {
-            if (!window.resolverCoordenadasParadaObj || !window.esCoordenadaValidaAdmin) return;
+        window._rutasCoordsAutoResolveAttempts = window._rutasCoordsAutoResolveAttempts || {};
+        window.resolverCoordenadasPendientesEnRutasActivas = async function(rutaIdOnly = null, opts = {}) {
+            if (!window.resolverCoordenadasParadaObj || !window.esCoordenadaValidaAdmin) {
+                return { resolvedCount: 0, unresolvedCount: 0 };
+            }
+            const manual = Boolean(opts && opts.manual);
             const todas = (window._despachosActivosMap && Object.keys(window._despachosActivosMap).length > 0)
                 ? Object.values(window._despachosActivosMap)
                 : Object.values(window.rutasAgrupadasLocal || {});
             const candidatas = rutaIdOnly ? todas.filter(r => r.rutaId === rutaIdOnly) : todas;
-            if (candidatas.length === 0) return;
+            if (candidatas.length === 0) return { resolvedCount: 0, unresolvedCount: 0 };
 
+            let resolvedCount = 0;
+            let unresolvedCount = 0;
             let huboCambios = false;
+
             for (const r of candidatas) {
                 if (!r || !Array.isArray(r.puntos) || r.puntos.length === 0) continue;
                 const tipoEj = r.tipoDespacho === 'ejecutivo' || r.puntos.some(x => x.tipoDespacho === 'ejecutivo' || Boolean(x.etapaEjecutivo));
@@ -15198,16 +15992,40 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
                 const ordenados = [...r.puntos].sort((a, b) => (a.orden || 0) - (b.orden || 0));
                 let rutaActualizada = false;
 
-                await Promise.all(ordenados.map(async (p, idx) => {
-                    if (!p || window.esCoordenadaValidaAdmin(p.lat, p.lng)) return;
-                    const tienePista = Boolean(p.linkMaps || (p.ubicacion && String(p.ubicacion).length >= 5));
-                    if (!tienePista) return;
-                    const key = `${r.rutaId}__${idx}__${p.linkMaps || p.ubicacion || ''}`;
-                    if (window._rutasCoordsAutoResolveDone.has(key)) return;
-                    window._rutasCoordsAutoResolveDone.add(key);
-
-                    await window.resolverCoordenadasParadaObj(p, true);
+                // Procesar estrictamente desde idx = 0 (Parada #1) en secuencia para evitar saturar mapas cortos
+                for (let idx = 0; idx < ordenados.length; idx++) {
+                    const p = ordenados[idx];
+                    if (!p) continue;
                     if (window.esCoordenadaValidaAdmin(p.lat, p.lng)) {
+                        p.coordenadasResueltas = true;
+                        continue;
+                    }
+
+                    const hintText = [p.linkMaps, p.urlFinalMaps, p.direccionPrivada, p.ubicacion, p.rawNota, p.nota, p.descripcion]
+                        .filter(Boolean)
+                        .join(' ')
+                        .trim();
+                    const tieneUrl = /https?:\/\/[^\s]+/i.test(hintText);
+                    const tieneTexto = hintText.length >= 5;
+                    if (!tieneUrl && !tieneTexto) {
+                        unresolvedCount++;
+                        continue;
+                    }
+
+                    const key = `${r.rutaId}__${idx}__${p.linkMaps || p.ubicacion || hintText.slice(0, 60)}`;
+                    const attempts = Number(window._rutasCoordsAutoResolveAttempts[key] || 0);
+                    if (!manual && (window._rutasCoordsAutoResolveDone.has(key) || attempts >= 2)) {
+                        unresolvedCount++;
+                        continue;
+                    }
+                    window._rutasCoordsAutoResolveAttempts[key] = attempts + 1;
+
+                    const linkAntes = p.linkMaps || '';
+                    await window.resolverCoordenadasParadaObj(p, true);
+
+                    if (window.esCoordenadaValidaAdmin(p.lat, p.lng)) {
+                        window._rutasCoordsAutoResolveDone.add(key);
+                        resolvedCount++;
                         rutaActualizada = true;
                         huboCambios = true;
                         if (p.idDoc) {
@@ -15215,12 +16033,19 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
                                 lat: p.lat,
                                 lng: p.lng,
                                 coordenadasResueltas: true,
+                                ...(p.linkMaps && p.linkMaps !== linkAntes ? { linkMaps: p.linkMaps } : {}),
                                 ...(p.urlFinalMaps ? { urlFinalMaps: p.urlFinalMaps } : {}),
                                 ...(p.ubicacion ? { ubicacion: p.ubicacion } : {})
                             }).catch(() => {});
                         }
+                    } else {
+                        unresolvedCount++;
                     }
-                }));
+
+                    if (idx < ordenados.length - 1) {
+                        await new Promise((resT) => setTimeout(resT, 90));
+                    }
+                }
 
                 if (rutaActualizada && r.pedidoId) {
                     const pedLocal = window.pedidosDBLocal ? window.pedidosDBLocal[r.pedidoId] : null;
@@ -15246,7 +16071,9 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
                             basePts[idx].lat = pt.lat;
                             basePts[idx].lng = pt.lng;
                             basePts[idx].coordenadasResueltas = true;
+                            if (pt.linkMaps && !basePts[idx].linkMaps) basePts[idx].linkMaps = pt.linkMaps;
                             if (pt.urlFinalMaps) basePts[idx].urlFinalMaps = pt.urlFinalMaps;
+                            if (pt.ubicacion && !basePts[idx].ubicacion) basePts[idx].ubicacion = pt.ubicacion;
                         }
                     });
                     const updPed = {
@@ -15268,33 +16095,105 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
                     window.dibujarRutasEnMapaAdmin(window._rutaEnfocadaMapaAdmin || null);
                 }
             }
+            return { resolvedCount, unresolvedCount };
+        };
+
+        window.reubicarParadasRuta = async function(rutaIdOnly = null, triggerBtn = null) {
+            const targetRuta = rutaIdOnly || window._rutaEnfocadaMapaAdmin || null;
+            const headerBtn = triggerBtn || document.getElementById('btn-mapa-reubicar');
+            const prevHtml = headerBtn ? headerBtn.innerHTML : '';
+            if (headerBtn) {
+                headerBtn.disabled = true;
+                headerBtn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Re-ubicando...';
+            }
+            try {
+                const { resolvedCount, unresolvedCount } = await window.resolverCoordenadasPendientesEnRutasActivas(targetRuta, { manual: true });
+                if (targetRuta && window.enfocarRutaEnMapa) {
+                    await window.enfocarRutaEnMapa(targetRuta, { skipAutoResolve: true });
+                } else if (window.dibujarRutasEnMapaAdmin) {
+                    await window.dibujarRutasEnMapaAdmin(targetRuta, { openFirstPopup: false });
+                }
+                if (resolvedCount > 0 && unresolvedCount === 0) {
+                    if (typeof window.mostrarToastAdmin === 'function') window.mostrarToastAdmin(`✅ Se ubicaron ${resolvedCount} parada(s) faltante(s).`, 'success');
+                } else if (resolvedCount > 0 && unresolvedCount > 0) {
+                    if (typeof window.mostrarToastAdmin === 'function') window.mostrarToastAdmin(`✅ Ubicadas ${resolvedCount} parada(s). Quedan ${unresolvedCount} por fijar manualmente en el mapa.`, 'warning');
+                } else if (unresolvedCount > 0) {
+                    if (typeof window.mostrarToastAdmin === 'function') window.mostrarToastAdmin(`⚠️ ${unresolvedCount} parada(s) sin coordenadas automáticas. Toca el pill amarillo para fijar el pin en el mapa.`, 'warning');
+                } else {
+                    if (typeof window.mostrarToastAdmin === 'function') window.mostrarToastAdmin('✅ Todas las paradas ya tienen ubicación válida en el mapa.', 'info');
+                }
+            } catch (err) {
+                console.warn('[Re-ubicar paradas]', err);
+            } finally {
+                if (headerBtn) {
+                    headerBtn.disabled = false;
+                    headerBtn.innerHTML = prevHtml || '🔄 Re-ubicar paradas';
+                }
+            }
         };
 
         window.iniciarRastreoMotorizados = function() {
-            setInterval(async () => {
-                if(!window.mapaAdmin) return;
+            if (window._radarMotosIntervalId) return;
+            window._radarMotosIntervalId = setInterval(async () => {
+                const usingGoogle = window._googleMapsEstado === 'ready' && Boolean(window.mapaGoogleAdmin);
+                const usingLeaflet = !usingGoogle && Boolean(window.mapaLeafletAdmin);
+                if (!usingGoogle && !usingLeaflet) return;
                 try {
                     const snap = await getDocs(collection(db, "choferes_gps"));
+                    let MarkerCtor = null;
+                    if (usingGoogle && window.google?.maps?.importLibrary) {
+                        const mod = await window.google.maps.importLibrary('marker');
+                        MarkerCtor = mod.AdvancedMarkerElement;
+                    }
                     snap.forEach(docSnap => {
                         const data = docSnap.data();
                         const chofer = docSnap.id;
-                        
-                        // Obtenemos el color del chofer (si no existe, usa gris oscuro)
-                        const colorChofer = window.coloresMotorizados[chofer] || "#333";
-                        
-                        // 🛵 Creamos el Icono de la Moto con el color de fondo dinámico
-                        const motoHtml = `<div style="background-color: ${colorChofer}; width: 34px; height: 34px; display: flex; align-items: center; justify-content: center; border-radius: 50%; border: 2px solid white; box-shadow: 0 3px 6px rgba(0,0,0,0.4); color: white; font-size: 16px;"><i class="fas fa-motorcycle"></i></div>`;
-                        const motoIconColor = L.divIcon({ className: '', html: motoHtml, iconSize: [34, 34], iconAnchor: [17, 17] });
+                        const latNum = Number(data?.lat);
+                        const lngNum = Number(data?.lng);
+                        if (!window.esCoordenadaValidaAdmin || !window.esCoordenadaValidaAdmin(latNum, lngNum)) return;
+                        if (Date.now() - Number(data.timestamp || 0) >= 600000) return;
 
-                        if (Date.now() - data.timestamp < 600000) { // Activo en los últimos 10 minutos
-                            if (!window.marcadoresMotos[chofer]) {
-                                window.marcadoresMotos[chofer] = L.marker([data.lat, data.lng], {icon: motoIconColor})
-                                    .addTo(window.mapaAdmin)
-                                    .bindPopup(`<div style="text-align:center;"><b>🏍️ ${chofer}</b><br><span style="color:${colorChofer}; font-weight:bold;">En Ruta</span><br><span style="font-size:10px;color:#666;">Señal: ${data.hora}</span></div>`);
+                        const colorChofer = window.coloresMotorizados[chofer] || "#333";
+                        const escC = (v) => SecuritySanitizer.escapeHtml(String(v ?? ''));
+                        const popupMotoHtml = `<div style="text-align:center; font-family:system-ui,sans-serif; font-size:12px;"><b>🏍️ ${escC(chofer)}</b><br><span style="color:${escC(colorChofer)}; font-weight:bold;">En Ruta</span><br><span style="font-size:10px;color:#666;">Señal: ${escC(data.hora || '')}</span></div>`;
+
+                        if (usingGoogle && MarkerCtor) {
+                            const existingG = window._gmapsMotoMarkers ? window._gmapsMotoMarkers[chofer] : null;
+                            if (!existingG) {
+                                const elMoto = document.createElement('div');
+                                elMoto.style.cssText = `background-color:${colorChofer}; width:34px; height:34px; display:flex; align-items:center; justify-content:center; border-radius:50%; border:2px solid white; box-shadow:0 3px 6px rgba(0,0,0,0.4); color:white; font-size:15px; cursor:pointer;`;
+                                elMoto.innerHTML = '<i class="fas fa-motorcycle"></i>';
+                                const mk = new MarkerCtor({
+                                    map: window.mapaGoogleAdmin,
+                                    position: { lat: latNum, lng: lngNum },
+                                    title: `🏍️ ${chofer}`
+                                });
+                                mk.append(elMoto);
+                                mk.addListener('click', () => {
+                                    if (window._gmapsInfoWindow) {
+                                        window._gmapsInfoWindow.setContent(popupMotoHtml);
+                                        window._gmapsInfoWindow.open({ anchor: mk, map: window.mapaGoogleAdmin });
+                                    }
+                                });
+                                window._gmapsMotoMarkers[chofer] = { marker: mk, popupHtml: popupMotoHtml, el: elMoto };
                             } else {
-                                window.marcadoresMotos[chofer].setLatLng([data.lat, data.lng]);
-                                window.marcadoresMotos[chofer].setIcon(motoIconColor); // Actualizamos color por si cambió
-                                window.marcadoresMotos[chofer].getPopup().setContent(`<div style="text-align:center;"><b>🏍️ ${chofer}</b><br><span style="color:${colorChofer}; font-weight:bold;">En Ruta</span><br><span style="font-size:10px;color:#666;">Señal: ${data.hora}</span></div>`);
+                                existingG.marker.position = { lat: latNum, lng: lngNum };
+                                existingG.popupHtml = popupMotoHtml;
+                                if (existingG.el) existingG.el.style.backgroundColor = colorChofer;
+                            }
+                        } else if (usingLeaflet && typeof L !== 'undefined') {
+                            const motoHtml = `<div style="background-color: ${escC(colorChofer)}; width: 34px; height: 34px; display: flex; align-items: center; justify-content: center; border-radius: 50%; border: 2px solid white; box-shadow: 0 3px 6px rgba(0,0,0,0.4); color: white; font-size: 16px;"><i class="fas fa-motorcycle"></i></div>`;
+                            const motoIconColor = L.divIcon({ className: '', html: motoHtml, iconSize: [34, 34], iconAnchor: [17, 17] });
+                            if (!window.marcadoresMotos[chofer]) {
+                                window.marcadoresMotos[chofer] = L.marker([latNum, lngNum], { icon: motoIconColor })
+                                    .addTo(window.mapaLeafletAdmin)
+                                    .bindPopup(popupMotoHtml);
+                            } else {
+                                window.marcadoresMotos[chofer].setLatLng([latNum, lngNum]);
+                                window.marcadoresMotos[chofer].setIcon(motoIconColor);
+                                if (window.marcadoresMotos[chofer].getPopup()) {
+                                    window.marcadoresMotos[chofer].getPopup().setContent(popupMotoHtml);
+                                }
                             }
                         }
                     });
@@ -25531,8 +26430,15 @@ window.renderizarDespachosEnRutaCards = function(rutas) {
             `;
         }
 
+        const realDistCard = (!esEjecutivoCard && window._rutaDistanciaRealMap) ? window._rutaDistanciaRealMap[r.rutaId] : null;
         const distInfo = (!esEjecutivoCard && window.calcularDistanciaRutaKm) ? window.calcularDistanciaRutaKm(puntosOrdenados) : { label: '' };
-        const distanciaHtml = distInfo.label ? `<div class="despacho-dist-pill">📏 ${esc(distInfo.label)}</div>` : '';
+        const distLabelFinal = (realDistCard && realDistCard.isRoadRoute && realDistCard.label) ? realDistCard.label : distInfo.label;
+        const paradasSinCoordsCard = !esEjecutivoCard ? puntosOrdenados.filter(pt => pt && !(window.esCoordenadaValidaAdmin ? window.esCoordenadaValidaAdmin(pt.lat, pt.lng) : (Number(pt.lat) && Number(pt.lng)))) : [];
+        const distanciaHtml = (distLabelFinal || paradasSinCoordsCard.length > 0) ? `
+            <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-bottom:6px;">
+                ${distLabelFinal ? `<div class="despacho-dist-pill" style="margin-bottom:0;">📏 ${esc(distLabelFinal)}</div>` : ''}
+                ${paradasSinCoordsCard.length > 0 ? `<button type="button" class="despacho-pin-warning-pill" onclick="event.stopPropagation(); window.reubicarParadasRuta('${esc(r.rutaId)}', this)" title="Intentar resolver coordenadas faltantes y guardar en Firestore">🔄 Re-ubicar ${paradasSinCoordsCard.length} parada${paradasSinCoordsCard.length === 1 ? '' : 's'}</button>` : ''}
+            </div>` : '';
 
         const confManual = Boolean(
             (pedLink && pedLink.tarifaConfirmadaManual === true)
@@ -25546,7 +26452,7 @@ window.renderizarDespachosEnRutaCards = function(rutas) {
             const distanteTotal = Math.round((retirosCount * refsTar.extraParadaDistante) * 100) / 100;
             consejoCardHtml = `
                 <div class="despacho-consejo-bar" style="margin:8px 0;">
-                    <div><strong>🤖 Consejo IA:</strong> ${retirosCount} retiros detectados — Ajustar tarifa:${distInfo.label ? ` <span style="color:#0369a1; font-weight:700;">(${esc(distInfo.label)})</span>` : ''}</div>
+                    <div><strong>🤖 Consejo IA:</strong> ${retirosCount} retiros detectados — Ajustar tarifa:${distLabelFinal ? ` <span style="color:#0369a1; font-weight:700;">(${esc(distLabelFinal)})</span>` : ''}</div>
                     <div class="despacho-consejo-acciones">
                         <button type="button" class="despacho-consejo-chip" onclick="window.ajustarTarifaRapidaCard('${esc(r.rutaId)}', 'delta', ${deltaCercana})">+$${deltaCercana.toFixed(2)}</button>
                         <button type="button" class="despacho-consejo-chip" onclick="window.ajustarTarifaRapidaCard('${esc(r.rutaId)}', 'delta', 3)">+$3.00</button>
@@ -26037,11 +26943,14 @@ window.guardarEdicionDespachoRuta = async function() {
     if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Geolocalizando y guardando...'; }
 
     try {
-        if (window.resolverCoordenadasParadaObj) {
-            await Promise.all(borrador.map(p => {
+        if (window.resolverCoordenadasParadasSecuencial) {
+            await window.resolverCoordenadasParadasSecuencial(borrador);
+        } else if (window.resolverCoordenadasParadaObj) {
+            for (let idx = 0; idx < borrador.length; idx++) {
+                const p = borrador[idx];
                 const ok = window.esCoordenadaValidaAdmin ? window.esCoordenadaValidaAdmin(p.lat, p.lng) : (Number(p.lat) && Number(p.lng));
-                return ok ? Promise.resolve(p) : window.resolverCoordenadasParadaObj(p);
-            }));
+                if (!ok) await window.resolverCoordenadasParadaObj(p);
+            }
         }
 
         const motObj = window.obtenerMotorizadoPorNombre ? window.obtenerMotorizadoPorNombre(chofer) : null;
@@ -26880,14 +27789,29 @@ window.esCoordenadaValidaAdmin = function(lat, lng) {
 };
 
 window.extraerCoordenadasDirectasUrlMaps = function(rawUrl = '') {
-    let url = String(rawUrl || '').trim();
+    let url = String(rawUrl || '')
+        .replace(/\\\//g, '/')
+        .replace(/\\u0026/gi, '&')
+        .replace(/\\u003d/gi, '=')
+        .replace(/\\u002f/gi, '/')
+        .replace(/&amp;/gi, '&')
+        .trim();
     if (!url) return { lat: 0, lng: 0, urlFinal: '', direccion: '', coordenadasResueltas: false };
+
+    if (/^intent:\/\//i.test(url)) {
+        const idxH = url.indexOf('#Intent;');
+        url = 'https://' + url.slice('intent://'.length, idxH > 0 ? idxH : url.length);
+    }
 
     try {
         const u = new URL(/^https?:\/\//i.test(url) ? url : `https://${url}`);
         if (/consent\.google\./i.test(u.hostname)) {
             const cont = u.searchParams.get('continue');
             if (cont && /^https?:\/\//i.test(cont)) url = cont;
+        }
+        if (/^(?:www\.)?google\.[a-z.]{2,6}$/i.test(u.hostname) && u.pathname === '/url') {
+            const qt = u.searchParams.get('q') || u.searchParams.get('url') || '';
+            if (qt && /^https?:\/\//i.test(qt)) url = qt;
         }
     } catch (_) {}
 
@@ -26906,18 +27830,49 @@ window.extraerCoordenadasDirectasUrlMaps = function(rawUrl = '') {
         }
     } catch (_) {}
 
+    const urlVariants = [url];
+    try {
+        const decodedPass = url
+            .replace(/%21/gi, '!')
+            .replace(/%40/gi, '@')
+            .replace(/%2C/gi, ',')
+            .replace(/%3A/gi, ':')
+            .replace(/%2F/gi, '/')
+            .replace(/%3D/gi, '=')
+            .replace(/%26/gi, '&')
+            .replace(/%C2%B0/gi, '°')
+            .replace(/%27/gi, "'")
+            .replace(/%22/gi, '"');
+        if (decodedPass !== url) urlVariants.push(decodedPass);
+    } catch (_) {}
+
     const patterns = [
-        /!3d(-?\d{1,2}\.\d+)!4d(-?\d{1,3}\.\d+)/i,
-        /[?&](?:q|ll|destination|origin|center|sll)=(-?\d{1,2}\.\d+)(?:%2C|,|\+|%20|\s)+(-?\d{1,3}\.\d+)/i,
-        /@(-?\d{1,2}\.\d+),(-?\d{1,3}\.\d+)/i,
-        /\/maps\/(?:search|place|dir)\/[^?#]*?(-?\d{1,2}\.\d+),(-?\d{1,3}\.\d+)/i
+        { re: /!3d(-?\d{1,2}\.\d+)!4d(-?\d{1,3}\.\d+)/i, swap: false },
+        { re: /[?&](?:q|query|ll|destination|origin|center|sll|daddr|saddr|cp)=(-?\d{1,2}\.\d+)(?:%2C|,|\+|%20|\s|~)+(-?\d{1,3}\.\d+)/i, swap: false },
+        { re: /@(-?\d{1,2}\.\d+),(-?\d{1,3}\.\d+)/i, swap: false },
+        { re: /\/maps\/(?:search|place|dir)\/[^?#]*?(-?\d{1,2}\.\d+),(-?\d{1,3}\.\d+)/i, swap: false },
+        { re: /!2d(-?\d{1,3}\.\d+)!3d(-?\d{1,2}\.\d+)/i, swap: true }
     ];
 
-    for (const re of patterns) {
-        const m = url.match(re);
-        if (m) {
-            const lat = parseFloat(m[1]);
-            const lng = parseFloat(m[2]);
+    for (const candidate of urlVariants) {
+        for (const { re, swap } of patterns) {
+            const m = candidate.match(re);
+            if (m) {
+                const lat = parseFloat(swap ? m[2] : m[1]);
+                const lng = parseFloat(swap ? m[1] : m[2]);
+                if (window.esCoordenadaValidaAdmin(lat, lng)) {
+                    return { lat, lng, urlFinal: url, direccion, coordenadasResueltas: true };
+                }
+            }
+        }
+        const mDms = candidate.match(/(\d{1,2})[°º]\s*(\d{1,2})['′]\s*(\d{1,2}(?:\.\d+)?)["″]?\s*([NS])[,\s+]+(\d{1,3})[°º]\s*(\d{1,2})['′]\s*(\d{1,2}(?:\.\d+)?)["″]?\s*([EW])/i);
+        if (mDms) {
+            let lat = Number(mDms[1]) + Number(mDms[2]) / 60 + Number(mDms[3]) / 3600;
+            let lng = Number(mDms[5]) + Number(mDms[6]) / 60 + Number(mDms[7]) / 3600;
+            if (mDms[4].toUpperCase() === 'S') lat = -lat;
+            if (mDms[8].toUpperCase() === 'W') lng = -lng;
+            lat = Math.round(lat * 1000000) / 1000000;
+            lng = Math.round(lng * 1000000) / 1000000;
             if (window.esCoordenadaValidaAdmin(lat, lng)) {
                 return { lat, lng, urlFinal: url, direccion, coordenadasResueltas: true };
             }
@@ -26986,14 +27941,55 @@ window.calcularDistanciaRutaKm = function(paradas = []) {
     };
 };
 
-window.resolverCoordenadasMaps = async function(linkMaps = '', textoDireccion = '') {
-    const linkClean = String(linkMaps || '').trim();
+window.geocodificarDireccionGoogleMaps = async function(queryText = '') {
+    const query = String(queryText || '').trim();
+    if (!query || !window.google || !window.google.maps || typeof window.google.maps.importLibrary !== 'function') {
+        return null;
+    }
+    try {
+        const { Geocoder } = await window.google.maps.importLibrary('geocoding');
+        if (!Geocoder) return null;
+        const geocoder = new Geocoder();
+        const queryVe = /venezuela|caracas/i.test(query) ? query : `${query}, Caracas, Venezuela`;
+        const resp = await geocoder.geocode({
+            address: queryVe,
+            componentRestrictions: { country: 'VE' },
+            bounds: { north: 10.58, south: 10.35, east: -66.68, west: -67.12 }
+        });
+        const results = resp && Array.isArray(resp.results) ? resp.results : [];
+        if (results.length > 0 && results[0].geometry && results[0].geometry.location) {
+            const loc = results[0].geometry.location;
+            const lat = typeof loc.lat === 'function' ? loc.lat() : Number(loc.lat);
+            const lng = typeof loc.lng === 'function' ? loc.lng() : Number(loc.lng);
+            if (window.esCoordenadaValidaAdmin(lat, lng) && lat >= 0.5 && lat <= 13 && lng >= -74 && lng <= -59) {
+                return {
+                    lat: Math.round(lat * 1000000) / 1000000,
+                    lng: Math.round(lng * 1000000) / 1000000,
+                    direccion: String(results[0].formatted_address || query).slice(0, 180)
+                };
+            }
+        }
+    } catch (err) {
+        console.warn('[Google Geocoding API] No se pudo geocodificar dirección:', err?.message || err);
+    }
+    return null;
+};
+
+window.resolverCoordenadasMaps = async function(linkMaps = '', textoDireccion = '', opts = {}) {
+    let linkClean = String(linkMaps || '').trim();
+    const rawFallbackUrlMatch = (!linkClean && textoDireccion)
+        ? String(textoDireccion).match(/https?:\/\/[^\s<>"{}|\\^`[\]]+/i)
+        : null;
+    if (!linkClean && rawFallbackUrlMatch) {
+        linkClean = rawFallbackUrlMatch[0].replace(/[.,;)]+$/, '');
+    }
+
     const textClean = window.limpiarUrlDeTextoParada ? window.limpiarUrlDeTextoParada(textoDireccion || '') : String(textoDireccion || '').trim();
     const cacheKey = `${linkClean}||${textClean}`;
     if (!linkClean && !textClean) {
         return { lat: 0, lng: 0, urlFinal: '', direccion: '', coordenadasResueltas: false, fuenteCoordenadas: 'vacio' };
     }
-    if (window._mapsCoordsCache[cacheKey]) {
+    if (!opts.bypassCache && window._mapsCoordsCache[cacheKey]) {
         return { ...window._mapsCoordsCache[cacheKey] };
     }
     if (window._mapsCoordsPending[cacheKey]) {
@@ -27001,16 +27997,17 @@ window.resolverCoordenadasMaps = async function(linkMaps = '', textoDireccion = 
     }
 
     const workPromise = (async () => {
-        // Paso A: Lectura directa sin servidor (URL larga o parámetros con coordenadas explícitas)
-        let urlFinal = linkClean;
+        let urlFinal = String(opts.urlFinalMaps || linkClean || '').trim();
         let direccionExpandida = '';
-        if (linkClean) {
-            const direct = window.extraerCoordenadasDirectasUrlMaps(linkClean);
+
+        // Paso A: Lectura directa sin servidor (sobre linkMaps y cualquier urlFinalMaps previa)
+        for (const candUrl of [linkClean, opts.urlFinalMaps || ''].filter(Boolean)) {
+            const direct = window.extraerCoordenadasDirectasUrlMaps(candUrl);
             if (direct.coordenadasResueltas) {
                 const resA = {
                     lat: direct.lat,
                     lng: direct.lng,
-                    urlFinal: direct.urlFinal || linkClean,
+                    urlFinal: direct.urlFinal || candUrl,
                     direccion: direct.direccion || textClean,
                     coordenadasResueltas: true,
                     fuenteCoordenadas: 'url_directa'
@@ -27018,11 +28015,11 @@ window.resolverCoordenadasMaps = async function(linkMaps = '', textoDireccion = 
                 window._mapsCoordsCache[cacheKey] = resA;
                 return resA;
             }
-            if (direct.urlFinal) urlFinal = direct.urlFinal;
-            if (direct.direccion) direccionExpandida = direct.direccion;
+            if (direct.urlFinal && !urlFinal) urlFinal = direct.urlFinal;
+            if (direct.direccion && !direccionExpandida) direccionExpandida = direct.direccion;
         }
 
-        // Paso B: Resolución server-side de links cortos (maps.app.goo.gl / goo.gl/maps) sin bloqueo CORS
+        // Paso B: Resolución server-side de links cortos (maps.app.goo.gl / goo.gl/maps) con hasta 2 reintentos
         if (linkClean && /^https?:\/\//i.test(linkClean)) {
             const endpoints = [];
             if (typeof window.MAPS_EXPANDER_ENDPOINT === 'string' && window.MAPS_EXPANDER_ENDPOINT.trim()) {
@@ -27036,60 +28033,70 @@ window.resolverCoordenadasMaps = async function(linkMaps = '', textoDireccion = 
             }
             endpoints.push('https://us-central1-fb-parts-app.cloudfunctions.net/expandMaps');
 
-            for (const ep of endpoints) {
-                const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-                const timer = ctrl ? setTimeout(() => ctrl.abort(), 5500) : null;
-                try {
-                    const sep = ep.includes('?') ? '&' : '?';
-                    const resp = await fetch(`${ep}${sep}url=${encodeURIComponent(linkClean)}`, {
-                        method: 'GET',
-                        ...(ctrl ? { signal: ctrl.signal } : {})
-                    });
-                    if (timer) clearTimeout(timer);
-                    if (!resp || !resp.ok) continue;
-                    const data = await resp.json().catch(() => null);
-                    if (!data) continue;
+            const MAX_RETRIES = 2;
+            for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+                let anyEndpointHit = false;
+                for (const ep of endpoints) {
+                    const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+                    const timer = ctrl ? setTimeout(() => ctrl.abort(), 7000) : null;
+                    try {
+                        const sep = ep.includes('?') ? '&' : '?';
+                        const resp = await fetch(`${ep}${sep}url=${encodeURIComponent(linkClean)}`, {
+                            method: 'GET',
+                            ...(ctrl ? { signal: ctrl.signal } : {})
+                        });
+                        if (timer) clearTimeout(timer);
+                        if (!resp || !resp.ok) continue;
+                        anyEndpointHit = true;
+                        const data = await resp.json().catch(() => null);
+                        if (!data) continue;
 
-                    if (data.urlFinal) urlFinal = data.urlFinal;
-                    if (data.direccion && !direccionExpandida) direccionExpandida = String(data.direccion).trim();
+                        if (data.urlFinal) urlFinal = data.urlFinal;
+                        if (data.direccion && !direccionExpandida) direccionExpandida = String(data.direccion).trim();
 
-                    if (window.esCoordenadaValidaAdmin(data.lat, data.lng)) {
-                        const resB = {
-                            lat: Number(data.lat),
-                            lng: Number(data.lng),
-                            urlFinal: urlFinal || linkClean,
-                            direccion: direccionExpandida || textClean,
-                            coordenadasResueltas: true,
-                            fuenteCoordenadas: 'server_expand'
-                        };
-                        window._mapsCoordsCache[cacheKey] = resB;
-                        return resB;
-                    }
-
-                    if (data.urlFinal) {
-                        const directExp = window.extraerCoordenadasDirectasUrlMaps(data.urlFinal);
-                        if (directExp.coordenadasResueltas) {
-                            const resB2 = {
-                                lat: directExp.lat,
-                                lng: directExp.lng,
-                                urlFinal: directExp.urlFinal,
-                                direccion: direccionExpandida || directExp.direccion || textClean,
+                        if (window.esCoordenadaValidaAdmin(data.lat, data.lng)) {
+                            const resB = {
+                                lat: Number(data.lat),
+                                lng: Number(data.lng),
+                                urlFinal: urlFinal || linkClean,
+                                direccion: direccionExpandida || textClean,
                                 coordenadasResueltas: true,
                                 fuenteCoordenadas: 'server_expand'
                             };
-                            window._mapsCoordsCache[cacheKey] = resB2;
-                            return resB2;
+                            window._mapsCoordsCache[cacheKey] = resB;
+                            return resB;
+                        }
+
+                        if (data.urlFinal) {
+                            const directExp = window.extraerCoordenadasDirectasUrlMaps(data.urlFinal);
+                            if (directExp.coordenadasResueltas) {
+                                const resB2 = {
+                                    lat: directExp.lat,
+                                    lng: directExp.lng,
+                                    urlFinal: directExp.urlFinal,
+                                    direccion: direccionExpandida || directExp.direccion || textClean,
+                                    coordenadasResueltas: true,
+                                    fuenteCoordenadas: 'server_expand'
+                                };
+                                window._mapsCoordsCache[cacheKey] = resB2;
+                                return resB2;
+                            }
+                        }
+                    } catch (errExp) {
+                        if (timer) clearTimeout(timer);
+                        if (attempt === MAX_RETRIES) {
+                            console.warn(`[ExpandMaps] Error (${ep}):`, errExp?.message || errExp);
                         }
                     }
-                    // Si el servidor respondió 200 OK sin lat/lng pero dio urlFinal/direccion, no hace falta golpear otros endpoints
-                    if (data.ok) break;
-                } catch (_) {
-                    if (timer) clearTimeout(timer);
+                }
+                if (attempt < MAX_RETRIES) {
+                    const waitMs = anyEndpointHit ? 350 * (attempt + 1) : 250 * (attempt + 1);
+                    await new Promise((r) => setTimeout(r, waitMs));
                 }
             }
         }
 
-        // Paso C: Fallback geocodificación OpenStreetMap Nominatim (Caracas / Venezuela) si hay texto real de dirección
+        // Paso C: Geocodificación por texto (Google Geocoding API oficial primero, luego Nominatim OSM fallback)
         const candTextoRaw = direccionExpandida || textClean;
         const candLimpio = String(candTextoRaw || '')
             .replace(/^(?:retiro|retirar|buscar|recoger|entregar|entrega\s*(?:final)?)\s*(?:de\s+)?/i, '')
@@ -27100,6 +28107,20 @@ window.resolverCoordenadasMaps = async function(linkMaps = '', textoDireccion = 
             || /^(?:al\s+cliente|cliente|en\s+sitio|despacho|parada\s*\d+|#?\d+)$/i.test(candLimpio);
 
         if (!esTextoGenerico) {
+            const gGeo = await window.geocodificarDireccionGoogleMaps(candLimpio);
+            if (gGeo && window.esCoordenadaValidaAdmin(gGeo.lat, gGeo.lng)) {
+                const resG = {
+                    lat: gGeo.lat,
+                    lng: gGeo.lng,
+                    urlFinal: urlFinal || linkClean,
+                    direccion: gGeo.direccion || candLimpio,
+                    coordenadasResueltas: true,
+                    fuenteCoordenadas: 'google_geocoding'
+                };
+                window._mapsCoordsCache[cacheKey] = resG;
+                return resG;
+            }
+
             const queryNom = /venezuela|caracas/i.test(candLimpio) ? candLimpio : `${candLimpio}, Caracas, Venezuela`;
             const ctrlN = typeof AbortController !== 'undefined' ? new AbortController() : null;
             const timerN = ctrlN ? setTimeout(() => ctrlN.abort(), 3500) : null;
@@ -27135,7 +28156,7 @@ window.resolverCoordenadasMaps = async function(linkMaps = '', textoDireccion = 
             }
         }
 
-        const fallback = {
+        return {
             lat: 0,
             lng: 0,
             urlFinal: urlFinal || linkClean,
@@ -27143,7 +28164,6 @@ window.resolverCoordenadasMaps = async function(linkMaps = '', textoDireccion = 
             coordenadasResueltas: false,
             fuenteCoordenadas: 'pendiente'
         };
-        return fallback;
     })().finally(() => {
         delete window._mapsCoordsPending[cacheKey];
     });
@@ -27158,8 +28178,30 @@ window.resolverCoordenadasParadaObj = async function(p, forceResolve = false) {
         p.coordenadasResueltas = true;
         return p;
     }
-    const textHint = p.ubicacion || ((p.tipo === 'entrega' || /entrega/i.test(String(p.rawTipo || ''))) ? '' : (p.descripcion || p.rawNota || p.nota || ''));
-    const geo = await window.resolverCoordenadasMaps(p.linkMaps || '', textHint);
+
+    // Extraer cualquier URL incrustada en notas/descripción si linkMaps quedó vacío en rutas previas
+    let linkCandidato = String(p.linkMaps || '').trim();
+    if (!linkCandidato) {
+        const fuentesRaw = [p.urlFinalMaps, p.direccionPrivada, p.ubicacion, p.rawNota, p.nota, p.descripcion];
+        for (const fTxt of fuentesRaw) {
+            const mUrl = String(fTxt || '').match(/https?:\/\/[^\s<>"{}|\\^`[\]]+/i);
+            if (mUrl) {
+                linkCandidato = mUrl[0].replace(/[.,;)]+$/, '');
+                if (/maps\.app\.goo\.gl|goo\.gl\/maps|google\.com\/maps|maps\.google/i.test(linkCandidato)) {
+                    p.linkMaps = linkCandidato;
+                    break;
+                }
+            }
+        }
+    }
+
+    const esEntrega = p.tipo === 'entrega' || /entrega/i.test(String(p.rawTipo || ''));
+    const textHint = p.ubicacion
+        || (esEntrega ? (p.direccionPrivada || '') : (p.direccionPrivada || p.descripcion || p.rawNota || p.nota || ''));
+    const geo = await window.resolverCoordenadasMaps(linkCandidato, textHint, {
+        urlFinalMaps: p.urlFinalMaps || '',
+        bypassCache: Boolean(forceResolve)
+    });
     if (geo.urlFinal && !p.urlFinalMaps) p.urlFinalMaps = geo.urlFinal;
     if (geo.direccion && !p.ubicacion) {
         const cleanedDir = window.limpiarUrlDeTextoParada ? window.limpiarUrlDeTextoParada(geo.direccion) : geo.direccion;
@@ -27178,7 +28220,30 @@ window.resolverCoordenadasParadaObj = async function(p, forceResolve = false) {
     return p;
 };
 
-window.calcularConsejoTarifaParadasWA = function(paradas = [], iaSuggestion = null) {
+window.resolverCoordenadasParadasSecuencial = async function(paradas = [], opts = {}) {
+    if (!Array.isArray(paradas) || paradas.length === 0 || !window.resolverCoordenadasParadaObj) return 0;
+    const forceResolve = Boolean(opts.forceResolve);
+    let resueltas = 0;
+    for (let idx = 0; idx < paradas.length; idx++) {
+        const p = paradas[idx];
+        if (!p) continue;
+        const yaValida = window.esCoordenadaValidaAdmin && window.esCoordenadaValidaAdmin(p.lat, p.lng);
+        if (!forceResolve && yaValida) {
+            p.coordenadasResueltas = true;
+            continue;
+        }
+        await window.resolverCoordenadasParadaObj(p, forceResolve);
+        if (window.esCoordenadaValidaAdmin && window.esCoordenadaValidaAdmin(p.lat, p.lng)) {
+            resueltas++;
+        }
+        if (idx < paradas.length - 1) {
+            await new Promise((r) => setTimeout(r, 80));
+        }
+    }
+    return resueltas;
+};
+
+window.calcularConsejoTarifaParadasWA = function(paradas = [], iaSuggestion = null, opts = {}) {
     const refs = window.getTarifasMotorizadosRef ? window.getTarifasMotorizadosRef() : {
         tarifaBaseLocal: 6.00,
         extraParadaCercana: 2.50,
@@ -27187,7 +28252,18 @@ window.calcularConsejoTarifaParadasWA = function(paradas = [], iaSuggestion = nu
     const lista = Array.isArray(paradas) ? paradas : [];
     const retiros = window.contarRetirosCobrablesParadas(lista);
     const entregas = lista.length - retiros;
-    const distancia = window.calcularDistanciaRutaKm(lista);
+    let distancia = window.calcularDistanciaRutaKm(lista);
+    const rutaIdRef = opts && opts.rutaId ? opts.rutaId : '';
+    const realInfo = rutaIdRef && window._rutaDistanciaRealMap ? window._rutaDistanciaRealMap[rutaIdRef] : null;
+    if (realInfo && realInfo.isRoadRoute && realInfo.km > 0) {
+        distancia = {
+            ...distancia,
+            distanciaTotalKm: realInfo.km,
+            durationMin: realInfo.durationMin || 0,
+            isRoadRoute: true,
+            label: realInfo.label || `Ruta real por calles: ${realInfo.km.toFixed(1)} km${realInfo.durationMin ? ` • ~${realInfo.durationMin} min` : ''}`
+        };
+    }
 
     if (retiros < 2) {
         return {
@@ -27297,9 +28373,9 @@ window.actualizarConsejoTarifaPegarWA = function(iaSuggestion = null) {
 
     const c1 = calc.escenarioCercano;
     const c2 = calc.escenarioDistante;
-    const distKmRef = calc.distancia?.distanciaRetirosKm || 0;
-    const distSugLabel = calc.distancia?.retirosResueltos >= 2
-        ? `📏 ${esc(distLabel)} (${distKmRef <= 3.5 ? 'paradas cercanas' : 'zonas separadas'})`
+    const distKmRef = calc.distancia?.isRoadRoute ? (calc.distancia.distanciaTotalKm || 0) : (calc.distancia?.distanciaRetirosKm || 0);
+    const distSugLabel = (calc.distancia?.retirosResueltos >= 2 || calc.distancia?.isRoadRoute)
+        ? `📏 ${esc(distLabel)} (${distKmRef <= 4.5 ? 'paradas cercanas' : 'zonas separadas'})`
         : (distLabel ? `📏 ${esc(distLabel)}` : '');
 
     banner.innerHTML = `
@@ -27822,10 +28898,16 @@ Responde ÚNICAMENTE con un JSON válido siguiendo exactamente esta estructura:
         lista = window.parsearParadasWALocal(texto, normOpts);
     }
 
-    if (lista.length > 0 && window.resolverCoordenadasParadaObj) {
+    if (lista.length > 0 && (window.resolverCoordenadasParadasSecuencial || window.resolverCoordenadasParadaObj)) {
         if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fas fa-map-marker-alt fa-spin"></i> Geolocalizando paradas...'; }
         try {
-            await Promise.all(lista.map(p => window.resolverCoordenadasParadaObj(p)));
+            if (window.resolverCoordenadasParadasSecuencial) {
+                await window.resolverCoordenadasParadasSecuencial(lista);
+            } else {
+                for (let idx = 0; idx < lista.length; idx++) {
+                    await window.resolverCoordenadasParadaObj(lista[idx]);
+                }
+            }
         } catch (errGeo) {
             console.warn('[Pegar Ruta WA] Aviso geolocalizando paradas:', errGeo);
         }
@@ -28078,11 +29160,14 @@ window.guardarRutaMultiParadaDesdeWA = async function() {
     if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Geolocalizando y creando...'; }
 
     try {
-        if (window.resolverCoordenadasParadaObj) {
-            await Promise.all(paradasRaw.map(p => {
+        if (window.resolverCoordenadasParadasSecuencial) {
+            await window.resolverCoordenadasParadasSecuencial(paradasRaw);
+        } else if (window.resolverCoordenadasParadaObj) {
+            for (let idx = 0; idx < paradasRaw.length; idx++) {
+                const p = paradasRaw[idx];
                 const ok = window.esCoordenadaValidaAdmin ? window.esCoordenadaValidaAdmin(p.lat, p.lng) : (Number(p.lat) && Number(p.lng));
-                return ok ? Promise.resolve(p) : window.resolverCoordenadasParadaObj(p);
-            }));
+                if (!ok) await window.resolverCoordenadasParadaObj(p);
+            }
         }
 
         const rutaIdMaster = `DSP-${String(Date.now()).slice(-5)}`;

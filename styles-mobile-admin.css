@@ -1706,20 +1706,190 @@
     line-height: 1;
 }
 
-.fb-map-pin-icon.is-retiro {
+.fb-gmaps-pin {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 34px;
+    height: 34px;
+    padding: 0 6px;
+    border-radius: 999px;
+    border: 2.5px solid #ffffff;
+    box-shadow: 0 4px 12px rgba(15, 23, 42, 0.42);
+    color: #ffffff;
+    font-size: 12px;
+    font-weight: 900;
+    font-family: system-ui, -apple-system, sans-serif;
+    line-height: 1;
+    cursor: pointer;
+    user-select: none;
+    transition: transform 0.14s ease;
+}
+
+.fb-gmaps-pin::after {
+    content: "";
+    position: absolute;
+    bottom: -6px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 0;
+    height: 0;
+    border-left: 5px solid transparent;
+    border-right: 5px solid transparent;
+    border-top: 6px solid currentColor;
+}
+
+.fb-gmaps-pin:hover {
+    transform: scale(1.08);
+}
+
+.fb-map-pin-icon.is-retiro,
+.fb-gmaps-pin.is-retiro {
     background: #0284c7;
 }
 
-.fb-map-pin-icon.is-entrega {
+.fb-gmaps-pin.is-retiro::after {
+    border-top-color: #0284c7;
+}
+
+.fb-map-pin-icon.is-entrega,
+.fb-gmaps-pin.is-entrega {
     background: #16a34a;
 }
 
-.fb-map-pin-icon.is-done {
-    background: #64748b;
+.fb-gmaps-pin.is-entrega::after {
+    border-top-color: #16a34a;
+}
+
+.fb-map-pin-icon.is-done,
+.fb-gmaps-pin.is-done {
+    background: #334155;
+    border-color: #86efac;
+}
+
+.fb-gmaps-pin.is-done::after {
+    border-top-color: #334155;
 }
 
 #admin-map.modo-fijar-pin {
     cursor: crosshair !important;
     outline: 2.5px dashed #f59e0b;
 }
+
+.mapa-motor-badge {
+    font-size: 10px;
+    font-weight: 800;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: #f1f5f9;
+    color: #475569;
+    border: 1px solid #cbd5e1;
+}
+
+.mapa-motor-badge.is-google {
+    background: #ecfdf5;
+    color: #047857;
+    border-color: #6ee7b7;
+}
+
+.mapa-motor-badge.is-fallback {
+    background: #fffbeb;
+    color: #b45309;
+    border-color: #fcd34d;
+}
+
+.mapa-toolbar-btn {
+    background: #f8fafc;
+    color: #334155;
+    border: 1px solid #cbd5e1;
+    padding: 5px 9px;
+    border-radius: 7px;
+    font-size: 11px;
+    font-weight: 800;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-height: 30px;
+}
+
+.mapa-toolbar-btn:hover {
+    background: #e2e8f0;
+}
+
+.mapa-gmaps-aviso {
+    background: #fffbeb;
+    border: 1px solid #fcd34d;
+    color: #92400e;
+    border-radius: 8px;
+    padding: 8px 10px;
+    margin-bottom: 8px;
+    font-size: 11.5px;
+    font-weight: 700;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.despacho-pin-warning-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    background: #fef3c7;
+    color: #92400e;
+    border: 1px solid #f59e0b;
+    border-radius: 999px;
+    padding: 4px 10px;
+    font-size: 11px;
+    font-weight: 800;
+    cursor: pointer;
+    text-align: left;
+}
+
+.despacho-gmaps-ruta-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    background: #2563eb;
+    color: #ffffff !important;
+    border: none;
+    border-radius: 8px;
+    padding: 7px 12px;
+    font-size: 11.5px;
+    font-weight: 800;
+    text-decoration: none;
+    cursor: pointer;
+    box-shadow: 0 2px 6px rgba(37, 99, 235, 0.28);
+}
+
+.fb-native-dialog {
+    padding: 0;
+    border: 1.5px solid #cbd5e1;
+    border-radius: 14px;
+    max-width: 500px;
+    width: calc(100vw - 24px);
+    max-height: 90dvh;
+    overflow: hidden;
+    background: #ffffff;
+    box-shadow: 0 24px 48px rgba(15, 23, 42, 0.35);
+    margin: auto;
+    overscroll-behavior: contain;
+}
+
+.fb-native-dialog::backdrop {
+    background: rgba(15, 23, 42, 0.62);
+    backdrop-filter: blur(3px);
+    overscroll-behavior: contain;
+}
+
+.fb-native-dialog-body {
+    padding: 16px 18px;
+    overflow-y: auto;
+    max-height: 90dvh;
+    box-sizing: border-box;
+}
+
 

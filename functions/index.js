@@ -351,27 +351,155 @@ function isAllowedMapsHostCF(hostname = "") {
   );
 }
 
+function normalizeEscapedMapsTextCF(raw = "") {
+  return String(raw || "")
+    .replace(/\\\//g, "/")
+    .replace(/\\u0026/gi, "&")
+    .replace(/\\u003d/gi, "=")
+    .replace(/\\u002f/gi, "/")
+    .replace(/\\x26/gi, "&")
+    .replace(/\\x3d/gi, "=")
+    .replace(/\\x2f/gi, "/")
+    .replace(/&amp;/gi, "&");
+}
+
+function unwrapConsentUrlCF(rawUrl = "") {
+  let clean = normalizeEscapedMapsTextCF(rawUrl).trim();
+  if (/^intent:\/\//i.test(clean)) {
+    const hashIdx = clean.indexOf("#Intent;");
+    clean = "https://" + clean.slice("intent://".length, hashIdx > 0 ? hashIdx : clean.length);
+  }
+  try {
+    const u = new URL(clean);
+    if (/consent\.google\./i.test(u.hostname)) {
+      const cont = u.searchParams.get("continue");
+      if (cont && /^https?:\/\//i.test(cont)) return cont;
+    }
+    if (/^(?:www\.)?google\.[a-z.]{2,6}$/i.test(u.hostname) && u.pathname === "/url") {
+      const qTarget = u.searchParams.get("q") || u.searchParams.get("url") || "";
+      if (qTarget && /^https?:\/\//i.test(qTarget)) return qTarget;
+    }
+  } catch (_) {}
+  return clean;
+}
+
 function parseCoordsMapsCF(raw = "") {
-  const txt = String(raw || "");
+  const baseTxt = normalizeEscapedMapsTextCF(raw);
+  if (!baseTxt) return null;
+  const variants = [baseTxt];
+  try {
+    const partial = baseTxt
+      .replace(/%21/gi, "!")
+      .replace(/%40/gi, "@")
+      .replace(/%2C/gi, ",")
+      .replace(/%C2%B0/gi, "°")
+      .replace(/%27/gi, "'")
+      .replace(/%22/gi, '"');
+    if (partial !== baseTxt) variants.push(partial);
+  } catch (_) {}
+
   const res = [
-    /!3d(-?\d{1,2}\.\d+)!4d(-?\d{1,3}\.\d+)/i,
-    /[?&](?:q|ll|destination|origin|center|sll)=(-?\d{1,2}\.\d+)(?:%2C|,|\+|%20|\s)+(-?\d{1,3}\.\d+)/i,
-    /@(-?\d{1,2}\.\d+),(-?\d{1,3}\.\d+)/i,
-    /\/maps\/(?:search|place|dir)\/[^?#]*?(-?\d{1,2}\.\d+),(-?\d{1,3}\.\d+)/i,
-    /staticmap\?[^"']*?center=(-?\d{1,2}\.\d+)(?:%2C|,)(-?\d{1,3}\.\d+)/i,
-    /\[null,null,(-?\d{1,2}\.\d{4,}),(-?\d{1,3}\.\d{4,})\]/
+    { re: /!3d(-?\d{1,2}\.\d+)!4d(-?\d{1,3}\.\d+)/i, swap: false },
+    { re: /[?&](?:q|query|ll|destination|origin|center|sll|daddr|saddr|cp)=(-?\d{1,2}\.\d+)(?:%2C|,|\+|%20|\s|~)+(-?\d{1,3}\.\d+)/i, swap: false },
+    { re: /@(-?\d{1,2}\.\d+),(-?\d{1,3}\.\d+)/i, swap: false },
+    { re: /\/maps\/(?:search|place|dir)\/[^?#]*?(-?\d{1,2}\.\d+),(-?\d{1,3}\.\d+)/i, swap: false },
+    { re: /staticmap\?[^"']*?center=(-?\d{1,2}\.\d+)(?:%2C|,)(-?\d{1,3}\.\d+)/i, swap: false },
+    { re: /!2d(-?\d{1,3}\.\d+)!3d(-?\d{1,2}\.\d+)/i, swap: true },
+    { re: /\[null,null,(-?\d{1,2}\.\d{4,}),(-?\d{1,3}\.\d{4,})\]/, swap: false }
   ];
-  for (const r of res) {
-    const m = txt.match(r);
-    if (m) {
-      const lat = parseFloat(m[1]);
-      const lng = parseFloat(m[2]);
-      if (Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180 && (Math.abs(lat) > 0.0001 || Math.abs(lng) > 0.0001)) {
+  for (const txt of variants) {
+    for (const { re, swap } of res) {
+      const m = txt.match(re);
+      if (m) {
+        const lat = parseFloat(swap ? m[2] : m[1]);
+        const lng = parseFloat(swap ? m[1] : m[2]);
+        if (Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180 && (Math.abs(lat) > 0.0001 || Math.abs(lng) > 0.0001)) {
+          return { lat, lng };
+        }
+      }
+    }
+    const mDms = txt.match(/(\d{1,2})[°º]\s*(\d{1,2})['′]\s*(\d{1,2}(?:\.\d+)?)["″]?\s*([NS])[,\s+]+(\d{1,3})[°º]\s*(\d{1,2})['′]\s*(\d{1,2}(?:\.\d+)?)["″]?\s*([EW])/i);
+    if (mDms) {
+      let lat = Number(mDms[1]) + Number(mDms[2]) / 60 + Number(mDms[3]) / 3600;
+      let lng = Number(mDms[5]) + Number(mDms[6]) / 60 + Number(mDms[7]) / 3600;
+      if (mDms[4].toUpperCase() === "S") lat = -lat;
+      if (mDms[8].toUpperCase() === "W") lng = -lng;
+      lat = Math.round(lat * 1000000) / 1000000;
+      lng = Math.round(lng * 1000000) / 1000000;
+      if (Math.abs(lat) <= 90 && Math.abs(lng) <= 180 && (Math.abs(lat) > 0.0001 || Math.abs(lng) > 0.0001)) {
         return { lat, lng };
       }
     }
   }
   return null;
+}
+
+async function resolveShortMapsCFOnce(startUrl) {
+  let currentUrl = unwrapConsentUrlCF(startUrl);
+  let direccion = "";
+  const visited = new Set();
+
+  for (let hop = 0; hop < 10; hop++) {
+    if (visited.has(currentUrl)) break;
+    visited.add(currentUrl);
+
+    const uHop = new URL(currentUrl);
+    if (!isAllowedMapsHostCF(uHop.hostname)) break;
+
+    const coordsNow = parseCoordsMapsCF(currentUrl);
+    const mPlace = currentUrl.match(/\/maps\/place\/([^/@?#]+)/i);
+    if (mPlace && mPlace[1] && !direccion) {
+      try { direccion = decodeURIComponent(mPlace[1].replace(/\+/g, " ")).trim(); } catch (_) {}
+    }
+    if (coordsNow) {
+      return { ok: true, lat: coordsNow.lat, lng: coordsNow.lng, urlFinal: currentUrl, direccion, coordenadasResueltas: true };
+    }
+
+    const rFetch = await fetch(currentUrl, {
+      method: "GET",
+      redirect: "manual",
+      headers: {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        "Accept-Language": "es-VE,es;q=0.9",
+        "Cookie": "CONSENT=YES+cb.20210328-17-p0.es+FX+678"
+      },
+      signal: AbortSignal.timeout(7000)
+    });
+
+    if (rFetch.status >= 300 && rFetch.status < 400) {
+      const loc = rFetch.headers.get("location");
+      if (rFetch.body?.cancel) rFetch.body.cancel().catch(() => {});
+      if (!loc) break;
+      currentUrl = unwrapConsentUrlCF(new URL(loc, currentUrl).toString());
+      continue;
+    }
+
+    const html = (await rFetch.text().catch(() => "")).slice(0, 220000);
+    const coordsHtml = parseCoordsMapsCF(html);
+    if (!direccion) {
+      const og = html.match(/<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)["']/i);
+      if (og && og[1]) direccion = og[1].replace(/\s*[·\-–|]\s*Google Maps\s*$/i, "").trim();
+    }
+    if (coordsHtml) {
+      return { ok: true, lat: coordsHtml.lat, lng: coordsHtml.lng, urlFinal: currentUrl, direccion, coordenadasResueltas: true };
+    }
+
+    const cleanHtml = normalizeEscapedMapsTextCF(html);
+    const nextMatch = cleanHtml.match(/<meta[^>]+http-equiv=["']?refresh["']?[^>]+content=["'][^"']*?url=([^"'>\s]+)/i)
+      || cleanHtml.match(/<link[^>]+rel=["']canonical["'][^>]+href=["'](https?:\/\/[^"']+)["']/i)
+      || cleanHtml.match(/(https:\/\/(?:www\.|maps\.)?google\.[a-z.]{2,6}\/maps[^"'\s<>\\]+)/i);
+    if (nextMatch && nextMatch[1]) {
+      try {
+        const nextUrl = unwrapConsentUrlCF(new URL(nextMatch[1].trim(), currentUrl).toString());
+        if (isAllowedMapsHostCF(new URL(nextUrl).hostname) && nextUrl !== currentUrl) {
+          currentUrl = nextUrl;
+          continue;
+        }
+      } catch (_) {}
+    }
+    break;
+  }
+  return { ok: true, lat: null, lng: null, urlFinal: currentUrl, direccion, coordenadasResueltas: false };
 }
 
 exports.expandMaps = onRequest({ region: "us-central1", cors: true, timeoutSeconds: 15 }, async (req, res) => {
@@ -385,9 +513,10 @@ exports.expandMaps = onRequest({ region: "us-central1", cors: true, timeoutSecon
     return;
   }
 
-  let currentUrl = rawUrl;
+  let currentUrl = unwrapConsentUrlCF(rawUrl);
+  let u0;
   try {
-    const u0 = new URL(currentUrl);
+    u0 = new URL(currentUrl);
     if (!["http:", "https:"].includes(u0.protocol) || !isAllowedMapsHostCF(u0.hostname)) {
       res.status(400).json({ ok: false, error: "Solo se permiten enlaces de Google Maps" });
       return;
@@ -398,57 +527,25 @@ exports.expandMaps = onRequest({ region: "us-central1", cors: true, timeoutSecon
   }
 
   try {
-    let direccion = "";
-    for (let hop = 0; hop < 8; hop++) {
-      const uHop = new URL(currentUrl);
-      if (!isAllowedMapsHostCF(uHop.hostname)) break;
-
-      const coordsNow = parseCoordsMapsCF(currentUrl);
-      const mPlace = currentUrl.match(/\/maps\/place\/([^/@?#]+)/i);
-      if (mPlace && mPlace[1] && !direccion) {
-        try { direccion = decodeURIComponent(mPlace[1].replace(/\+/g, " ")).trim(); } catch (_) {}
-      }
-      if (coordsNow) {
-        res.set("Cache-Control", "public, max-age=3600");
-        res.status(200).json({ ok: true, lat: coordsNow.lat, lng: coordsNow.lng, urlFinal: currentUrl, direccion, coordenadasResueltas: true });
-        return;
-      }
-
-      const rFetch = await fetch(currentUrl, {
-        method: "GET",
-        redirect: "manual",
-        headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36", "Accept-Language": "es-VE,es;q=0.9" },
-        signal: AbortSignal.timeout(7000)
-      });
-
-      if (rFetch.status >= 300 && rFetch.status < 400) {
-        const loc = rFetch.headers.get("location");
-        if (rFetch.body?.cancel) rFetch.body.cancel().catch(() => {});
-        if (!loc) break;
-        currentUrl = new URL(loc, currentUrl).toString();
-        try {
-          const uc = new URL(currentUrl);
-          if (/consent\.google\./i.test(uc.hostname) && uc.searchParams.get("continue")) {
-            currentUrl = uc.searchParams.get("continue");
-          }
-        } catch (_) {}
-        continue;
-      }
-
-      const html = (await rFetch.text().catch(() => "")).slice(0, 180000);
-      const coordsHtml = parseCoordsMapsCF(html);
-      if (!direccion) {
-        const og = html.match(/<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)["']/i);
-        if (og && og[1]) direccion = og[1].replace(/\s*[·\-–|]\s*Google Maps\s*$/i, "").trim();
-      }
-      if (coordsHtml) {
-        res.set("Cache-Control", "public, max-age=3600");
-        res.status(200).json({ ok: true, lat: coordsHtml.lat, lng: coordsHtml.lng, urlFinal: currentUrl, direccion, coordenadasResueltas: true });
-        return;
-      }
-      break;
+    const first = await resolveShortMapsCFOnce(u0.toString());
+    if (first.coordenadasResueltas) {
+      res.set("Cache-Control", "public, max-age=3600");
+      res.status(200).json(first);
+      return;
     }
-    res.status(200).json({ ok: true, lat: null, lng: null, urlFinal: currentUrl, direccion, coordenadasResueltas: false });
+    if (u0.searchParams.has("g_st")) {
+      const cleanU = new URL(u0.toString());
+      cleanU.searchParams.delete("g_st");
+      const second = await resolveShortMapsCFOnce(cleanU.toString());
+      if (second.coordenadasResueltas) {
+        res.set("Cache-Control", "public, max-age=3600");
+        res.status(200).json(second);
+        return;
+      }
+      if (!first.direccion && second.direccion) first.direccion = second.direccion;
+      if (second.urlFinal) first.urlFinal = second.urlFinal;
+    }
+    res.status(200).json(first);
   } catch (err) {
     console.warn("expandMaps CF error:", err?.message || err);
     res.status(200).json({ ok: false, lat: null, lng: null, urlFinal: currentUrl, direccion: "", coordenadasResueltas: false });
