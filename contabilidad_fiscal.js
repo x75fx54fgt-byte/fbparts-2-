@@ -523,15 +523,28 @@ export function initContabilidadModule(deps) {
     // 🔒 REGLA ESTRICTA DE SEPARACIÓN FISCAL VS NO FISCAL (BLOQUE 2)
     // =====================================================================
     function esFacturaFiscalOficial(fac) {
-        if (!fac) return false;
-        if (fac.esFiscal === false) return false;
+        if (!fac || typeof fac !== 'object') return false;
+        if (fac.esFiscal === false || fac.aplicaIva === false) return false;
+        if (fac.tipoEmision === 'nota_entrega_simple') return false;
+
         const tipo = String(fac.tipoDocumento || fac.tipo || '').trim();
-        if (/nota\s*de\s*entrega|\bn\/?e\b|no\s*fiscal|presupuesto|cotizaci/i.test(tipo)) return false;
+        if (/nota_entrega_simple|nota\s*de\s*entrega|\bn\/?e\b|no\s*fiscal|presupuesto|cotizaci/i.test(tipo)) return false;
 
         const nro = String(fac.nro || '').trim().toUpperCase();
         if (!nro) return false;
         // Convención actual del sistema (filtrarTipoFactura): N/E termina en 'N'
         if (nro.endsWith('N') && fac.esFiscal !== true) return false;
+
+        // Cualquier documento sin bandera fiscal explícita ni IVA ni base exenta tampoco entra al Libro de Ventas
+        if (
+            fac.esFiscal !== true
+            && fac.tipoDocumento !== 'factura_fiscal'
+            && parseNum(fac.iva) <= 0.005
+            && parseNum(fac.debitoFiscalBs) <= 0.005
+            && parseNum(fac.exentoBs) <= 0.005
+        ) {
+            return false;
+        }
 
         return true;
     }
@@ -2539,7 +2552,7 @@ export function initContabilidadModule(deps) {
                 <h4 style="color:#166534;">Ingresos Operativos Totales</h4>
                 <div class="value" style="color:#166534;">${fmtUsd(g.totalIngresosOpUSD)}</div>
                 <div style="font-size:12px; color:#64748b; margin-top:4px;">${fmtBs(g.totalIngresosOpBs)}</div>
-                <div style="font-size:11px; color:#475569; margin-top:6px;">Fiscales: ${fmtUsd(g.ingresosFiscalesUSD)} (${g.countFiscales}) • N/E: ${fmtUsd(g.ingresosNEUSD)} (${g.countNE}) • Pedidos sin fac.: ${fmtUsd(g.ingresosPedidosSinFacUSD)} (${g.countPedidosSinFac})</div>
+                <div style="font-size:11px; color:#475569; margin-top:6px;">Operaciones Fiscales: ${fmtUsd(g.ingresosFiscalesUSD)} (${g.countFiscales}) • Notas de Entrega Internas: ${fmtUsd(g.ingresosNEUSD)} (${g.countNE}) • Pedidos sin fac.: ${fmtUsd(g.ingresosPedidosSinFacUSD)} (${g.countPedidosSinFac})</div>
             </div>
             <div class="dash-card" style="border-left:4px solid #d9534f; text-align:left;">
                 <h4 style="color:#991b1b;">Costos, Importaciones y Egresos</h4>
@@ -2580,11 +2593,11 @@ export function initContabilidadModule(deps) {
                     <h3 style="margin-top:0;"><i class="fas fa-cash-register"></i> Desglose de Ingresos Reales</h3>
                     <div style="font-size:13px; display:flex; flex-direction:column; gap:8px;">
                         <div style="display:flex; justify-content:space-between; border-bottom:1px solid #f1f5f9; padding-bottom:6px;">
-                            <span>Facturas Fiscales (${g.countFiscales})</span>
+                            <span>🧾 Operaciones Fiscales (${g.countFiscales})</span>
                             <strong>${fmtUsd(g.ingresosFiscalesUSD)} <small style="color:#64748b;">(${fmtBs(g.ingresosFiscalesBs)})</small></strong>
                         </div>
                         <div style="display:flex; justify-content:space-between; border-bottom:1px solid #f1f5f9; padding-bottom:6px;">
-                            <span>Notas de Entrega N/E (${g.countNE})</span>
+                            <span>📦 Notas de Entrega Internas (${g.countNE})</span>
                             <strong>${fmtUsd(g.ingresosNEUSD)} <small style="color:#64748b;">(${fmtBs(g.ingresosNEBs)})</small></strong>
                         </div>
                         <div style="display:flex; justify-content:space-between; border-bottom:1px solid #f1f5f9; padding-bottom:6px;">

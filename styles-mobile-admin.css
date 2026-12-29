@@ -1214,3 +1214,282 @@
     }
 }
 
+/* ========================================================================= */
+/* 🧾 SELECTOR MODO DE EMISIÓN: FACTURA FISCAL VS NOTA DE ENTREGA SIN IVA    */
+/* ========================================================================= */
+.fac-modo-toggle-group {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    margin-bottom: 16px;
+}
+
+.fac-modo-btn {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 3px;
+    min-height: 48px;
+    padding: 11px 13px;
+    border-radius: 10px;
+    border: 2px solid #cbd5e1;
+    background: #f8fafc;
+    color: #334155;
+    text-align: left;
+    cursor: pointer;
+    transition: all 0.18s ease;
+}
+
+.fac-modo-btn:hover {
+    border-color: #94a3b8;
+    background: #ffffff;
+}
+
+.fac-modo-btn:focus-visible {
+    outline: 3px solid #0b57d0;
+    outline-offset: 2px;
+}
+
+.fac-modo-btn.is-active-fiscal {
+    border-color: #166534;
+    background: #f0fdf4;
+    color: #14532d;
+    box-shadow: 0 3px 10px rgba(22, 101, 52, 0.14);
+}
+
+.fac-modo-btn.is-active-ne-simple {
+    border-color: #0284c7;
+    background: #f0f9ff;
+    color: #0c4a6e;
+    box-shadow: 0 3px 10px rgba(2, 132, 199, 0.14);
+}
+
+.fac-modo-btn-title {
+    font-size: 13px;
+    font-weight: 800;
+    line-height: 1.25;
+}
+
+.fac-modo-btn-sub {
+    font-size: 11px;
+    font-weight: 600;
+    opacity: 0.85;
+}
+
+@media (max-width: 768px) {
+    .fac-modo-toggle-group {
+        grid-template-columns: 1fr;
+    }
+
+    .fac-modo-btn {
+        min-height: 52px;
+    }
+}
+
+/* ========================================================================= */
+/* 📋 RUTAS WA Y TARJETAS DE PARADAS EN DESPACHOS (OPTIMIZADO PARA IPHONE)  */
+/* ========================================================================= */
+#pwa-extractor-source-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 10px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 800;
+}
+
+#pwa-extractor-source-badge.is-gemini {
+    background: #ecfdf5;
+    color: #065f46;
+    border: 1px solid #a7f3d0;
+}
+
+#pwa-extractor-source-badge.is-local {
+    background: #eff6ff;
+    color: #1e40af;
+    border: 1px solid #bfdbfe;
+}
+
+.pwa-parada-edit-card {
+    background: #ffffff;
+    border: 1.5px solid #cbd5e1;
+    border-radius: 10px;
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    box-shadow: 0 2px 5px rgba(15, 23, 42, 0.04);
+}
+
+.pwa-parada-edit-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.pwa-parada-edit-header-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.pwa-parada-edit-actions {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-shrink: 0;
+}
+
+.pwa-parada-edit-actions button {
+    min-width: 34px;
+    min-height: 34px;
+    border-radius: 6px;
+    font-size: 12px;
+    font-weight: 800;
+    cursor: pointer;
+}
+
+.pwa-parada-field-label {
+    display: block;
+    font-size: 10.5px;
+    font-weight: 800;
+    color: #475569;
+    margin-bottom: 3px;
+    text-transform: uppercase;
+    letter-spacing: 0.25px;
+}
+
+.pwa-parada-maps-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.pwa-parada-maps-row input {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.pwa-parada-two-col {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+}
+
+.despacho-parada-card {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 9px 10px;
+    border-radius: 9px;
+    border: 1px solid #cbd5e1;
+    background: #f8fafc;
+}
+
+.despacho-parada-card.is-done {
+    border-color: #bbf7d0;
+    background: #f0fdf4;
+}
+
+.despacho-pago-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 7px;
+    border-radius: 999px;
+    font-size: 10px;
+    font-weight: 800;
+}
+
+.despacho-pago-badge.is-pagado {
+    background: #dcfce7;
+    color: #166534;
+    border: 1px solid #86efac;
+}
+
+.despacho-pago-badge.is-alerta {
+    background: #fef3c7;
+    color: #92400e;
+    border: 1px solid #fcd34d;
+}
+
+.despacho-pago-badge.is-neutro {
+    background: #f1f5f9;
+    color: #475569;
+    border: 1px solid #cbd5e1;
+}
+
+.despacho-parada-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 6px;
+}
+
+.despacho-maps-btn,
+.despacho-tel-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    min-height: 36px;
+    padding: 5px 10px;
+    border-radius: 7px;
+    font-size: 11.5px;
+    font-weight: 800;
+    text-decoration: none;
+    cursor: pointer;
+    box-sizing: border-box;
+    touch-action: manipulation;
+}
+
+.despacho-maps-btn {
+    background: #ffffff;
+    color: #0e7490;
+    border: 1px solid #7dd3fc;
+}
+
+.despacho-tel-btn {
+    background: #ecfdf5;
+    color: #166534;
+    border: 1px solid #86efac;
+}
+
+@media (max-width: 768px) {
+    #modal-pegar-ruta-wa .modal-content {
+        max-height: 92dvh !important;
+        overflow-y: auto !important;
+        -webkit-overflow-scrolling: touch !important;
+    }
+
+    #pwa-ruta-preview-box {
+        overflow: visible !important;
+        max-height: none !important;
+    }
+
+    #pwa-ruta-lista-edit {
+        overflow: visible !important;
+        max-height: none !important;
+    }
+
+    .pwa-parada-edit-card input,
+    .pwa-parada-edit-card select,
+    .pwa-parada-edit-card textarea {
+        font-size: 16px !important;
+        min-height: 40px;
+    }
+
+    .pwa-parada-edit-card textarea {
+        min-height: 60px;
+    }
+
+    .pwa-parada-two-col {
+        grid-template-columns: 1fr;
+    }
+}
+

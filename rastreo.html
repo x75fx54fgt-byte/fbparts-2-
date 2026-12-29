@@ -740,7 +740,7 @@
                     : null);
                 const esSoloEjecutivoVuelo = !gItem && !pedidoContexto.tracking && Boolean(pedidoContexto.progresoEjecutivo || pedidoContexto.tipoDespacho === 'ejecutivo');
                 const trackingValidoPed = Boolean(pedidoContexto.tracking && !['pendiente', 's/n', 'n/a', '-', '0', ''].includes(String(pedidoContexto.tracking).trim().toLowerCase()) && !esCourierInternacionalPrivado(pedidoContexto.agenciaEnvio || pedidoContexto.envio || ''));
-                const tieneRutaLocalVuelo = Boolean((pedidoContexto.progresoRutaLocal && (pedidoContexto.progresoRutaLocal.activa || Number(pedidoContexto.progresoRutaLocal.totalParadas || 0) >= 2)) || (Array.isArray(pedidoContexto.rutaPuntos) && pedidoContexto.rutaPuntos.length >= 2 && pedidoContexto.rutaId));
+                const tieneRutaLocalVuelo = Boolean((pedidoContexto.progresoRutaLocal && (pedidoContexto.progresoRutaLocal.activa || Number(pedidoContexto.progresoRutaLocal.totalParadas || 0) >= 1)) || (Array.isArray(pedidoContexto.rutaPuntos) && pedidoContexto.rutaPuntos.length >= 1 && pedidoContexto.rutaId));
                 const intlPedCtx = Array.isArray(pedidoContexto.eventosInternacionales || pedidoContexto.tramoInternacionalEventos)
                     ? (pedidoContexto.eventosInternacionales || pedidoContexto.tramoInternacionalEventos)
                     : [];
@@ -765,9 +765,9 @@
                     estadoTexto: sanitizarTextoPublico(gItem?.ultimoDetalleRastreo || (esSoloEjecutivoVuelo ? (pedidoContexto.progresoEjecutivo?.etiqueta || 'Traslado logístico asignado') : (esPrivada ? 'En tránsito logístico internacional hacia Venezuela' : `Despacho registrado vía ${agencia}`)), { trackingPrivado: pedidoContexto.trackingInternacionalInterno, ocultarOrigenEjecutivo: Boolean(pedidoContexto.progresoEjecutivo || pedidoContexto.tipoDespacho === 'ejecutivo') }),
                     fechaEmision: gItem?.fecha || pedidoContexto.fecha || new Date().toLocaleDateString('es-VE'),
                     fechaActualizacion: gItem?.ultimaRevision || pedidoContexto.fechaActualizacionGuia || new Date().toISOString(),
-                    ciudadDestino: (pedidoContexto.progresoEjecutivo || pedidoContexto.tipoDespacho === 'ejecutivo')
-                        ? 'Venezuela'
-                        : (gItem?.ciudad || (pedidoContexto.progresoRutaLocal ? (pedidoContexto.ciudadDestino || 'Venezuela') : (pedidoContexto.rutasMotorizado || 'Venezuela'))),
+                    ciudadDestino: (pedidoContexto.progresoEjecutivo || pedidoContexto.tipoDespacho === 'ejecutivo' || tieneRutaLocalVuelo)
+                        ? (pedidoContexto.ciudadDestino || 'Venezuela')
+                        : (gItem?.ciudad || pedidoContexto.ciudadDestino || 'Venezuela'),
                     progresoRutaLocal: pedidoContexto.progresoRutaLocal || null,
                     progresoEjecutivo: pedidoContexto.progresoEjecutivo || null,
                     historialMovimientos: gItem?.historialMovimientos || []
@@ -870,8 +870,8 @@
                                     if (pedDoc.progresoRutaLocal && !docIntl.progresoRutaLocal) docIntl.progresoRutaLocal = pedDoc.progresoRutaLocal;
                                 }
                                 resultados = [fusionarTramoInternacionalEnDoc(docIntl, pedDoc)];
-                            } else if (pedDoc.progresoEjecutivo || (Array.isArray(pedDoc.eventosEjecutivos) && pedDoc.eventosEjecutivos.length > 0) || pedDoc.tipoDespacho === 'ejecutivo' || (pedDoc.progresoRutaLocal && (pedDoc.progresoRutaLocal.activa || Number(pedDoc.progresoRutaLocal.totalParadas || 0) >= 2)) || (Array.isArray(pedDoc.rutaPuntos) && pedDoc.rutaPuntos.length >= 2 && pedDoc.rutaId)) {
-                                // Pedido con traslado ejecutivo interurbano (sin revelar origen), ruta multi-parada local o código FBP aún sin guía de encomienda
+                            } else if (pedDoc.progresoEjecutivo || (Array.isArray(pedDoc.eventosEjecutivos) && pedDoc.eventosEjecutivos.length > 0) || pedDoc.tipoDespacho === 'ejecutivo' || (pedDoc.progresoRutaLocal && (pedDoc.progresoRutaLocal.activa || Number(pedDoc.progresoRutaLocal.totalParadas || 0) >= 1)) || (Array.isArray(pedDoc.rutaPuntos) && pedDoc.rutaPuntos.length >= 1 && pedDoc.rutaId)) {
+                                // Pedido con traslado ejecutivo interurbano (sin revelar origen), ruta local (1 o más paradas, anonimizada) o código FBP aún sin guía de encomienda
                                 const codFBP = resolverCodigoFBPDesdeObjeto(pedDoc, pedidoIdParam);
                                 let docLocal = await obtenerDetalleGuiaIndividual(codFBP, pedDoc, null);
                                 if (!docLocal) docLocal = await obtenerDetalleGuiaIndividual(pedidoIdParam, pedDoc, null);
@@ -1669,9 +1669,9 @@
             const progLocal = data?.progresoRutaLocal;
             const totalParLocal = parseInt(progLocal?.totalParadas || 0, 10) || 0;
             const compParLocal = Math.min(totalParLocal, Math.max(0, parseInt(progLocal?.completadas || 0, 10) || 0));
-            if (boxProgLocal && totalParLocal > 1) {
+            if (boxProgLocal && totalParLocal >= 1) {
                 const pctLocal = Math.min(100, Math.max(0, parseInt(progLocal?.porcentaje ?? Math.round((compParLocal / totalParLocal) * 100), 10) || 0));
-                if (txtProgLocal) txtProgLocal.innerText = `Progreso de ruta: ${pctLocal}% (${compParLocal} de ${totalParLocal} etapas completadas)`;
+                if (txtProgLocal) txtProgLocal.innerText = `Progreso de ruta: ${pctLocal}% (${compParLocal} de ${totalParLocal} etapa${totalParLocal === 1 ? '' : 's'} completada${compParLocal === 1 ? '' : 's'})`;
                 if (barProgLocal) barProgLocal.style.width = `${pctLocal}%`;
                 boxProgLocal.classList.remove('hidden');
             } else if (boxProgLocal) {

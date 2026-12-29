@@ -3,7 +3,7 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
         import { getFirestore, collection, getDocs, getDoc, setDoc, addDoc, doc, updateDoc, deleteDoc, query, where, arrayUnion, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
         import { getStorage, ref as storageRef, uploadBytes, getDownloadURL } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-storage.js";
         import { getMessaging, getToken, onMessage, isSupported } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-messaging.js";
-        import { initContabilidadModule } from "./contabilidad_fiscal.js?v=20261229_v26";
+        import { initContabilidadModule } from "./contabilidad_fiscal.js?v=20261229_v28";
 
         // 🤫 Silenciar banner promocional de Puter.js en consola
         if (typeof puter !== 'undefined') puter.quiet = true;
@@ -527,7 +527,7 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
                 return m ? String(m[1] || '').trim() : '';
             };
 
-            const numero = matchCampo(/(?:Ctrl\/Nro|Nro|Ticket\s*#?)\s*:?\s*([^\n\r]+)/i)
+            const numero = matchCampo(/(?:Ctrl\/Nro|N\/E\s*#|Nro|Ticket\s*#?)\s*:?\s*#?([^\n\r]+)/i)
                 || (tituloTxt.match(/#([A-Za-z0-9_-]+)/)?.[1] || '');
             const fecha = matchCampo(/Fecha\s*:\s*([^\n\r]+)/i) || new Date().toLocaleDateString('es-VE');
             const cliente = matchCampo(/Cliente\s*:\s*([^\n\r]+)/i) || 'Cliente Mostrador';
@@ -588,7 +588,10 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
 
             const subtotal = parseNumeroSeguroFactura(matchCampo(/SUB\s*-?\s*TOTAL\s*:\s*([^\n\r]+)/i));
             const descuento = Math.abs(parseNumeroSeguroFactura(matchCampo(/DESCUENTO\s*:\s*([^\n\r]+)/i)));
-            const iva = parseNumeroSeguroFactura(matchCampo(/16%\s*IVA\s*:\s*([^\n\r]+)/i));
+            const tieneIvaDOM = /16%\s*IVA\s*:/i.test(textoFull);
+            const esSimpleDom = !tieneIvaDOM || /\(Sin IVA\)|Nota de entrega interna\.|N\/E\s*#/i.test(textoFull);
+            const aplicaIvaDom = tipoDocumento === 'COTIZACIÓN' ? true : !esSimpleDom;
+            const iva = aplicaIvaDom ? parseNumeroSeguroFactura(matchCampo(/16%\s*IVA\s*:\s*([^\n\r]+)/i)) : 0;
             const totalMatch = matchCampo(/TOTAL(?:\s*A\s*PAGAR)?\s*:\s*([^\n\r]+)/i);
             const total = totalMatch
                 ? parseNumeroSeguroFactura(totalMatch)
@@ -599,6 +602,8 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
 
             return {
                 tipoDocumento,
+                esFiscal: aplicaIvaDom,
+                aplicaIva: aplicaIvaDom,
                 numero,
                 fecha,
                 cliente,
@@ -620,7 +625,9 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
                 metodosPago: 'Pago Móvil, efectivo en divisas, transferencias bancarias (Banesco, BNC, BVC, Bancamiga) y Binance.',
                 terminos: tipoDocumento === 'COTIZACIÓN'
                     ? 'Representado en USD. Válida por 7 días. Políticas en www.fybparts.com/politicas-devoluciones.html'
-                    : 'El documento fiscal original se emite por caja registradora. Políticas en www.fybparts.com/politicas-devoluciones.html'
+                    : (aplicaIvaDom
+                        ? 'El documento fiscal original se emite por caja registradora. Políticas en www.fybparts.com/politicas-devoluciones.html'
+                        : 'Políticas de Garantía, Devolución y Envíos en www.fybparts.com/politicas-devoluciones.html')
             };
         }
 
@@ -678,7 +685,11 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
 
             doc.setFontSize(10);
             doc.setTextColor(51, 51, 51);
-            doc.text(`Nro: ${data.numero || 'S/N'}`, rightX, 20.5, { align: 'right' });
+            const conIvaHeader = data.aplicaIva !== false && data.esFiscal !== false;
+            const nroHeaderTxt = conIvaHeader
+                ? `Nro: ${data.numero || 'S/N'}${data.nroControl ? ` | Ctrl: ${data.nroControl}` : ''}`
+                : `N/E #${data.numero || 'S/N'}`;
+            doc.text(nroHeaderTxt, rightX, 20.5, { align: 'right' });
 
             doc.setFont('helvetica', 'normal');
             doc.setFontSize(8.5);
@@ -835,16 +846,21 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
                 curY += opts.step || 5.2;
             };
 
+            const conIvaPDF = data.aplicaIva !== false && data.esFiscal !== false;
             dibujarFilaTotal('SUB TOTAL:', `${pref}${fmt2PDF(subtotalNum)}`);
-            dibujarFilaTotal('DESCUENTO:', `${descNum > 0.004 ? '-' : ''}${pref}${fmt2PDF(descNum)}`, { color: [217, 83, 79] });
-            dibujarFilaTotal('16% IVA:', `${pref}${fmt2PDF(ivaNum)}`);
+            if (conIvaPDF || descNum > 0.004) {
+                dibujarFilaTotal('DESCUENTO:', `${descNum > 0.004 ? '-' : ''}${pref}${fmt2PDF(descNum)}`, { color: [217, 83, 79] });
+            }
+            if (conIvaPDF) {
+                dibujarFilaTotal('16% IVA:', `${pref}${fmt2PDF(ivaNum)}`);
+            }
 
             doc.setDrawColor(56, 87, 35);
             doc.setLineWidth(0.6);
             doc.line(totLblX, curY - 2, totValX, curY - 2);
             curY += 2.5;
 
-            dibujarFilaTotal('TOTAL:', `${pref}${fmt2PDF(totalNum)}`, {
+            dibujarFilaTotal(conIvaPDF ? 'TOTAL:' : 'TOTAL A PAGAR:', `${pref}${fmt2PDF(totalNum)}`, {
                 bold: true,
                 size: 11,
                 color: [56, 87, 35],
@@ -2408,6 +2424,10 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
             const codigoFbpNuevo = (esEjecutivoPed || Boolean(trackingNacLimpioNuevo))
                 ? (window.formatearCodigoGuiaFBP ? window.formatearCodigoGuiaFBP(sigNum) : `FBP-${String(sigNum).padStart(6, '0')}`)
                 : '';
+            const tipoEmisionPed = document.getElementById('ped-tipo-emision')?.value === 'nota_entrega_simple'
+                ? 'nota_entrega_simple'
+                : 'fiscal';
+            const esFiscalPed = tipoEmisionPed === 'fiscal';
             const nuevoPedido = {
                 numeroPedido: sigNum,
                 ...(codigoFbpNuevo ? { guiaInternaFBP: codigoFbpNuevo, codigoGuiaPublica: codigoFbpNuevo } : {}),
@@ -2421,6 +2441,10 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
                 fecha: new Date().toLocaleDateString("es-VE"),
                 timestamp: Date.now(),
                 productos: productos,
+                tipoEmision: tipoEmisionPed,
+                esFiscal: esFiscalPed,
+                aplicaIva: esFiscalPed,
+                tipoDocumento: esFiscalPed ? 'factura_fiscal' : 'nota_entrega_simple',
                 motorizado: motorizadoVal,
                 motorizadoId: motObj ? motObj.id : '',
                 zonaTarifaId: zonaIdPed,
@@ -2456,6 +2480,8 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
                 }
                 alert("¡Pedido registrado exitosamente!");
                 e.target.reset();
+                const selTipoEmPed = document.getElementById('ped-tipo-emision');
+                if (selTipoEmPed) selTipoEmPed.value = 'fiscal';
                 document.getElementById('pedidos-items-container').innerHTML = '';
                 document.getElementById('ped-total-general').innerText = '0.00';
                 window.mostrarOpcionesMotorizadoCreacion();
@@ -2945,7 +2971,7 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
             if(!ped) return;
 
             if (ped.facturado && ped.notaEntregaNro) {
-                const continuar = confirm(`⚠️ Este pedido ya tiene la Nota de Entrega #${ped.notaEntregaNro} asignada.\n\n¿Deseas generar otra Nota de Entrega para este mismo pedido?`);
+                const continuar = confirm(`⚠️ Este pedido ya tiene el documento #${ped.notaEntregaNro} asignado.\n\n¿Deseas generar otro documento para este mismo pedido?`);
                 if (!continuar) return;
             }
             window._pedidoOrigenFacturacionId = docId;
@@ -2955,17 +2981,30 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
                 window.mostrarPestana('facturacion', btnFacturacion);
             }
 
+            const esSinIvaPedido = ped.tipoEmision === 'nota_entrega_simple'
+                || ped.aplicaIva === false
+                || ped.esFiscal === false
+                || ped.tipoDocumento === 'nota_entrega_simple';
+            if (typeof window.cambiarModoEmisionFactura === 'function') {
+                window.cambiarModoEmisionFactura(esSinIvaPedido ? 'nota_entrega_simple' : 'fiscal', { skipRecalc: true });
+            }
+
             document.getElementById('fac-cliente').value = ped.cliente;
             document.getElementById('fac-telefono').value = ped.email; 
             document.getElementById('fac-rif').value = ""; 
             document.getElementById('fac-direccion').value = ""; 
             
+            let clienteMatched = null;
             for (const key in window.clientesDBLocal) {
                 if (window.clientesDBLocal[key].nombre.toUpperCase() === ped.cliente.toUpperCase()) {
-                    document.getElementById('fac-rif').value = window.clientesDBLocal[key].rif;
-                    document.getElementById('fac-direccion').value = window.clientesDBLocal[key].direccion;
+                    clienteMatched = window.clientesDBLocal[key];
+                    document.getElementById('fac-rif').value = clienteMatched.rif;
+                    document.getElementById('fac-direccion').value = clienteMatched.direccion;
                     break;
                 }
+            }
+            if (typeof window.actualizarAvisoRetencionClienteFactura === 'function') {
+                window.actualizarAvisoRetencionClienteFactura(clienteMatched);
             }
 
             const container = document.getElementById('facturacion-items-container');
@@ -2995,7 +3034,8 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
             }
 
             window.calcularTotalFactura();
-            alert("✅ Pedido enviado al facturador.\nCompleta cualquier dato faltante y genera la Nota de Entrega.");
+            const modoTxt = esSinIvaPedido ? '📦 Solo Nota de Entrega (Sin IVA)' : '🧾 Con Factura Fiscal (+16% IVA)';
+            alert(`✅ Pedido enviado al facturador en modo: ${modoTxt}.\nCompleta cualquier dato faltante y genera el documento.`);
         };
 
         window.cargarPedidos = async function() {
@@ -3316,18 +3356,33 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
                     // Badge de cambio/devolución
                     const esCambio = ped.esCambio ? `<span style="background:#e67e22;color:#fff;padding:1px 6px;border-radius:4px;font-size:10px;font-weight:bold;display:inline-block;margin-bottom:3px;">🔁 ${ped.etiquetaCambio || 'CAMBIO'}</span><br>` : '';
 
-                    // Badge de Nota de Entrega (Confirmado en BD vs Coincidencia Histórica Automática vs Sin Facturar)
+                    // Badge de Emisión: Factura Fiscal (Verde) vs N/E Sin IVA (Celeste) vs Sin Facturar (Gris)
                     const infoNE = window.resolverNotaEntregaPedido(ped, docId);
                     const matchAuto = !infoNE.facturado ? emparejamientosAuto.get(docId) : null;
                     let badgeFacturacionHtml = '';
                     if (infoNE.facturado && infoNE.notaEntregaNro) {
                         const nroEsc = SecuritySanitizer.escapeHtml(infoNE.notaEntregaNro);
-                        badgeFacturacionHtml = `<button type="button" onclick="window.verNotaEntregaDePedido('${docId}')" style="margin-top:4px; display:inline-flex; align-items:center; gap:4px; background:#dcfce7; color:#166534; border:1px solid #86efac; padding:3px 7px; border-radius:4px; font-size:11px; font-weight:bold; cursor:pointer;" title="Ver o gestionar Nota de Entrega #${nroEsc}"><i class="fas fa-file-invoice"></i> N/E #${nroEsc}</button>`;
+                        const facAsoc = infoNE.facturaObj || null;
+                        const esConIvaBadge = facAsoc
+                            ? esDocumentoFiscalConIva(facAsoc)
+                            : !(ped.esFiscal === false || ped.aplicaIva === false || ped.tipoDocumento === 'nota_entrega_simple' || ped.tipoEmision === 'nota_entrega_simple' || (String(infoNE.notaEntregaNro).toUpperCase().endsWith('N') && ped.esFiscal !== true));
+                        if (esConIvaBadge) {
+                            badgeFacturacionHtml = `<button type="button" onclick="window.verNotaEntregaDePedido('${docId}')" style="margin-top:4px; display:inline-flex; align-items:center; gap:4px; background:#dcfce7; color:#166534; border:1px solid #86efac; padding:3px 7px; border-radius:4px; font-size:11px; font-weight:bold; cursor:pointer;" title="Ver Factura Fiscal #${nroEsc}">🧾 Factura Fiscal #${nroEsc}</button>`;
+                        } else {
+                            badgeFacturacionHtml = `<button type="button" onclick="window.verNotaEntregaDePedido('${docId}')" style="margin-top:4px; display:inline-flex; align-items:center; gap:4px; background:#e0f2fe; color:#0369a1; border:1px solid #7dd3fc; padding:3px 7px; border-radius:4px; font-size:11px; font-weight:bold; cursor:pointer;" title="Ver Nota de Entrega Sin IVA #${nroEsc}">📦 N/E #${nroEsc} (Sin IVA)</button>`;
+                        }
                     } else if (matchAuto && matchAuto.fac) {
                         const nroAutoEsc = SecuritySanitizer.escapeHtml(String(matchAuto.fac.nro || '').trim());
-                        badgeFacturacionHtml = `<button type="button" onclick="window.gestionarCoincidenciaAutoPedido('${docId}')" style="margin-top:4px; display:inline-flex; align-items:center; gap:4px; background:#ecfeff; color:#0e7490; border:1px solid #67e8f9; padding:3px 7px; border-radius:4px; font-size:11px; font-weight:bold; cursor:pointer;" title="Coincidencia detectada automáticamente — Clic para ver o confirmar">✨ N/E #${nroAutoEsc}</button>`;
+                        const esConIvaMatch = esDocumentoFiscalConIva(matchAuto.fac);
+                        if (esConIvaMatch) {
+                            badgeFacturacionHtml = `<button type="button" onclick="window.gestionarCoincidenciaAutoPedido('${docId}')" style="margin-top:4px; display:inline-flex; align-items:center; gap:4px; background:#dcfce7; color:#166534; border:1px solid #86efac; padding:3px 7px; border-radius:4px; font-size:11px; font-weight:bold; cursor:pointer;" title="Coincidencia detectada automáticamente — Clic para ver o confirmar">✨ 🧾 Factura Fiscal #${nroAutoEsc}</button>`;
+                        } else {
+                            badgeFacturacionHtml = `<button type="button" onclick="window.gestionarCoincidenciaAutoPedido('${docId}')" style="margin-top:4px; display:inline-flex; align-items:center; gap:4px; background:#e0f2fe; color:#0369a1; border:1px solid #7dd3fc; padding:3px 7px; border-radius:4px; font-size:11px; font-weight:bold; cursor:pointer;" title="Coincidencia detectada automáticamente — Clic para ver o confirmar">✨ 📦 N/E #${nroAutoEsc} (Sin IVA)</button>`;
+                        }
                     } else {
-                        badgeFacturacionHtml = `<button type="button" onclick="window.vincularNotaEntregaManual('${docId}')" style="margin-top:4px; display:inline-flex; align-items:center; gap:4px; background:#f8fafc; color:#64748b; border:1px dashed #cbd5e1; padding:3px 7px; border-radius:4px; font-size:11px; font-weight:600; cursor:pointer;" title="Vincular Nota de Entrega o emitir nueva"><i class="fas fa-clock"></i> Sin facturar</button>`;
+                        const marcadoSinIva = ped.tipoEmision === 'nota_entrega_simple' || ped.esFiscal === false || ped.aplicaIva === false;
+                        const labelPend = marcadoSinIva ? '🕒 Sin facturar (Solo N/E)' : '🕒 Sin facturar';
+                        badgeFacturacionHtml = `<button type="button" onclick="window.vincularNotaEntregaManual('${docId}')" style="margin-top:4px; display:inline-flex; align-items:center; gap:4px; background:#f8fafc; color:#64748b; border:1px dashed #cbd5e1; padding:3px 7px; border-radius:4px; font-size:11px; font-weight:600; cursor:pointer;" title="Vincular documento o emitir nuevo">${labelPend}</button>`;
                     }
 
                     tbody.innerHTML += `
@@ -3494,12 +3549,22 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
          * Persiste el vínculo bidireccional entre pedido y factura en Firestore y sincroniza caches locales
          */
         async function guardarVinculoPedidoFactura(pedidoId, facturaDocId, notaEntregaNro, fechaFacturacion) {
+            const facObj = (facturaDocId && window.facturasDBLocal) ? window.facturasDBLocal[facturaDocId] : null;
             const datosPed = {
                 facturado: true,
                 notaEntregaNro: String(notaEntregaNro || '').trim(),
                 facturaDocId: facturaDocId || null,
                 fechaFacturacion: fechaFacturacion || new Date().toLocaleDateString('es-VE')
             };
+            if (facObj) {
+                const esFiscalDoc = typeof window.esDocumentoFiscalConIva === 'function'
+                    ? window.esDocumentoFiscalConIva(facObj)
+                    : (facObj.esFiscal !== false && facObj.aplicaIva !== false && facObj.tipoDocumento !== 'nota_entrega_simple');
+                datosPed.esFiscal = esFiscalDoc;
+                datosPed.aplicaIva = esFiscalDoc;
+                datosPed.tipoDocumento = facObj.tipoDocumento || (esFiscalDoc ? 'factura_fiscal' : 'nota_entrega_simple');
+                datosPed.tipoEmision = esFiscalDoc ? 'fiscal' : 'nota_entrega_simple';
+            }
             await updateDoc(doc(db, "pedidos", pedidoId), datosPed);
             sincronizarCachePedidoFacturacion(pedidoId, datosPed);
 
@@ -5755,7 +5820,7 @@ REGLAS CRÍTICAS:
                             : `Estatus actualizado: ${datosActualizados.estado}`,
                         fechaActualizacion: new Date().toISOString()
                     };
-                    if (datosActualizados.rutasMotorizado) {
+                    if (datosActualizados.rutasMotorizado && !/https?:\/\/|maps\.app|pago|pagar|cobrar|retiro|\b0?4(?:12|14|24|16|26)/i.test(datosActualizados.rutasMotorizado)) {
                         payloadPublico.ciudadDestino = datosActualizados.rutasMotorizado.toUpperCase();
                     }
                     await setDoc(doc(db, "tracking_publico", gCod), payloadPublico, { merge: true });
@@ -6507,6 +6572,109 @@ REGLAS CRÍTICAS:
         // ==========================================
         // 🚀 FACTURACIÓN Y COTIZACIONES
         // ==========================================
+        window._modoEmisionFactura = window._modoEmisionFactura || 'fiscal';
+
+        function esDocumentoFiscalConIva(docObj) {
+            if (!docObj || typeof docObj !== 'object') {
+                return window._modoEmisionFactura !== 'nota_entrega_simple';
+            }
+            if (docObj.esFiscal === false || docObj.aplicaIva === false) return false;
+            if (docObj.tipoDocumento === 'nota_entrega_simple' || docObj.tipoEmision === 'nota_entrega_simple') return false;
+            const nroUpper = String(docObj.nro || docObj.numero || '').trim().toUpperCase();
+            if (nroUpper.endsWith('N') && docObj.esFiscal !== true) return false;
+            const ivaVal = parseNumeroSeguroFactura(docObj.iva);
+            const subVal = parseNumeroSeguroFactura(docObj.subtotal);
+            if (docObj.esFiscal !== true && docObj.tipoDocumento !== 'factura_fiscal' && subVal > 0 && ivaVal <= 0.005) {
+                return false;
+            }
+            return true;
+        }
+        window.esDocumentoFiscalConIva = esDocumentoFiscalConIva;
+
+        window.actualizarAvisoRetencionClienteFactura = function(cli = null) {
+            const avisoEl = document.getElementById('fac-aviso-retencion-cliente');
+            if (!avisoEl) return;
+            if (cli && cli.esAgenteRetencion) {
+                const pct = Number(cli.porcentajeRetencionIva ?? 75);
+                avisoEl.innerHTML = `<strong>Agente SPE (${pct}% Ret. IVA):</strong> Se habilitará automáticamente el cruce de retenciones al emitir con Factura Fiscal.`;
+                avisoEl.style.color = '#14532d';
+            } else {
+                avisoEl.innerHTML = `<strong>Respaldo Fiscal (+16% IVA):</strong> Se registrará en el Libro de Ventas oficial y habilitará el cruce de retenciones si el cliente es Agente SPE.`;
+                avisoEl.style.color = '#166534';
+            }
+        };
+
+        window.cambiarModoEmisionFactura = function(modo, opts = {}) {
+            const nuevoModo = (modo === 'nota_entrega_simple' || modo === 'sin_iva' || modo === false)
+                ? 'nota_entrega_simple'
+                : 'fiscal';
+            window._modoEmisionFactura = nuevoModo;
+            const esFiscal = nuevoModo === 'fiscal';
+
+            const btnFiscal = document.getElementById('btn-modo-doc-fiscal');
+            const btnNESimple = document.getElementById('btn-modo-doc-ne-simple');
+            if (btnFiscal) {
+                btnFiscal.classList.toggle('is-active-fiscal', esFiscal);
+                btnFiscal.setAttribute('aria-pressed', esFiscal ? 'true' : 'false');
+            }
+            if (btnNESimple) {
+                btnNESimple.classList.toggle('is-active-ne-simple', !esFiscal);
+                btnNESimple.setAttribute('aria-pressed', !esFiscal ? 'true' : 'false');
+            }
+
+            const nroLabel = document.getElementById('fac-nro-label');
+            if (nroLabel) {
+                nroLabel.textContent = esFiscal ? 'Nro. Factura Fiscal' : 'Nro. Nota de Entrega (Sin IVA)';
+            }
+
+            const nroInput = document.getElementById('fac-nro');
+            if (nroInput && !opts.keepNro) {
+                const valAct = String(nroInput.value || '').trim();
+                if (!esFiscal && /^\d+$/.test(valAct)) {
+                    nroInput.value = valAct + 'N';
+                } else if (esFiscal && /^\d+N$/i.test(valAct)) {
+                    nroInput.value = valAct.slice(0, -1);
+                }
+            }
+
+            const extrasFiscales = document.getElementById('fac-datos-fiscales-extra');
+            if (extrasFiscales) {
+                extrasFiscales.style.display = esFiscal ? 'grid' : 'none';
+            }
+
+            const filaIva = document.getElementById('fac-fila-iva');
+            if (filaIva) {
+                filaIva.style.display = esFiscal ? 'block' : 'none';
+            }
+
+            const btnCarta = document.getElementById('btn-fac-emitir-carta');
+            if (btnCarta) {
+                btnCarta.innerHTML = esFiscal
+                    ? '<i class="fas fa-print"></i> 🖨️ Facturar (Carta)'
+                    : '<i class="fas fa-box"></i> 📦 Emitir N/E Carta (Sin IVA)';
+                btnCarta.style.background = esFiscal ? '#28a745' : '#0284c7';
+            }
+
+            const btnTicket = document.getElementById('btn-fac-emitir-ticket');
+            if (btnTicket) {
+                btnTicket.innerHTML = esFiscal
+                    ? '<i class="fas fa-receipt"></i> 🎫 Facturar (Ticket 58mm)'
+                    : '<i class="fas fa-receipt"></i> 🎫 Emitir N/E 58mm (Sin IVA)';
+                btnTicket.style.background = esFiscal ? '#007bff' : '#0369a1';
+            }
+
+            const btnCopiarBs = document.getElementById('btn-copiar-montos-bs');
+            if (btnCopiarBs) {
+                btnCopiarBs.innerHTML = esFiscal
+                    ? '🧾 Copiar Montos en Bs (Caja)'
+                    : '📦 Copiar Montos N/E en Bs (Sin IVA)';
+            }
+
+            if (!opts.skipRecalc && typeof window.calcularTotalFactura === 'function') {
+                window.calcularTotalFactura();
+            }
+        };
+
         window.seleccionarClienteFactura = function() {
             window._pedidoOrigenFacturacionId = null;
             const clienteId = document.getElementById('fac-selector-clientes').value;
@@ -6516,7 +6684,10 @@ REGLAS CRÍTICAS:
                 document.getElementById('fac-rif').value = cli.rif;
                 document.getElementById('fac-direccion').value = cli.direccion;
                 document.getElementById('fac-telefono').value = cli.telefono;
+                window.actualizarAvisoRetencionClienteFactura(cli);
                 window.actualizarPreviewFactura();
+            } else {
+                window.actualizarAvisoRetencionClienteFactura(null);
             }
         };
 
@@ -6618,6 +6789,7 @@ REGLAS CRÍTICAS:
             const descVisible = convertirDesdeUSD(usdDesc, moneda, tasa);
             const totalLinea = (cantNum * precioVisible) - descVisible;
             const precioConIva = precioVisible * 1.16;
+            const mostrarBarIva = moneda === 'VES' && window._modoEmisionFactura !== 'nota_entrega_simple';
 
             const row = document.createElement('div');
             row.className = 'facturacion-item-row';
@@ -6628,7 +6800,7 @@ REGLAS CRÍTICAS:
                 <input type="number" step="0.01" class="fac-item-descval" data-desc-usd="${usdDesc.toFixed(6)}" value="${descVisible.toFixed(2)}" placeholder="Desc." oninput="window.alEditarDescItemFactura(this)">
                 <input type="text" class="fac-item-total-line" value="${prefijo}${formatearMontoLegible(totalLinea)}" readonly style="background: #f1f1f1; text-align: right; font-weight: bold;">
                 <button type="button" onclick="this.parentElement.remove(); calcularTotalFactura();" style="background:#d9534f; color:white; border:none; border-radius:4px; cursor:pointer;"><i class="fas fa-times"></i></button>
-                <div class="fac-item-ves-iva-bar" style="display: ${moneda === 'VES' ? 'flex' : 'none'}; grid-column: 1 / -1; justify-content: flex-end; align-items: center; gap: 8px; margin-top: -2px; padding-right: 4px;">
+                <div class="fac-item-ves-iva-bar" style="display: ${mostrarBarIva ? 'flex' : 'none'}; grid-column: 1 / -1; justify-content: flex-end; align-items: center; gap: 8px; margin-top: -2px; padding-right: 4px;">
                     <span style="font-size: 11px; color: #0e7490; font-weight: 600;">
                         Unit. +16% IVA: <strong class="fac-item-precio-iva-txt">Bs ${formatearMontoLegible(precioConIva)}</strong>
                     </span>
@@ -6759,6 +6931,7 @@ REGLAS CRÍTICAS:
                 return;
             }
 
+            const conIva = window._modoEmisionFactura !== 'nota_entrega_simple';
             const { moneda, tasa } = obtenerMonedaFacturaActiva();
             const tasaParaBs = (moneda === 'VES' && tasa > 1)
                 ? tasa
@@ -6791,9 +6964,9 @@ REGLAS CRÍTICAS:
                     descBs = usdDesc * tasaParaBs;
                 }
 
-                const puConIvaBs = puBs * 1.16;
+                const puConIvaBs = conIva ? (puBs * 1.16) : puBs;
                 const baseLineaBs = (cant * puBs) - descBs;
-                const totalLineaConIvaBs = baseLineaBs * 1.16;
+                const totalLineaFinalBs = conIva ? (baseLineaBs * 1.16) : baseLineaBs;
 
                 subtotalBs += (cant * puBs);
                 descuentoBsTotal += descBs;
@@ -6803,12 +6976,12 @@ REGLAS CRÍTICAS:
                     descripcion: descTxt,
                     puBs,
                     puConIvaBs,
-                    totalLineaConIvaBs
+                    totalLineaFinalBs
                 });
             });
 
             const baseImponibleBs = Math.max(0, subtotalBs - descuentoBsTotal);
-            const ivaBs = baseImponibleBs * 0.16;
+            const ivaBs = conIva ? (baseImponibleBs * 0.16) : 0;
             const totalCobrarBs = baseImponibleBs + ivaBs;
 
             const fmtDisplay = (val) => {
@@ -6821,7 +6994,7 @@ REGLAS CRÍTICAS:
                 const filasHtml = itemsBs.map(it => {
                     const rawBase = it.puBs.toFixed(2);
                     const rawIva = it.puConIvaBs.toFixed(2);
-                    const rawTot = it.totalLineaConIvaBs.toFixed(2);
+                    const rawTot = it.totalLineaFinalBs.toFixed(2);
                     return `
                         <tr style="border-bottom: 1px solid #e2e8f0;">
                             <td style="padding: 8px 6px; text-align: left; font-size: 12px; color: #1e293b;">
@@ -6829,15 +7002,16 @@ REGLAS CRÍTICAS:
                             </td>
                             <td style="padding: 8px 6px; text-align: right; white-space: nowrap;">
                                 <span class="caja-val-num" data-raw-dot="${rawBase}" style="font-family: monospace; font-size: 12.5px; font-weight: 700; color: #334155;">${fmtDisplay(it.puBs)}</span>
-                                <button type="button" onclick="window.copiarValorCajaBs('${rawBase}', this)" style="margin-left: 4px; background: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 4px; padding: 3px 6px; cursor: pointer; font-size: 11px;" title="Copiar unitario base sin IVA">📋</button>
+                                <button type="button" onclick="window.copiarValorCajaBs('${rawBase}', this)" style="margin-left: 4px; background: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 4px; padding: 3px 6px; cursor: pointer; font-size: 11px;" title="${conIva ? 'Copiar unitario base sin IVA' : 'Copiar precio unitario'}">📋</button>
                             </td>
+                            ${conIva ? `
                             <td style="padding: 8px 6px; text-align: right; white-space: nowrap;">
                                 <span class="caja-val-num" data-raw-dot="${rawIva}" style="font-family: monospace; font-size: 12.5px; font-weight: 800; color: #0e7490;">${fmtDisplay(it.puConIvaBs)}</span>
                                 <button type="button" onclick="window.copiarValorCajaBs('${rawIva}', this)" style="margin-left: 4px; background: #ecfeff; border: 1px solid #a5f3fc; border-radius: 4px; padding: 3px 6px; cursor: pointer; font-size: 11px;" title="Copiar unitario con 16% IVA">📋</button>
-                            </td>
+                            </td>` : ''}
                             <td style="padding: 8px 6px; text-align: right; white-space: nowrap;">
-                                <span class="caja-val-num" data-raw-dot="${rawTot}" style="font-family: monospace; font-size: 12.5px; font-weight: 800; color: #166534;">${fmtDisplay(it.totalLineaConIvaBs)}</span>
-                                <button type="button" onclick="window.copiarValorCajaBs('${rawTot}', this)" style="margin-left: 4px; background: #dcfce7; border: 1px solid #86efac; border-radius: 4px; padding: 3px 6px; cursor: pointer; font-size: 11px;" title="Copiar total ítem con IVA">📋</button>
+                                <span class="caja-val-num" data-raw-dot="${rawTot}" style="font-family: monospace; font-size: 12.5px; font-weight: 800; color: #166534;">${fmtDisplay(it.totalLineaFinalBs)}</span>
+                                <button type="button" onclick="window.copiarValorCajaBs('${rawTot}', this)" style="margin-left: 4px; background: #dcfce7; border: 1px solid #86efac; border-radius: 4px; padding: 3px 6px; cursor: pointer; font-size: 11px;" title="${conIva ? 'Copiar total ítem con IVA' : 'Copiar total ítem'}">📋</button>
                             </td>
                         </tr>
                     `;
@@ -6851,6 +7025,7 @@ REGLAS CRÍTICAS:
                     <div style="text-align: left;">
                         <div style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 8px 12px; margin-bottom: 12px;">
                             <div style="font-size: 12px; color: #475569;">
+                                ${conIva ? '' : '<strong style="color:#0369a1;">📦 Nota de Entrega (Sin IVA)</strong> · '}
                                 Tasa aplicada: <strong style="color: #0e7490;">Bs ${tasaParaBs.toFixed(4)}</strong> <span style="font-size: 11px; color: #64748b;">(Copia sin símbolo ni separador de miles)</span>
                             </div>
                             <div style="display: inline-flex; align-items: center; gap: 6px; font-size: 12px;">
@@ -6863,11 +7038,11 @@ REGLAS CRÍTICAS:
                         <div style="max-height: 260px; overflow-y: auto; border: 1px solid #e2e8f0; border-radius: 8px; margin-bottom: 14px;">
                             <table style="width: 100%; border-collapse: collapse;">
                                 <thead>
-                                    <tr style="background: #385723; color: #fff; font-size: 11px; text-transform: uppercase;">
+                                    <tr style="background: ${conIva ? '#385723' : '#0369a1'}; color: #fff; font-size: 11px; text-transform: uppercase;">
                                         <th style="padding: 8px 6px; text-align: left;">Cant. y Descripción</th>
-                                        <th style="padding: 8px 6px; text-align: right;">Unit. Base (s/IVA)</th>
-                                        <th style="padding: 8px 6px; text-align: right;">Unit. + 16% IVA</th>
-                                        <th style="padding: 8px 6px; text-align: right;">Total Ítem c/IVA</th>
+                                        <th style="padding: 8px 6px; text-align: right;">${conIva ? 'Unit. Base (s/IVA)' : 'Unitario (Bs)'}</th>
+                                        ${conIva ? '<th style="padding: 8px 6px; text-align: right;">Unit. + 16% IVA</th>' : ''}
+                                        <th style="padding: 8px 6px; text-align: right;">${conIva ? 'Total Ítem c/IVA' : 'Total Ítem (Bs)'}</th>
                                     </tr>
                                 </thead>
                                 <tbody>
@@ -6879,26 +7054,27 @@ REGLAS CRÍTICAS:
                         <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px;">
                             <div style="background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 8px; padding: 10px; display: flex; justify-content: space-between; align-items: center;">
                                 <div>
-                                    <div style="font-size: 10.5px; font-weight: 700; color: #64748b; text-transform: uppercase;">Base Imponible (Bs)</div>
+                                    <div style="font-size: 10.5px; font-weight: 700; color: #64748b; text-transform: uppercase;">${conIva ? 'Base Imponible (Bs)' : 'Subtotal Neto (Bs)'}</div>
                                     <div class="caja-val-num" data-raw-dot="${rawSub}" style="font-family: monospace; font-size: 16px; font-weight: 800; color: #1e293b;">${fmtDisplay(baseImponibleBs)}</div>
                                 </div>
-                                <button type="button" onclick="window.copiarValorCajaBs('${rawSub}', this)" style="background: #fff; border: 1px solid #94a3b8; border-radius: 6px; padding: 6px 10px; cursor: pointer; font-size: 13px;" title="Copiar Base Imponible">📋</button>
+                                <button type="button" onclick="window.copiarValorCajaBs('${rawSub}', this)" style="background: #fff; border: 1px solid #94a3b8; border-radius: 6px; padding: 6px 10px; cursor: pointer; font-size: 13px;" title="Copiar Subtotal">📋</button>
                             </div>
 
+                            ${conIva ? `
                             <div style="background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 8px; padding: 10px; display: flex; justify-content: space-between; align-items: center;">
                                 <div>
                                     <div style="font-size: 10.5px; font-weight: 700; color: #64748b; text-transform: uppercase;">IVA 16% (Bs)</div>
                                     <div class="caja-val-num" data-raw-dot="${rawIvaTot}" style="font-family: monospace; font-size: 16px; font-weight: 800; color: #1e293b;">${fmtDisplay(ivaBs)}</div>
                                 </div>
                                 <button type="button" onclick="window.copiarValorCajaBs('${rawIvaTot}', this)" style="background: #fff; border: 1px solid #94a3b8; border-radius: 6px; padding: 6px 10px; cursor: pointer; font-size: 13px;" title="Copiar IVA 16%">📋</button>
-                            </div>
+                            </div>` : ''}
 
-                            <div style="background: #dcfce7; border: 2px solid #166534; border-radius: 8px; padding: 10px; display: flex; justify-content: space-between; align-items: center;">
+                            <div style="background: ${conIva ? '#dcfce7' : '#e0f2fe'}; border: 2px solid ${conIva ? '#166534' : '#0284c7'}; border-radius: 8px; padding: 10px; display: flex; justify-content: space-between; align-items: center;">
                                 <div>
-                                    <div style="font-size: 10.5px; font-weight: 800; color: #166534; text-transform: uppercase;">TOTAL A COBRAR (Bs)</div>
-                                    <div class="caja-val-num" data-raw-dot="${rawTotalFin}" style="font-family: monospace; font-size: 18px; font-weight: 900; color: #14532d;">${fmtDisplay(totalCobrarBs)}</div>
+                                    <div style="font-size: 10.5px; font-weight: 800; color: ${conIva ? '#166534' : '#0369a1'}; text-transform: uppercase;">${conIva ? 'TOTAL A COBRAR (Bs)' : 'TOTAL A COBRAR SIN IVA (Bs)'}</div>
+                                    <div class="caja-val-num" data-raw-dot="${rawTotalFin}" style="font-family: monospace; font-size: 18px; font-weight: 900; color: ${conIva ? '#14532d' : '#0c4a6e'};">${fmtDisplay(totalCobrarBs)}</div>
                                 </div>
-                                <button type="button" onclick="window.copiarValorCajaBs('${rawTotalFin}', this)" style="background: #166534; color: #fff; border: none; border-radius: 6px; padding: 7px 11px; cursor: pointer; font-size: 13px;" title="Copiar Total a Cobrar">📋</button>
+                                <button type="button" onclick="window.copiarValorCajaBs('${rawTotalFin}', this)" style="background: ${conIva ? '#166534' : '#0284c7'}; color: #fff; border: none; border-radius: 6px; padding: 7px 11px; cursor: pointer; font-size: 13px;" title="Copiar Total a Cobrar">📋</button>
                             </div>
                         </div>
                     </div>
@@ -6928,7 +7104,7 @@ REGLAS CRÍTICAS:
             };
 
             Swal.fire({
-                title: '🧾 Montos en Bolívares para Caja',
+                title: conIva ? '🧾 Montos en Bolívares para Caja' : '📦 Montos en Bolívares N/E (Sin IVA)',
                 width: '740px',
                 html: renderContenidoModal(),
                 confirmButtonText: 'Cerrar',
@@ -6971,6 +7147,7 @@ REGLAS CRÍTICAS:
         window.calcularTotalFactura = function() {
             const rows = document.querySelectorAll('.facturacion-item-row');
             let subtotal = 0; let totalDescuento = 0;
+            const conIva = window._modoEmisionFactura !== 'nota_entrega_simple';
             const { moneda, simbolo } = obtenerMonedaFacturaActiva();
             const prefijo = prefijoSimboloMoneda(simbolo);
 
@@ -6989,7 +7166,7 @@ REGLAS CRÍTICAS:
 
                 const barIva = row.querySelector('.fac-item-ves-iva-bar');
                 if (barIva) {
-                    if (moneda === 'VES') {
+                    if (moneda === 'VES' && conIva) {
                         const precioIva = precio * 1.16;
                         barIva.style.display = 'flex';
                         const txtIva = barIva.querySelector('.fac-item-precio-iva-txt');
@@ -7006,7 +7183,7 @@ REGLAS CRÍTICAS:
             });
 
             const baseImponible = subtotal - totalDescuento;
-            const iva = baseImponible * 0.16;
+            const iva = conIva ? (baseImponible * 0.16) : 0;
             const totalGeneral = baseImponible + iva;
 
             window._totalesFacturaRaw = {
@@ -7015,6 +7192,9 @@ REGLAS CRÍTICAS:
                 iva: Math.round(iva * 100) / 100,
                 total: Math.round(totalGeneral * 100) / 100
             };
+
+            const filaIvaEl = document.getElementById('fac-fila-iva');
+            if (filaIvaEl) filaIvaEl.style.display = conIva ? 'block' : 'none';
 
             const elSub = document.getElementById('fac-subtotal');
             const elDesc = document.getElementById('fac-total-desc');
@@ -7029,17 +7209,21 @@ REGLAS CRÍTICAS:
         };
 
         function construirHTMLFactura(datos = null) {
-            let cliente, rif, direccion, telefono, itemsHTML = '', subtotalNum, descuentoNum, ivaNum, totalNum, nro;
+            let cliente, rif, direccion, telefono, itemsHTML = '', subtotalNum, descuentoNum, ivaNum, totalNum, nro, nroControl = '';
             let moneda, simbolo, disponibilidad, tasaGuardada;
-            const fechaActual = new Date().toLocaleDateString("es-VE");
+            const fechaActual = (datos && datos.fecha) ? datos.fecha : new Date().toLocaleDateString("es-VE");
+            const conIva = datos ? esDocumentoFiscalConIva(datos) : (window._modoEmisionFactura !== 'nota_entrega_simple');
+            const esc = (v) => SecuritySanitizer.escapeHtml(String(v ?? ''));
 
             if (datos) {
-                cliente = datos.cliente; rif = datos.rif; direccion = datos.direccion; telefono = datos.telefono;
+                cliente = datos.cliente || 'Cliente Mostrador'; rif = datos.rif || ''; direccion = datos.direccion || ''; telefono = datos.telefono || '';
                 subtotalNum = parseNumeroSeguroFactura(datos.subtotal);
                 descuentoNum = parseNumeroSeguroFactura(datos.descuento);
-                ivaNum = parseNumeroSeguroFactura(datos.iva);
+                ivaNum = conIva ? parseNumeroSeguroFactura(datos.iva) : 0;
                 totalNum = parseNumeroSeguroFactura(datos.total);
-                nro = datos.nro; moneda = datos.moneda || 'USD'; simbolo = datos.simbolo || '$';
+                nro = datos.nro || '0000';
+                nroControl = conIva ? (datos.nroControl || '') : '';
+                moneda = datos.moneda || 'USD'; simbolo = datos.simbolo || '$';
                 disponibilidad = datos.disponibilidad || 'ENTREGA INMEDIATA';
                 tasaGuardada = datos.tasa || '1';
                 const pref = prefijoSimboloMoneda(simbolo);
@@ -7050,8 +7234,8 @@ REGLAS CRÍTICAS:
                     const totalLinea = (parseFloat(item.cantidad) * pu) - ds;
                     itemsHTML += `
                         <tr style="border-bottom: 1px solid #eee; -webkit-print-color-adjust: exact; print-color-adjust: exact;">
-                            <td style="padding: 6px 10px; text-align: center;">${item.cantidad}</td>
-                            <td style="padding: 6px 10px;">${item.descripcion}</td>
+                            <td style="padding: 6px 10px; text-align: center;">${esc(item.cantidad)}</td>
+                            <td style="padding: 6px 10px;">${esc(item.descripcion)}</td>
                             <td style="padding: 6px 10px; text-align: right;">${pref}${formatearMontoLegible(pu)}</td>
                             <td style="padding: 6px 10px; text-align: right; color: #d9534f;">-${pref}${formatearMontoLegible(ds)}</td>
                             <td style="padding: 6px 10px; text-align: right; font-weight: bold;">${pref}${formatearMontoLegible(totalLinea)}</td>
@@ -7066,9 +7250,10 @@ REGLAS CRÍTICAS:
                 const rawTot = window._totalesFacturaRaw || {};
                 subtotalNum = typeof rawTot.subtotal === 'number' ? rawTot.subtotal : parseNumeroSeguroFactura(document.getElementById('fac-subtotal')?.innerText);
                 descuentoNum = typeof rawTot.descuento === 'number' ? rawTot.descuento : parseNumeroSeguroFactura(document.getElementById('fac-total-desc')?.innerText);
-                ivaNum = typeof rawTot.iva === 'number' ? rawTot.iva : parseNumeroSeguroFactura(document.getElementById('fac-iva')?.innerText);
-                totalNum = typeof rawTot.total === 'number' ? rawTot.total : parseNumeroSeguroFactura(document.getElementById('fac-total-general')?.innerText);
+                ivaNum = conIva ? (typeof rawTot.iva === 'number' ? rawTot.iva : parseNumeroSeguroFactura(document.getElementById('fac-iva')?.innerText)) : 0;
+                totalNum = typeof rawTot.total === 'number' ? rawTot.total : (conIva ? parseNumeroSeguroFactura(document.getElementById('fac-total-general')?.innerText) : Math.max(0, subtotalNum - descuentoNum));
                 nro = document.getElementById('fac-nro')?.value || '0000';
+                nroControl = conIva ? (document.getElementById('fac-nro-control')?.value?.trim() || '') : '';
                 disponibilidad = document.getElementById('fac-disponibilidad')?.value || 'ENTREGA INMEDIATA';
                 tasaGuardada = document.getElementById('fac-tasa')?.value || '1';
                 
@@ -7085,8 +7270,8 @@ REGLAS CRÍTICAS:
 
                     itemsHTML += `
                         <tr style="border-bottom: 1px solid #eee; -webkit-print-color-adjust: exact; print-color-adjust: exact;">
-                            <td style="padding: 6px 10px; text-align: center;">${cant}</td>
-                            <td style="padding: 6px 10px;">${desc}</td>
+                            <td style="padding: 6px 10px; text-align: center;">${esc(cant)}</td>
+                            <td style="padding: 6px 10px;">${esc(desc)}</td>
                             <td style="padding: 6px 10px; text-align: right;">${pref}${formatearMontoLegible(precio)}</td>
                             <td style="padding: 6px 10px; text-align: right; color: #d9534f;">-${pref}${formatearMontoLegible(descval)}</td>
                             <td style="padding: 6px 10px; text-align: right; font-weight: bold;">${pref}${formatearMontoLegible(totalLinea)}</td>
@@ -7104,6 +7289,26 @@ REGLAS CRÍTICAS:
                 refCartaTxt = ` (Ref: Bs ${formatearMontoLegible(totalNum * numTasaCarta)})`;
             }
 
+            const numeroEtiquetaCarta = conIva
+                ? `Ctrl/Nro: ${esc(nro)}${nroControl ? ` | Control: ${esc(nroControl)}` : ''}`
+                : `N/E #${esc(nro)}`;
+
+            const descuentoRowCarta = (conIva || descuentoNum > 0.004) ? `
+                            <div style="display: flex; justify-content: space-between; padding: 3px 0; border-bottom: 1px solid #eee; color: #d9534f; -webkit-print-color-adjust: exact;">
+                                <span>DESCUENTO:</span>
+                                <strong>${descuentoNum > 0.004 ? '-' : ''}${prefResumen}${formatearMontoLegible(Math.abs(descuentoNum) < 0.005 ? 0 : descuentoNum)}</strong>
+                            </div>` : '';
+
+            const ivaRowCarta = conIva ? `
+                            <div style="display: flex; justify-content: space-between; padding: 3px 0; border-bottom: 1px solid #eee;">
+                                <span>16% IVA:</span>
+                                <strong>${prefResumen}${formatearMontoLegible(ivaNum)}</strong>
+                            </div>` : '';
+
+            const notaCajaCarta = conIva
+                ? ` El documento fiscal original se emite por caja registradora.`
+                : ``;
+
             return `
                 <div style="max-width: 800px; margin: 0 auto; background: white; padding: 25px; font-family: Arial, sans-serif; color: #333; box-sizing: border-box; width: 100%;">
                     <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 3px solid #385723; padding-bottom: 10px; margin-bottom: 12px;">
@@ -7117,20 +7322,20 @@ REGLAS CRÍTICAS:
                         </div>
                         <div style="text-align: right;">
                             <h2 style="color: #385723; font-family: Arial, sans-serif; font-size: 16px; margin: 0; font-weight: bold;">NOTA DE ENTREGA</h2>
-                            <p style="font-size: 12px; font-weight: bold; color: #333; margin: 2px 0;">Ctrl/Nro: ${nro}</p>
-                            <p style="font-size: 10px; color: #666; margin: 0;">Fecha: ${fechaActual}</p>
+                            <p style="font-size: 12px; font-weight: bold; color: #333; margin: 2px 0;">${numeroEtiquetaCarta}</p>
+                            <p style="font-size: 10px; color: #666; margin: 0;">Fecha: ${esc(fechaActual)}</p>
                         </div>
                     </div>
 
                     <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px; background: #f4f6f4; padding: 10px 12px; border-radius: 4px; margin-bottom: 12px; font-size: 11px; -webkit-print-color-adjust: exact; print-color-adjust: exact;">
                         <div>
-                            <p style="margin: 2px 0;"><strong>Cliente:</strong> ${cliente}</p>
-                            <p style="margin: 2px 0;"><strong>RIF o C.I:</strong> ${rif}</p>
+                            <p style="margin: 2px 0;"><strong>Cliente:</strong> ${esc(cliente)}</p>
+                            <p style="margin: 2px 0;"><strong>RIF o C.I:</strong> ${esc(rif)}</p>
                         </div>
                         <div>
-                            <p style="margin: 2px 0;"><strong>Dirección:</strong> ${direccion}</p>
-                            <p style="margin: 2px 0;"><strong>Teléfono:</strong> ${telefono}</p>
-                            <p style="margin: 2px 0;"><strong>Condición:</strong> <span style="color: #385723; font-weight: bold;">${disponibilidad}</span></p>
+                            <p style="margin: 2px 0;"><strong>Dirección:</strong> ${esc(direccion)}</p>
+                            <p style="margin: 2px 0;"><strong>Teléfono:</strong> ${esc(telefono)}</p>
+                            <p style="margin: 2px 0;"><strong>Condición:</strong> <span style="color: #385723; font-weight: bold;">${esc(disponibilidad)}</span></p>
                         </div>
                     </div>
 
@@ -7155,14 +7360,8 @@ REGLAS CRÍTICAS:
                                 <span>SUB TOTAL:</span>
                                 <strong>${prefResumen}${formatearMontoLegible(subtotalNum)}</strong>
                             </div>
-                            <div style="display: flex; justify-content: space-between; padding: 3px 0; border-bottom: 1px solid #eee; color: #d9534f; -webkit-print-color-adjust: exact;">
-                                <span>DESCUENTO:</span>
-                                <strong>${descuentoNum > 0.004 ? '-' : ''}${prefResumen}${formatearMontoLegible(Math.abs(descuentoNum) < 0.005 ? 0 : descuentoNum)}</strong>
-                            </div>
-                            <div style="display: flex; justify-content: space-between; padding: 3px 0; border-bottom: 1px solid #eee;">
-                                <span>16% IVA:</span>
-                                <strong>${prefResumen}${formatearMontoLegible(ivaNum)}</strong>
-                            </div>
+                            ${descuentoRowCarta}
+                            ${ivaRowCarta}
                             <div style="display: flex; justify-content: space-between; padding: 5px 0; font-size: 12px; font-weight: bold; color: #385723; border-bottom: 2px solid #385723; -webkit-print-color-adjust: exact;">
                                 <span>TOTAL A PAGAR:</span>
                                 <span>${prefResumen}${formatearMontoLegible(totalNum)}</span>
@@ -7171,7 +7370,7 @@ REGLAS CRÍTICAS:
                     </div>
 
                     <div style="border-top: 1px solid #ddd; padding-top: 6px; font-size: 8.5px; color: #555;">
-                        <p style="margin: 0 0 2px 0; font-weight: bold; color: #333;">Representado en ${moneda}. Tasa Referencial de la Operación: ${tasaGuardada}${refCartaTxt}. El documento fiscal original se emite por caja registradora.</p>
+                        <p style="margin: 0 0 2px 0; font-weight: bold; color: #333;">Representado en ${esc(moneda)}. Tasa Referencial de la Operación: ${esc(tasaGuardada)}${refCartaTxt}.${notaCajaCarta}</p>
                         <p class="text-[7.5px] text-gray-500" style="margin: 2px 0 0 0; font-size: 7.5px; color: #6b7280; line-height: 1.2;">La recepción, retiro de mercancía o firma del presente documento convalida la aceptación íntegra de nuestras Políticas de Garantía, Devolución y Envíos consultables en: <a href="https://www.fybparts.com/politicas-devoluciones.html" target="_blank" style="color: inherit; text-decoration: none;">www.fybparts.com/politicas-devoluciones.html</a></p>
                     </div>
                 </div>
@@ -7179,10 +7378,12 @@ REGLAS CRÍTICAS:
         }
 
         function construirHTMLFacturaTicket58(datos = null) {
-            let cliente, rif, direccion, telefono, numSub, numDesc, numIva, numTotal, nro;
+            let cliente, rif, direccion, telefono, numSub, numDesc, numIva, numTotal, nro, nroControl = '';
             let moneda, simbolo, disponibilidad, tasaGuardada, items = [];
-            const fechaActual = new Date().toLocaleDateString("es-VE");
+            const fechaActual = (datos && datos.fecha) ? datos.fecha : new Date().toLocaleDateString("es-VE");
             const horaActual = new Date().toLocaleTimeString("es-VE", { hour: '2-digit', minute: '2-digit' });
+            const conIva = datos ? esDocumentoFiscalConIva(datos) : (window._modoEmisionFactura !== 'nota_entrega_simple');
+            const esc = (v) => SecuritySanitizer.escapeHtml(String(v ?? ''));
 
             if (datos) {
                 cliente = datos.cliente || 'Cliente Mostrador';
@@ -7191,9 +7392,10 @@ REGLAS CRÍTICAS:
                 telefono = datos.telefono || '';
                 numSub = parseNumeroSeguroFactura(datos.subtotal);
                 numDesc = parseNumeroSeguroFactura(datos.descuento);
-                numIva = parseNumeroSeguroFactura(datos.iva);
+                numIva = conIva ? parseNumeroSeguroFactura(datos.iva) : 0;
                 numTotal = parseNumeroSeguroFactura(datos.total);
                 nro = datos.nro || '0000';
+                nroControl = conIva ? (datos.nroControl || '') : '';
                 moneda = datos.moneda || 'USD';
                 simbolo = datos.simbolo || '$';
                 disponibilidad = datos.disponibilidad || 'ENTREGA INMEDIATA';
@@ -7205,6 +7407,7 @@ REGLAS CRÍTICAS:
                 direccion = document.getElementById('fac-direccion')?.value || '';
                 telefono = document.getElementById('fac-telefono')?.value || '';
                 nro = document.getElementById('fac-nro')?.value || '0000';
+                nroControl = conIva ? (document.getElementById('fac-nro-control')?.value?.trim() || '') : '';
                 disponibilidad = document.getElementById('fac-disponibilidad')?.value || 'ENTREGA INMEDIATA';
                 tasaGuardada = document.getElementById('fac-tasa')?.value || '1';
                 
@@ -7232,13 +7435,13 @@ REGLAS CRÍTICAS:
                 if (rawTot && typeof rawTot.total === 'number' && items.length > 0) {
                     numSub = rawTot.subtotal;
                     numDesc = rawTot.descuento;
-                    numIva = rawTot.iva;
-                    numTotal = rawTot.total;
+                    numIva = conIva ? rawTot.iva : 0;
+                    numTotal = conIva ? rawTot.total : Math.max(0, numSub - numDesc);
                 } else {
                     const baseImp = calcSub - calcDesc;
                     numSub = calcSub;
                     numDesc = calcDesc;
-                    numIva = baseImp * 0.16;
+                    numIva = conIva ? (baseImp * 0.16) : 0;
                     numTotal = baseImp + numIva;
                 }
             }
@@ -7253,14 +7456,14 @@ REGLAS CRÍTICAS:
                 itemsFilasHTML += `
                     <div style="padding: 4px 0; border-bottom: 1px dashed #777;">
                         <div style="font-weight: 800; font-size: 12px; line-height: 1.25; color: #000; text-transform: uppercase; word-break: break-word;">
-                            ${item.descripcion}
+                            ${esc(item.descripcion)}
                         </div>
                         <div style="display: flex; justify-content: space-between; align-items: baseline; margin-top: 2px; font-size: 11.5px;">
                             <span style="color: #111; font-weight: 700; white-space: nowrap;">
-                                ${cant} x ${simbolo} ${formatearMontoLegible(pu)}${desc > 0 ? ' <small style="color:#d9534f;">(-' + simbolo + ' ' + formatearMontoLegible(desc) + ')</small>' : ''}
+                                ${cant} x ${esc(simbolo)} ${formatearMontoLegible(pu)}${desc > 0 ? ' <small style="color:#d9534f;">(-' + esc(simbolo) + ' ' + formatearMontoLegible(desc) + ')</small>' : ''}
                             </span>
                             <span style="font-weight: 900; font-size: 12.5px; color: #000; white-space: nowrap;">
-                                ${simbolo} ${formatearMontoLegible(totalLinea)}
+                                ${esc(simbolo)} ${formatearMontoLegible(totalLinea)}
                             </span>
                         </div>
                     </div>
@@ -7269,7 +7472,6 @@ REGLAS CRÍTICAS:
 
             const numTasa = parseFloat(tasaGuardada) || 1;
             
-            // Calculo de referencia cruzada VES <-> USD <-> EUR usando los montos numéricos puros
             let refCruzadaHTML = '';
             if (moneda === 'VES' && numTasa > 1) {
                 const totalUSD = formatearMontoLegible(numTotal / numTasa);
@@ -7281,6 +7483,20 @@ REGLAS CRÍTICAS:
                 const totalUSDEq = formatearMontoLegible(convertirHaciaUSD(numTotal, 'EUR', numTasa));
                 refCruzadaHTML = ` | Ref: <strong>$${totalUSDEq}</strong>`;
             }
+
+            const correlativoTicketHTML = conIva
+                ? `<div style="font-size: 13px; font-weight: 900; margin-top: 1px;">CONTROL: #${esc(nro)}</div>${nroControl ? `<div style="font-size: 10px; font-weight: 700;">CTRL FISCAL: ${esc(nroControl)}</div>` : ''}`
+                : `<div style="font-size: 13px; font-weight: 900; margin-top: 1px;">N/E #${esc(nro)}</div>`;
+
+            const ivaTicketHTML = conIva ? `
+                        <div style="display: flex; justify-content: space-between;">
+                            <span style="white-space: nowrap;">16% IVA:</span>
+                            <span style="font-weight: 800; white-space: nowrap;">${esc(simbolo)} ${formatearMontoLegible(numIva)}</span>
+                        </div>` : '';
+
+            const pieInternoTicket = conIva
+                ? `<div style="margin-top: 2px; color: #444; font-size: 8.5px;">Documento de control y entrega interna.</div>`
+                : `<div style="margin-top: 2px; color: #444; font-size: 8.5px;">Nota de entrega interna.</div>`;
 
             return `
                 <div class="ticket-recibo-58" style="width: 100%; max-width: 100%; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #000; box-sizing: border-box; text-align: left;">
@@ -7298,19 +7514,19 @@ REGLAS CRÍTICAS:
                     <!-- CONTROL Y FECHA -->
                     <div style="text-align: center; margin: 2px 0;">
                         <div style="font-size: 13px; font-weight: 900; text-transform: uppercase; letter-spacing: 0.5px;">NOTA DE ENTREGA</div>
-                        <div style="font-size: 13px; font-weight: 900; margin-top: 1px;">CONTROL: #${nro}</div>
-                        <div style="font-size: 10px; font-weight: 600; color: #111;">Fecha: ${fechaActual} • ${horaActual}</div>
+                        ${correlativoTicketHTML}
+                        <div style="font-size: 10px; font-weight: 600; color: #111;">Fecha: ${esc(fechaActual)} • ${esc(horaActual)}</div>
                     </div>
 
                     <div style="border-top: 1.5px dashed #000; margin: 4px 0;"></div>
 
                     <!-- DATOS DEL CLIENTE -->
                     <div style="font-size: 11px; line-height: 1.35; font-weight: 600;">
-                        <div><strong>CLIENTE:</strong> ${cliente}</div>
-                        ${rif ? `<div><strong>RIF/CI:</strong> ${rif}</div>` : ''}
-                        ${telefono ? `<div><strong>TELÉFONO:</strong> ${telefono}</div>` : ''}
-                        ${direccion ? `<div><strong>DIRECCIÓN:</strong> ${direccion}</div>` : ''}
-                        <div><strong>ENTREGA:</strong> ${disponibilidad}</div>
+                        <div><strong>CLIENTE:</strong> ${esc(cliente)}</div>
+                        ${rif ? `<div><strong>RIF/CI:</strong> ${esc(rif)}</div>` : ''}
+                        ${telefono ? `<div><strong>TELÉFONO:</strong> ${esc(telefono)}</div>` : ''}
+                        ${direccion ? `<div><strong>DIRECCIÓN:</strong> ${esc(direccion)}</div>` : ''}
+                        <div><strong>ENTREGA:</strong> ${esc(disponibilidad)}</div>
                     </div>
 
                     <div style="border-top: 1.5px solid #000; margin: 4px 0 2px 0;"></div>
@@ -7332,21 +7548,18 @@ REGLAS CRÍTICAS:
                     <div style="font-size: 12px; line-height: 1.35; font-weight: 700;">
                         <div style="display: flex; justify-content: space-between;">
                             <span style="white-space: nowrap;">SUBTOTAL:</span>
-                            <span style="font-weight: 800; white-space: nowrap;">${simbolo} ${formatearMontoLegible(numSub)}</span>
+                            <span style="font-weight: 800; white-space: nowrap;">${esc(simbolo)} ${formatearMontoLegible(numSub)}</span>
                         </div>
-                        ${numDesc > 0 ? `
+                        ${numDesc > 0.004 ? `
                         <div style="display: flex; justify-content: space-between;">
                             <span style="white-space: nowrap;">DESCUENTO:</span>
-                            <span style="font-weight: 800; white-space: nowrap;">-${simbolo} ${formatearMontoLegible(numDesc)}</span>
+                            <span style="font-weight: 800; white-space: nowrap;">-${esc(simbolo)} ${formatearMontoLegible(numDesc)}</span>
                         </div>` : ''}
-                        <div style="display: flex; justify-content: space-between;">
-                            <span style="white-space: nowrap;">16% IVA:</span>
-                            <span style="font-weight: 800; white-space: nowrap;">${simbolo} ${formatearMontoLegible(numIva)}</span>
-                        </div>
+                        ${ivaTicketHTML}
                         <div style="border-top: 2px solid #000; margin: 3px 0 3px 0;"></div>
                         <div style="display: flex; justify-content: space-between; font-size: 15px; font-weight: 900;">
-                            <span style="white-space: nowrap;">TOTAL:</span>
-                            <span style="white-space: nowrap;">${simbolo} ${formatearMontoLegible(numTotal)}</span>
+                            <span style="white-space: nowrap;">${conIva ? 'TOTAL:' : 'TOTAL A PAGAR:'}</span>
+                            <span style="white-space: nowrap;">${esc(simbolo)} ${formatearMontoLegible(numTotal)}</span>
                         </div>
                     </div>
 
@@ -7354,9 +7567,9 @@ REGLAS CRÍTICAS:
 
                     <!-- PIE DE TICKET -->
                     <div style="text-align: center; font-size: 10px; line-height: 1.3; margin-top: 3px;">
-                        <div style="font-weight: 700;">Tasa: <strong>${tasaGuardada}</strong>${refCruzadaHTML}</div>
+                        <div style="font-weight: 700;">Tasa: <strong>${esc(tasaGuardada)}</strong>${refCruzadaHTML}</div>
                         <div style="margin-top: 3px; font-weight: 900; font-size: 12px;">¡GRACIAS POR SU PREFERENCIA!</div>
-                        <div style="margin-top: 2px; color: #444; font-size: 8.5px;">Documento de control y entrega interna.</div>
+                        ${pieInternoTicket}
                         <div style="margin-top: 3px; color: #555; font-size: 7px; line-height: 1.15; word-break: break-all;">Recepción del pedido convalida términos y garantías en: <a href="https://www.fybparts.com/politicas-devoluciones.html" target="_blank" style="color: inherit; text-decoration: none;">www.fybparts.com/politicas-devoluciones.html</a></div>
                     </div>
                     <!-- Espacio seguro para barra de corte / tear-off -->
@@ -7414,20 +7627,22 @@ REGLAS CRÍTICAS:
 
         function construirDocDataFacturaVisor(fac = null) {
             const fechaActual = (fac && fac.fecha) ? fac.fecha : new Date().toLocaleDateString('es-VE');
-            let cliente, rif, direccion, telefono, nro, moneda, simbolo, disponibilidad, tasaGuardada, subtotalNum, descuentoNum, ivaNum, totalNum, items;
+            const conIva = fac ? esDocumentoFiscalConIva(fac) : (window._modoEmisionFactura !== 'nota_entrega_simple');
+            let cliente, rif, direccion, telefono, nro, nroControl = '', moneda, simbolo, disponibilidad, tasaGuardada, subtotalNum, descuentoNum, ivaNum, totalNum, items;
             if (fac) {
                 cliente = fac.cliente || 'Cliente Mostrador';
                 rif = fac.rif || '';
                 direccion = fac.direccion || '';
                 telefono = fac.telefono || '';
                 nro = fac.nro || '0000';
+                nroControl = conIva ? (fac.nroControl || '') : '';
                 moneda = fac.moneda || 'USD';
                 simbolo = fac.simbolo || '$';
                 disponibilidad = fac.disponibilidad || 'ENTREGA INMEDIATA';
                 tasaGuardada = fac.tasa || '1';
                 subtotalNum = parseNumeroSeguroFactura(fac.subtotal);
                 descuentoNum = Math.max(0, parseNumeroSeguroFactura(fac.descuento));
-                ivaNum = parseNumeroSeguroFactura(fac.iva);
+                ivaNum = conIva ? parseNumeroSeguroFactura(fac.iva) : 0;
                 totalNum = parseNumeroSeguroFactura(fac.total);
                 items = (fac.items || []).map(it => {
                     const cant = parseNumeroSeguroFactura(it.cantidad) || 1;
@@ -7441,6 +7656,7 @@ REGLAS CRÍTICAS:
                 direccion = document.getElementById('fac-direccion')?.value || '';
                 telefono = document.getElementById('fac-telefono')?.value || '';
                 nro = document.getElementById('fac-nro')?.value || '0000';
+                nroControl = conIva ? (document.getElementById('fac-nro-control')?.value?.trim() || '') : '';
                 const monedaSelect = (document.getElementById('fac-moneda')?.value || 'USD|$').split('|');
                 moneda = monedaSelect[0];
                 simbolo = monedaSelect[1] || '$';
@@ -7449,8 +7665,8 @@ REGLAS CRÍTICAS:
                 const rawTot = window._totalesFacturaRaw || {};
                 subtotalNum = typeof rawTot.subtotal === 'number' ? rawTot.subtotal : parseNumeroSeguroFactura(document.getElementById('fac-subtotal')?.innerText);
                 descuentoNum = Math.max(0, typeof rawTot.descuento === 'number' ? rawTot.descuento : parseNumeroSeguroFactura(document.getElementById('fac-total-desc')?.innerText));
-                ivaNum = typeof rawTot.iva === 'number' ? rawTot.iva : parseNumeroSeguroFactura(document.getElementById('fac-iva')?.innerText);
-                totalNum = typeof rawTot.total === 'number' ? rawTot.total : parseNumeroSeguroFactura(document.getElementById('fac-total-general')?.innerText);
+                ivaNum = conIva ? (typeof rawTot.iva === 'number' ? rawTot.iva : parseNumeroSeguroFactura(document.getElementById('fac-iva')?.innerText)) : 0;
+                totalNum = typeof rawTot.total === 'number' ? rawTot.total : (conIva ? parseNumeroSeguroFactura(document.getElementById('fac-total-general')?.innerText) : Math.max(0, subtotalNum - descuentoNum));
                 items = Array.from(document.querySelectorAll('.facturacion-item-row')).map(row => {
                     const cant = parseNumeroSeguroFactura(row.querySelector('.fac-item-cant')?.value) || 1;
                     const desc = row.querySelector('.fac-item-desc')?.value || '';
@@ -7465,7 +7681,10 @@ REGLAS CRÍTICAS:
             else if (moneda === 'USD' && numTasa > 1) referencia = `Bs ${formatearMontoLegible(totalNum * numTasa)}`;
             return {
                 tipoDocumento: 'NOTA DE ENTREGA',
+                esFiscal: conIva,
+                aplicaIva: conIva,
                 numero: nro,
+                nroControl,
                 fecha: fechaActual,
                 cliente,
                 rif,
@@ -7483,7 +7702,9 @@ REGLAS CRÍTICAS:
                 tasa: tasaGuardada,
                 referencia,
                 metodosPago: 'Pago Móvil, efectivo en divisas, transferencias bancarias (Banesco, BNC, BVC, Bancamiga) y Binance.',
-                terminos: 'El documento fiscal original se emite por caja registradora. Políticas en www.fybparts.com/politicas-devoluciones.html'
+                terminos: conIva
+                    ? 'El documento fiscal original se emite por caja registradora. Políticas en www.fybparts.com/politicas-devoluciones.html'
+                    : 'Políticas de Garantía, Devolución y Envíos en www.fybparts.com/politicas-devoluciones.html'
             };
         }
 
@@ -7724,15 +7945,25 @@ REGLAS CRÍTICAS:
                 subtotalCalc += (Number(it.cantidad) || 0) * (Number(it.precioUnitario) || 0);
                 descuentoCalc += (Number(it.descuento) || 0);
             });
+            const conIva = window._modoEmisionFactura !== 'nota_entrega_simple';
+            const esFiscal = !!conIva;
+            const aplicaIva = !!conIva;
+            const tipoDocumento = conIva ? 'factura_fiscal' : 'nota_entrega_simple';
+            const alicuotaIva = conIva ? 16 : 0;
+
             const baseImpCalc = subtotalCalc - descuentoCalc;
             const subtotal = Math.round(subtotalCalc * 100) / 100;
             const descuento = Math.round(descuentoCalc * 100) / 100;
-            const iva = Math.round(baseImpCalc * 0.16 * 100) / 100;
+            const iva = conIva ? Math.round(baseImpCalc * 0.16 * 100) / 100 : 0;
             const total = Math.round((baseImpCalc + iva) * 100) / 100;
             
             const rawNroFac = document.getElementById('fac-nro').value.trim();
             const nroFactura = SecuritySanitizer.cleanText(rawNroFac || Math.floor(1000 + Math.random() * 9000).toString(), 30);
-            const fechaActual = new Date().toLocaleDateString("es-VE");
+            const rawNroControl = document.getElementById('fac-nro-control') ? document.getElementById('fac-nro-control').value.trim() : '';
+            const nroControl = conIva ? SecuritySanitizer.cleanText(rawNroControl, 30) : '';
+            const hoyLocal = new Date();
+            const fechaActual = hoyLocal.toLocaleDateString("es-VE");
+            const fechaEmision = `${hoyLocal.getFullYear()}-${String(hoyLocal.getMonth() + 1).padStart(2, '0')}-${String(hoyLocal.getDate()).padStart(2, '0')}`;
             
             const monedaData = document.getElementById('fac-moneda').value.split('|');
             const moneda = SecuritySanitizer.cleanText(monedaData[0], 20); 
@@ -7742,8 +7973,13 @@ REGLAS CRÍTICAS:
             const pedidoOrigenId = window._pedidoOrigenFacturacionId || null;
 
             const objetoFactura = {
-                nro: nroFactura, fecha: fechaActual, cliente, rif, direccion, telefono,
+                nro: nroFactura, fecha: fechaActual, fechaEmision, cliente, rif, direccion, telefono,
                 items, subtotal, descuento, iva, total, moneda, simbolo, tasa, disponibilidad,
+                esFiscal,
+                aplicaIva,
+                tipoDocumento,
+                alicuotaIva,
+                nroControl,
                 estatusComercial: "Pendiente", 
                 notaInterna: "",
                 notaCredito: "",
@@ -7765,11 +8001,20 @@ REGLAS CRÍTICAS:
                         facturado: true,
                         notaEntregaNro: nroFactura,
                         facturaDocId: docFacRef.id,
-                        fechaFacturacion: fechaActual
+                        fechaFacturacion: fechaActual,
+                        fechaEmision,
+                        esFiscal,
+                        aplicaIva,
+                        tipoDocumento,
+                        tipoEmision: conIva ? 'fiscal' : 'nota_entrega_simple'
                     };
                     await updateDoc(doc(db, "pedidos", pedidoOrigenId), datosFacturacionPedido);
                     sincronizarCachePedidoFacturacion(pedidoOrigenId, datosFacturacionPedido);
                     window._pedidoOrigenFacturacionId = null;
+                }
+
+                if (document.getElementById('fac-nro-control')) {
+                    document.getElementById('fac-nro-control').value = '';
                 }
 
                 let clienteExiste = false;
@@ -7853,7 +8098,16 @@ REGLAS CRÍTICAS:
                     const tr = document.createElement('tr');
                     const simbolo = fac.simbolo || '$';
                     const estatus = fac.estatusComercial || 'Pendiente';
-                    
+                    const conIvaDoc = esDocumentoFiscalConIva(fac);
+                    const nroUpper = String(fac.nro || '').toUpperCase();
+                    const esNESinIvaExplicita = fac.esFiscal === false || fac.aplicaIva === false || fac.tipoDocumento === 'nota_entrega_simple';
+                    const esLegacyN = !esNESinIvaExplicita && fac.esFiscal !== true && nroUpper.endsWith('N');
+                    const esNoFiscal = !conIvaDoc || esNESinIvaExplicita || esLegacyN;
+
+                    tr.setAttribute('data-es-fiscal', esNoFiscal ? 'false' : 'true');
+                    tr.setAttribute('data-aplica-iva', conIvaDoc ? 'true' : 'false');
+                    tr.setAttribute('data-tipo-doc', fac.tipoDocumento || (esNoFiscal ? 'nota_entrega_simple' : 'factura_fiscal'));
+
                     let colorClase = 'status-pendiente';
                     if(estatus.includes("Pagado")) colorClase = 'status-pagado';
                     else if (estatus.includes("Crédito")) colorClase = 'status-credito';
@@ -7862,13 +8116,24 @@ REGLAS CRÍTICAS:
 
                     let ncBadge = '';
                     if (estatus === 'Anulada') {
-                        ncBadge = fac.notaCredito ? `<br><span style="font-size:10px; font-weight:bold; color:#d9534f; background:#f8d7da; padding:2px 4px; border-radius:3px;">N/C: ${fac.notaCredito}</span>` : `<br><span style="font-size:10px; font-weight:bold; color:#d9534f; background:#f8d7da; padding:2px 4px; border-radius:3px;">Anulada</span>`;
+                        ncBadge = fac.notaCredito ? `<br><span style="font-size:10px; font-weight:bold; color:#d9534f; background:#f8d7da; padding:2px 4px; border-radius:3px;">N/C: ${SecuritySanitizer.escapeHtml(fac.notaCredito)}</span>` : `<br><span style="font-size:10px; font-weight:bold; color:#d9534f; background:#f8d7da; padding:2px 4px; border-radius:3px;">Anulada</span>`;
+                    }
+
+                    let tipoBadge = '';
+                    if (estatus !== 'Anulada') {
+                        if (esNoFiscal) {
+                            const textoBadgeNE = esNESinIvaExplicita ? '📦 N/E (Sin IVA)' : '📦 N/E Histórica';
+                            tipoBadge = `<br><span style="display:inline-block; margin-top:3px; font-size:10px; font-weight:700; color:#0c5460; background:#d1ecf1; border:1px solid #bee5eb; padding:1px 6px; border-radius:4px;">${textoBadgeNE}</span>`;
+                        } else {
+                            const ctrlStr = fac.nroControl ? ` · Ctrl ${SecuritySanitizer.escapeHtml(fac.nroControl)}` : '';
+                            tipoBadge = `<br><span style="display:inline-block; margin-top:3px; font-size:10px; font-weight:700; color:#155724; background:#d4edda; border:1px solid #c3e6cb; padding:1px 6px; border-radius:4px;">🧾 Factura Fiscal${ctrlStr}</span>`;
+                        }
                     }
 
                     tr.innerHTML = `
-                        <td><strong>#${fac.nro}</strong>${ncBadge}</td>
-                        <td>${fac.fecha}</td>
-                        <td><strong>${fac.cliente}</strong><br><span style="font-size:11px; color:#666;">RIF: ${fac.rif}</span></td>
+                        <td><strong>#${SecuritySanitizer.escapeHtml(String(fac.nro || ''))}</strong>${tipoBadge}${ncBadge}</td>
+                        <td>${SecuritySanitizer.escapeHtml(String(fac.fecha || ''))}</td>
+                        <td><strong>${SecuritySanitizer.escapeHtml(String(fac.cliente || ''))}</strong><br><span style="font-size:11px; color:#666;">RIF: ${SecuritySanitizer.escapeHtml(String(fac.rif || ''))}</span></td>
                         <td>
                             <select class="select-status ${colorClase}" onchange="actualizarEstatusDocumento('${docId}', 'facturas', this)">
                                 <option value="Pendiente" ${estatus === 'Pendiente' ? 'selected' : ''}>⏳ Pendiente</option>
@@ -7880,8 +8145,8 @@ REGLAS CRÍTICAS:
                                 <option value="Anulada" ${estatus === 'Anulada' ? 'selected' : ''}>❌ Anulada</option>
                             </select>
                         </td>
-                        <td><strong style="color: #155724;">${simbolo}${fac.total}</strong></td>
-                        <td style="display: flex; gap: 5px; justify-content: center; align-items: center; min-width: 230px;"></td>
+                        <td><strong style="color: ${esNoFiscal ? '#0c5460' : '#155724'};">${simbolo}${fac.total}</strong></td>
+                        <td style="display: flex; gap: 5px; justify-content: center; align-items: center; flex-wrap: wrap; min-width: 245px;"></td>
                     `;
 
                     const tdAcciones = tr.querySelector('td:last-child');
@@ -7890,15 +8155,22 @@ REGLAS CRÍTICAS:
                     btnEditar.type = 'button'; 
                     btnEditar.style = 'background:#6c757d; color:white; border:none; padding:6px 10px; border-radius:4px; cursor:pointer;';
                     btnEditar.innerHTML = '<i class="fas fa-edit"></i>'; 
-                    btnEditar.title = "Corregir Nro o Fecha";
+                    btnEditar.title = "Corregir Nro, Control o Fecha";
                     btnEditar.addEventListener('click', () => window.abrirModalEditarFactura(docId));
 
                     const btnRetencion = document.createElement('button');
-                    btnRetencion.type = 'button'; 
-                    btnRetencion.style = 'background:#17a2b8; color:white; border:none; padding:6px 10px; border-radius:4px; cursor:pointer;';
-                    btnRetencion.innerHTML = '<i class="fas fa-file-invoice-dollar"></i>'; 
-                    btnRetencion.title = "Ver Retenciones Automáticas (IA)";
-                    btnRetencion.addEventListener('click', () => window.abrirModalRetenciones(fac.nro));
+                    btnRetencion.type = 'button';
+                    if (esNoFiscal) {
+                        btnRetencion.style = 'background:#cfd8dc; color:#546e7a; border:none; padding:6px 10px; border-radius:4px; cursor:not-allowed; opacity:0.65;';
+                        btnRetencion.innerHTML = '<i class="fas fa-file-invoice-dollar"></i>';
+                        btnRetencion.title = "No aplica retención IVA en Nota de Entrega Sin IVA";
+                        btnRetencion.disabled = true;
+                    } else {
+                        btnRetencion.style = 'background:#17a2b8; color:white; border:none; padding:6px 10px; border-radius:4px; cursor:pointer;';
+                        btnRetencion.innerHTML = '<i class="fas fa-file-invoice-dollar"></i>'; 
+                        btnRetencion.title = "Ver Retenciones Automáticas (IA)";
+                        btnRetencion.addEventListener('click', () => window.abrirModalRetenciones(fac.nro));
+                    }
 
                     const btnNotas = document.createElement('button');
                     btnNotas.type = 'button'; btnNotas.className = 'btn-note';
@@ -7924,19 +8196,30 @@ REGLAS CRÍTICAS:
                     btnImprimirTicket.title = "Imprimir Ticket Térmico 58mm";
                     btnImprimirTicket.addEventListener('click', () => window.abrirVentanaFacturaExistente(fac, 'ticket58'));
 
+                    let btnConvertirFiscal = null;
+                    if (esNoFiscal && estatus !== 'Anulada') {
+                        btnConvertirFiscal = document.createElement('button');
+                        btnConvertirFiscal.type = 'button';
+                        btnConvertirFiscal.style = 'background:#0f766e; color:white; border:none; padding:5px 8px; border-radius:4px; cursor:pointer; font-size:11px; font-weight:700; display:inline-flex; align-items:center; gap:4px;';
+                        btnConvertirFiscal.innerHTML = '🧾 +16%';
+                        btnConvertirFiscal.title = "Convertir Nota de Entrega (Sin IVA) a Factura Fiscal (+16% IVA)";
+                        btnConvertirFiscal.addEventListener('click', () => window.convertirNotaEntregaAFacturaFiscal(docId));
+                    }
+
                     const btnEliminar = document.createElement('button');
                     btnEliminar.type = 'button'; btnEliminar.style = 'background:#d9534f; color:white; border:none; padding:6px 10px; border-radius:4px; cursor:pointer;';
                     btnEliminar.innerHTML = '<i class="fas fa-trash"></i>';
                     btnEliminar.addEventListener('click', async () => {
-                        if(!confirm("¿Eliminar esta factura del historial?")) return;
+                        if(!confirm("¿Eliminar este documento del historial?")) return;
                         try { 
                             await deleteDoc(doc(db, "facturas", docId)); 
-                            if(window.registrarAuditoria) window.registrarAuditoria("ELIMINAR FACTURA", "Se eliminó la factura número: " + fac.nro);
+                            if(window.registrarAuditoria) window.registrarAuditoria("ELIMINAR FACTURA", "Se eliminó el documento número: " + fac.nro);
                             window.cargarHistorialFacturas(); window.cargarDashboard(); window.cargarFinanzas(); 
                         } catch (e) { alert("Error al eliminar."); }
                     });
 
                     tdAcciones.appendChild(btnEditar);
+                    if (btnConvertirFiscal) tdAcciones.appendChild(btnConvertirFiscal);
                     tdAcciones.appendChild(btnRetencion); 
                     tdAcciones.appendChild(btnNotas);
                     tdAcciones.appendChild(btnCajero); 
@@ -7947,7 +8230,13 @@ REGLAS CRÍTICAS:
                 });
                 
                 const nextNro = maxNro > 0 ? maxNro + 1 : 1000;
-                document.getElementById('fac-nro').value = String(nextNro).padStart(4, '0');
+                const nextNroStr = String(nextNro).padStart(4, '0');
+                const nroInput = document.getElementById('fac-nro');
+                if (nroInput) {
+                    nroInput.value = (window._modoEmisionFactura === 'nota_entrega_simple' && !nextNroStr.endsWith('N'))
+                        ? (nextNroStr + 'N')
+                        : nextNroStr;
+                }
                 window.actualizarPreviewFactura();
                 
                 if (typeof window.filtrarTipoFactura === 'function') window.filtrarTipoFactura();
@@ -10395,6 +10684,7 @@ REGLAS CRÍTICAS:
             const telStr = factura.telefono ? `<span style="margin-left: 8px;">| Tel: ${factura.telefono}</span>` : '';
             document.getElementById('cajero-cliente-detalles').innerHTML = `<div style="display: flex; align-items: center; flex-wrap: wrap;">${rifHtml}${dirStr}${telStr}</div>`;
 
+            const conIva = esDocumentoFiscalConIva(factura);
             const simbolo = factura.simbolo || '$';
             const pref = prefijoSimboloMoneda(simbolo);
             const totalNum = parseNumeroSeguroFactura(factura.total);
@@ -10407,17 +10697,19 @@ REGLAS CRÍTICAS:
             if (factura.items) {
                 factura.items.forEach(prod => {
                     const safeName = (prod.descripcion || '').replace(/'/g, "\\'");
-                    const precioConIvaNum = parseNumeroSeguroFactura(prod.precioUnitario) * 1.16;
-                    const precioConIva = precioConIvaNum.toFixed(2); 
+                    const precioUnit = parseNumeroSeguroFactura(prod.precioUnitario);
+                    const precioFinalNum = conIva ? (precioUnit * 1.16) : precioUnit;
+                    const precioFinal = precioFinalNum.toFixed(2); 
+                    const etiquetaPrecio = conIva ? 'c/u (IVA incl.)' : 'c/u (Sin IVA)';
                     lista.innerHTML += `
                         <div class="cajero-item-row">
                             <div class="cajero-item-details">
                                 <strong style="font-size: 13px; color: #333;">${prod.cantidad}x ${prod.descripcion}</strong><br>
-                                <span style="font-size: 12px; color: #666;">${pref}${formatearMontoLegible(precioConIvaNum)} c/u (IVA incl.)</span>
+                                <span style="font-size: 12px; color: #666;">${pref}${formatearMontoLegible(precioFinalNum)} ${etiquetaPrecio}</span>
                             </div>
                             <div class="cajero-item-actions">
                                 <button type="button" class="btn-copy" onclick="copiarAlPortapapeles('${safeName}', this)"><i class="fas fa-copy"></i> Nombre</button>
-                                <button type="button" class="btn-copy" onclick="copiarAlPortapapeles('${precioConIva}', this)"><i class="fas fa-copy"></i> Precio</button>
+                                <button type="button" class="btn-copy" onclick="copiarAlPortapapeles('${precioFinal}', this)"><i class="fas fa-copy"></i> Precio</button>
                             </div>
                         </div>`;
                 });
@@ -13632,20 +13924,22 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
         };
 
         // ==========================================
-        // 🚀 LÓGICA PARA EDITAR FACTURA
+        // 🚀 LÓGICA PARA EDITAR FACTURA Y CONVERSIÓN FISCAL
         // ==========================================
         window.abrirModalEditarFactura = function(docId) {
             const fac = window.facturasDBLocal[docId];
             if(!fac) return;
             document.getElementById('edit-fac-id').value = docId;
             document.getElementById('edit-fac-nro').value = fac.nro || '';
+            const inpCtrl = document.getElementById('edit-fac-nro-control');
+            if (inpCtrl) inpCtrl.value = fac.nroControl || '';
             document.getElementById('edit-fac-fecha').value = fac.fecha || '';
             
             const container = document.getElementById('edit-fac-items-container');
             container.innerHTML = '';
             
             if (fac.items && fac.items.length > 0) {
-                fac.items.forEach((item, index) => {
+                fac.items.forEach((item) => {
                     const cant = parseFloat(item.cantidad) || 1;
                     const preU = parseFloat(item.precioUnitario) || 0;
                     const preTotal = (cant * preU).toFixed(2);
@@ -13655,7 +13949,7 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
                     div.innerHTML = `
                         <div class="form-group" style="margin-bottom: 8px;">
                             <label style="font-size: 11px;">Descripción del Repuesto</label>
-                            <input type="text" class="edit-item-desc" value="${item.descripcion || ''}">
+                            <input type="text" class="edit-item-desc" value="${SecuritySanitizer.escapeHtml(item.descripcion || '')}">
                         </div>
                         <div style="display: flex; gap: 10px;">
                             <div class="form-group" style="margin-bottom: 0; flex: 1;">
@@ -13663,7 +13957,7 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
                                 <input type="number" step="0.01" class="edit-item-cant" value="${cant}">
                             </div>
                             <div class="form-group" style="margin-bottom: 0; flex: 1;">
-                                <label style="font-size: 11px;">Precio Total ($)</label>
+                                <label style="font-size: 11px;">Precio Total</label>
                                 <input type="number" step="0.01" class="edit-item-preciototal" value="${preTotal}">
                             </div>
                         </div>
@@ -13680,6 +13974,7 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
         window.guardarEdicionFactura = async function() {
             const docId = document.getElementById('edit-fac-id').value;
             const nuevoNro = document.getElementById('edit-fac-nro').value.trim();
+            const nuevoCtrl = SecuritySanitizer.cleanText(document.getElementById('edit-fac-nro-control')?.value || '', 40);
             const nuevaFecha = document.getElementById('edit-fac-fecha').value.trim();
             
             if(!nuevoNro) { alert("El número de factura no puede estar vacío."); return; }
@@ -13690,7 +13985,6 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
             let updatedItems = [];
             let newSubtotal = 0;
             
-            // Reconstruir items si existen
             if (fac.items && fac.items.length > 0) {
                 const descInputs = document.querySelectorAll('.edit-item-desc');
                 const cantInputs = document.querySelectorAll('.edit-item-cant');
@@ -13722,32 +14016,34 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
                 newSubtotal = parseFloat(fac.subtotal) || 0;
             }
 
-            // Recalcular Total e IVA (respetando los descuentos existentes)
             let descuento = parseFloat(fac.descuento) || 0;
-            let baseImp = newSubtotal - descuento;
+            let baseImp = Math.max(0, newSubtotal - descuento);
+            const esSinIvaDoc = fac.aplicaIva === false || fac.esFiscal === false || fac.tipoDocumento === 'nota_entrega_simple';
             let currentIva = parseFloat(fac.iva) || 0;
             let iva = 0;
-            if (currentIva > 0 && parseFloat(fac.subtotal) > 0) {
-                // Hay IVA, calculamos el % original
-                let ivaPorcentaje = currentIva / (parseFloat(fac.subtotal) - descuento);
-                iva = baseImp * ivaPorcentaje;
+            if (!esSinIvaDoc && (currentIva > 0 || fac.aplicaIva === true)) {
+                const denom = (parseFloat(fac.subtotal) - descuento);
+                let ivaPorcentaje = (currentIva > 0 && denom > 0) ? (currentIva / denom) : 0.16;
+                iva = Math.round(baseImp * ivaPorcentaje * 100) / 100;
             }
-            let newTotal = baseImp + iva;
+            let newTotal = Math.round((baseImp + iva) * 100) / 100;
 
             try {
                 let updateData = {
                     nro: nuevoNro,
+                    nroControl: nuevoCtrl,
                     fecha: nuevaFecha,
                     items: updatedItems,
-                    subtotal: newSubtotal.toFixed(2),
-                    total: newTotal.toFixed(2)
+                    subtotal: Number(newSubtotal.toFixed(2)),
+                    total: Number(newTotal.toFixed(2)),
+                    iva: esSinIvaDoc ? 0 : Number(iva.toFixed(2))
                 };
-                if(currentIva > 0) { updateData.iva = iva.toFixed(2); }
 
                 await updateDoc(doc(db, "facturas", docId), updateData);
+                Object.assign(fac, updateData);
                 
                 if (window.registrarAuditoria) {
-                    window.registrarAuditoria("EDITAR DETALLE DE FACTURA", "Se modificó el producto/precio de la factura #" + nuevoNro);
+                    window.registrarAuditoria("EDITAR DETALLE DE FACTURA", "Se modificó el documento #" + nuevoNro);
                 }
 
                 document.getElementById('modal-editar-factura').style.display = 'none';
@@ -13756,6 +14052,187 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
             } catch (error) {
                 console.error("Error editando factura:", error);
                 alert("Hubo un error al guardar los cambios.");
+            }
+        };
+
+        window.convertirNotaEntregaAFacturaFiscal = async function(docId) {
+            const fac = window.facturasDBLocal ? window.facturasDBLocal[docId] : null;
+            if (!fac) { alert("Documento no encontrado."); return; }
+            if (fac.esFiscal === true && fac.aplicaIva === true && !String(fac.nro || '').toUpperCase().endsWith('N')) {
+                alert(`El documento #${fac.nro} ya está registrado como Factura Fiscal (+16% IVA).`);
+                return;
+            }
+
+            let maxNro = 0;
+            Object.values(window.facturasDBLocal || {}).forEach(f => {
+                const n = parseInt(String(f?.nro || '').replace(/\D/g, ''), 10) || 0;
+                if (n > maxNro) maxNro = n;
+            });
+            const nroSinN = String(fac.nro || '').trim().replace(/N$/i, '');
+            const sugerido = (nroSinN && /^\d+$/.test(nroSinN))
+                ? nroSinN.padStart(4, '0')
+                : String(maxNro > 0 ? maxNro + 1 : 1000).padStart(4, '0');
+
+            const hoy = new Date();
+            const hoyISO = `${hoy.getFullYear()}-${String(hoy.getMonth() + 1).padStart(2, '0')}-${String(hoy.getDate()).padStart(2, '0')}`;
+            const subtotalNum = parseNumeroSeguroFactura(fac.subtotal);
+            const descNum = Math.max(0, parseNumeroSeguroFactura(fac.descuento));
+            const baseActual = Math.max(0, Math.round((subtotalNum - descNum) * 100) / 100) || parseNumeroSeguroFactura(fac.total);
+            const totalConIvaCalc = Math.round((baseActual * 1.16) * 100) / 100;
+            const ivaCalc = Math.round((totalConIvaCalc - baseActual) * 100) / 100;
+            const pref = prefijoSimboloMoneda(fac.simbolo || '$');
+
+            let valores = null;
+            if (typeof Swal !== 'undefined') {
+                const res = await Swal.fire({
+                    title: `🧾 Convertir N/E #${SecuritySanitizer.escapeHtml(fac.nro)} a Factura Fiscal`,
+                    width: '540px',
+                    html: `
+                        <div style="text-align:left; font-size:13px; line-height:1.45;">
+                            <div style="background:#f0fdf4; border:1px solid #bbf7d0; border-radius:8px; padding:10px 12px; margin-bottom:12px;">
+                                <div style="font-weight:800; color:#166534;">${SecuritySanitizer.escapeHtml(fac.cliente || 'Cliente')} (${SecuritySanitizer.escapeHtml(fac.rif || 'Sin RIF')})</div>
+                                <div style="font-size:12px; color:#334155; margin-top:4px;">
+                                    Base actual: <strong>${pref}${formatearMontoLegible(baseActual)}</strong> → +16% IVA (<strong>${pref}${formatearMontoLegible(ivaCalc)}</strong>) = Nuevo Total: <strong style="color:#166534;">${pref}${formatearMontoLegible(totalConIvaCalc)}</strong>
+                                </div>
+                            </div>
+                            <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:10px;">
+                                <div>
+                                    <label style="font-size:11.5px; font-weight:700; display:block; margin-bottom:4px;">N° Factura Fiscal *</label>
+                                    <input id="conv-fac-nro" type="text" value="${SecuritySanitizer.escapeHtml(sugerido)}" style="width:100%; padding:8px; border:1.5px solid #385723; border-radius:6px; font-weight:bold;">
+                                </div>
+                                <div>
+                                    <label style="font-size:11.5px; font-weight:700; display:block; margin-bottom:4px;">N° Control Fiscal</label>
+                                    <input id="conv-fac-ctrl" type="text" value="${SecuritySanitizer.escapeHtml(fac.nroControl || '')}" placeholder="Ej: 00-0001234" style="width:100%; padding:8px; border:1px solid #cbd5e1; border-radius:6px;">
+                                </div>
+                            </div>
+                            <div style="margin-bottom:10px;">
+                                <label style="font-size:11.5px; font-weight:700; display:block; margin-bottom:4px;">Fecha de Facturación Fiscal (Mes al que entra en Libro de Ventas)</label>
+                                <input id="conv-fac-fecha" type="date" value="${hoyISO}" style="width:100%; padding:8px; border:1px solid #cbd5e1; border-radius:6px;">
+                            </div>
+                            <label style="display:flex; align-items:flex-start; gap:8px; background:#f8fafc; padding:8px 10px; border-radius:6px; border:1px solid #e2e8f0; cursor:pointer; font-size:12px;">
+                                <input id="conv-fac-recalc-iva" type="checkbox" checked style="margin-top:3px; accent-color:#385723;">
+                                <span><strong>Sumar +16% IVA sobre la base actual</strong> (desmarcar solo si el monto cobrado ya incluía el 16% IVA).</span>
+                            </label>
+                        </div>
+                    `,
+                    showCancelButton: true,
+                    confirmButtonText: '✅ Convertir y Enviar al Libro de Ventas',
+                    cancelButtonText: 'Cancelar',
+                    confirmButtonColor: '#166534',
+                    preConfirm: () => {
+                        const nro = SecuritySanitizer.cleanText(document.getElementById('conv-fac-nro')?.value || '', 30);
+                        const ctrl = SecuritySanitizer.cleanText(document.getElementById('conv-fac-ctrl')?.value || '', 40);
+                        const fechaIso = document.getElementById('conv-fac-fecha')?.value || hoyISO;
+                        const sumarIva = !!document.getElementById('conv-fac-recalc-iva')?.checked;
+                        if (!nro) {
+                            Swal.showValidationMessage('Ingresa el N° de Factura Fiscal');
+                            return false;
+                        }
+                        if (/N$/i.test(nro)) {
+                            Swal.showValidationMessage('El N° de Factura Fiscal no debe terminar en N');
+                            return false;
+                        }
+                        return { nro, ctrl, fechaIso, sumarIva };
+                    }
+                });
+                if (!res.isConfirmed || !res.value) return;
+                valores = res.value;
+            } else {
+                const nroPrompt = prompt(`Ingresa el N° de Factura Fiscal (+16% IVA) para convertir N/E #${fac.nro}:`, sugerido);
+                if (!nroPrompt) return;
+                valores = {
+                    nro: SecuritySanitizer.cleanText(nroPrompt, 30).replace(/N$/i, ''),
+                    ctrl: '',
+                    fechaIso: hoyISO,
+                    sumarIva: true
+                };
+            }
+
+            const [yy, mm, dd] = String(valores.fechaIso || hoyISO).split('-');
+            const fechaDMY = (yy && mm && dd) ? `${dd}/${mm}/${yy}` : new Date().toLocaleDateString('es-VE');
+
+            let nuevoSubtotal = subtotalNum || baseActual;
+            let nuevoDesc = descNum;
+            let nuevaBase = baseActual;
+            let nuevoIva = ivaCalc;
+            let nuevoTotal = totalConIvaCalc;
+
+            if (!valores.sumarIva) {
+                const totalFijo = parseNumeroSeguroFactura(fac.total) || baseActual;
+                nuevaBase = Math.round((totalFijo / 1.16) * 100) / 100;
+                nuevoIva = Math.round((totalFijo - nuevaBase) * 100) / 100;
+                nuevoTotal = Math.round(totalFijo * 100) / 100;
+                nuevoSubtotal = Math.round((nuevaBase + nuevoDesc) * 100) / 100;
+            }
+
+            const tasaDoc = parseFloat(fac.tasa) || (window._tasaBCVCache > 1 ? window._tasaBCVCache : 1);
+            const esVES = String(fac.moneda || 'USD').toUpperCase() === 'VES';
+            const factorBs = esVES ? 1 : tasaDoc;
+
+            const upd = {
+                nro: valores.nro,
+                nroControl: valores.ctrl,
+                fecha: fechaDMY,
+                fechaEmision: valores.fechaIso,
+                fechaFacturacion: fechaDMY,
+                notaEntregaOrigenNro: fac.notaEntregaOrigenNro || fac.nro || '',
+                esFiscal: true,
+                aplicaIva: true,
+                tipoDocumento: 'factura_fiscal',
+                alicuotaIva: 16,
+                subtotal: nuevoSubtotal,
+                descuento: nuevoDesc,
+                iva: nuevoIva,
+                total: nuevoTotal,
+                baseImponibleBs: Math.round((nuevaBase * factorBs) * 100) / 100,
+                debitoFiscalBs: Math.round((nuevoIva * factorBs) * 100) / 100,
+                totalConIvaBs: Math.round((nuevoTotal * factorBs) * 100) / 100,
+                tasaBcvFiscal: esVES ? (parseFloat(fac.tasaBcvFiscal) || window._tasaBCVCache || 1) : tasaDoc
+            };
+
+            try {
+                await updateDoc(doc(db, 'facturas', docId), upd);
+                Object.assign(fac, upd);
+
+                if (fac.pedidoId) {
+                    const pedUpd = {
+                        facturado: true,
+                        notaEntregaNro: valores.nro,
+                        fechaFacturacion: fechaDMY,
+                        esFiscal: true,
+                        aplicaIva: true,
+                        tipoDocumento: 'factura_fiscal',
+                        tipoEmision: 'fiscal'
+                    };
+                    await updateDoc(doc(db, 'pedidos', fac.pedidoId), pedUpd).catch(() => {});
+                    sincronizarCachePedidoFacturacion(fac.pedidoId, pedUpd);
+                }
+
+                if (window.registrarAuditoria) {
+                    window.registrarAuditoria('CONVERTIR N/E A FACTURA FISCAL', `N/E #${upd.notaEntregaOrigenNro} convertida a Factura Fiscal #${valores.nro} (+16% IVA)`);
+                }
+
+                window.cargarHistorialFacturas();
+                if (typeof window.cargarPedidos === 'function') window.cargarPedidos();
+                if (typeof window.cargarDashboard === 'function') window.cargarDashboard();
+                if (typeof window.cargarFinanzas === 'function') window.cargarFinanzas();
+                if (typeof window.cargarModuloContabilidad === 'function' && window._contabState) {
+                    window.cargarModuloContabilidad(true);
+                }
+
+                if (typeof Swal !== 'undefined') {
+                    Swal.fire({
+                        icon: 'success',
+                        title: `Factura Fiscal #${valores.nro} generada`,
+                        text: `Se recalculó el 16% IVA y entró al Libro de Ventas del ${fechaDMY}.`,
+                        confirmButtonColor: '#166534'
+                    });
+                } else {
+                    alert(`✅ N/E convertida a Factura Fiscal #${valores.nro} (+16% IVA).`);
+                }
+            } catch (err) {
+                console.error('Error convirtiendo N/E a Factura Fiscal:', err);
+                alert('Error al convertir a Factura Fiscal: ' + err.message);
             }
         };
 
@@ -13874,6 +14351,11 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
             document.getElementById('edit-pedido-tracking').value = valAgencia;
             document.getElementById('edit-pedido-tracking-mot').value = valMot;
             document.getElementById('edit-pedido-estado').value = ped.estado || 'Pendiente';
+            const selTipoEmEdit = document.getElementById('edit-pedido-tipo-emision');
+            if (selTipoEmEdit) {
+                const esSimplePed = !!(ped.tipoEmision === 'nota_entrega_simple' || ped.aplicaIva === false || ped.esFiscal === false || ped.tipoDocumento === 'nota_entrega_simple');
+                selTipoEmEdit.value = esSimplePed ? 'nota_entrega_simple' : 'fiscal';
+            }
             
             document.getElementById('edit-pedido-motorizado').value = ped.motorizado || '';
             const motObjEditOpen = window.obtenerMotorizadoPorNombre && ped.motorizado ? window.obtenerMotorizadoPorNombre(ped.motorizado) : null;
@@ -14018,6 +14500,8 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
             };
             const tieneTrackingEdit2 = esEjecutivoEdit || (window.tieneTrackingPublicoActivo ? window.tieneTrackingPublicoActivo(candidatoEdit2) : false);
             const infoCorrEdit = tieneTrackingEdit2 && window.asegurarCorrelativoPedido ? window.asegurarCorrelativoPedido(docId, pedOriginal) : null;
+            const tipoEmisionEdit = (document.getElementById('edit-pedido-tipo-emision')?.value === 'nota_entrega_simple') ? 'nota_entrega_simple' : 'fiscal';
+            const esFiscalPedEdit = tipoEmisionEdit === 'fiscal';
             const datosActualizados = {
                 numeroPedido: pedOriginal.numeroPedido || (infoCorrEdit ? infoCorrEdit.numCorrelativo : 1),
                 ...(infoCorrEdit ? { guiaInternaFBP: infoCorrEdit.codigoFBP, codigoGuiaPublica: infoCorrEdit.codigoFBP } : {}),
@@ -14027,6 +14511,10 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
                 tracking: trackingVal,
                 trackingMotorizado: trackingMotVal,
                 estado: document.getElementById('edit-pedido-estado').value,
+                tipoEmision: tipoEmisionEdit,
+                esFiscal: esFiscalPedEdit,
+                aplicaIva: esFiscalPedEdit,
+                tipoDocumento: esFiscalPedEdit ? 'factura_fiscal' : 'nota_entrega_simple',
                 motorizado: motorizadoVal,
                 motorizadoId: motObjEdit ? motObjEdit.id : (pedOriginal.motorizadoId || ''),
                 zonaTarifaId: zonaIdEdit,
@@ -14745,12 +15233,18 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
             }
 
             let bloqueParadas = '';
-            if (Array.isArray(paradas) && paradas.length >= 2) {
+            const tieneEstructuradasWA = Array.isArray(paradas) && paradas.some(p => Boolean(p && (p.linkMaps || p.descripcion || p.telefono || p.pagoDetalle)));
+            if (Array.isArray(paradas) && (paradas.length >= 2 || tieneEstructuradasWA)) {
                 bloqueParadas = `*Paradas de la Ruta (${paradas.length}):*\n` + paradas.map((p, idx) => {
-                    const dirP = p.rawNota || p.nota || '';
+                    const dirP = p.descripcion || p.rawNota || p.nota || p.ubicacion || '';
+                    const ubicP = (p.ubicacion && p.ubicacion !== dirP) ? ` (${p.ubicacion})` : '';
                     const tipoP = String(p.rawTipo || p.tipo || 'Parada').toUpperCase();
-                    const linkP = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(dirP + ', Venezuela')}`;
-                    return `${idx + 1}. [${tipoP}] ${dirP}\n   📍 ${linkP}`;
+                    const linkP = /^https?:\/\//i.test(String(p.linkMaps || ''))
+                        ? p.linkMaps
+                        : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent((p.ubicacion || dirP || 'Caracas') + ', Venezuela')}`;
+                    const telP = String(p.telefono || p.rawTlf || p.tlf || '').trim();
+                    const pagoP = String(p.pagoDetalle || '').trim();
+                    return `${idx + 1}. [${tipoP}] ${dirP}${ubicP}\n   📍 ${linkP}${pagoP ? `\n   💵 ${pagoP}` : ''}${telP ? `\n   📞 ${telP}` : ''}`;
                 }).join('\n') + '\n';
             }
 
@@ -15124,7 +15618,14 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
                             ? ped.rutaPuntos.map((rp, idxRp) => ({
                                 orden: rp.orden || (idxRp + 1),
                                 rawTipo: rp.tipo || rp.rawTipo || 'Entrega',
-                                rawNota: rp.nota || rp.rawNota || '',
+                                descripcion: rp.descripcion || '',
+                                ubicacion: rp.ubicacion || '',
+                                linkMaps: rp.linkMaps || '',
+                                telefono: rp.telefono || rp.rawTlf || rp.tlf || '',
+                                pagoEstado: rp.pagoEstado || '',
+                                pagoDetalle: rp.pagoDetalle || '',
+                                rawTlf: rp.telefono || rp.rawTlf || rp.tlf || '',
+                                rawNota: rp.descripcion || rp.nota || rp.rawNota || '',
                                 rawPago: rp.pago || rp.rawPago || 'Pedido',
                                 lat: rp.lat || 0,
                                 lng: rp.lng || 0,
@@ -15259,7 +15760,13 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
                                 comprobanteHtml = ` <button type="button" onclick="window.abrirModalPagoEnVivo('${ruta.rutaId}', ${i})" style="background:#10b981; color:white; border:none; padding:1px 6px; border-radius:3px; font-size:9px; cursor:pointer; margin-left:4px; font-weight:bold;" title="Subir comprobante y marcar Pagado"><i class="fas fa-upload"></i> Pagar en vivo</button>`;
                             }
 
-                            return `<div style="font-size:11px; margin-bottom:3px; ${style}"><b>${i+1}.</b> ${icon} ${SecuritySanitizer.escapeHtml(p.rawTipo||'Punto')}: ${SecuritySanitizer.escapeHtml(p.rawNota || p.nota)} (${SecuritySanitizer.escapeHtml(p.rawPago || p.pago || 'N/A')})${comprobanteHtml}${delegadoStr}</div>`;
+                            const descTabla = p.descripcion || p.rawNota || p.nota || '';
+                            const pagoTabla = p.pagoDetalle || p.rawPago || p.pago || 'N/A';
+                            const telTabla = String(p.telefono || p.rawTlf || p.tlf || '').trim();
+                            const telHtmlTabla = telTabla ? ` • <a href="tel:${SecuritySanitizer.escapeHtml(telTabla.replace(/[^+\d]/g, ''))}" style="color:#166534; font-weight:700; text-decoration:none;">📞 ${SecuritySanitizer.escapeHtml(telTabla)}</a>` : '';
+                            const mapsHtmlTabla = /^https?:\/\//i.test(String(p.linkMaps || '')) ? ` • <a href="${SecuritySanitizer.escapeHtml(p.linkMaps)}" target="_blank" rel="noopener noreferrer" style="color:#0e7490; font-weight:700; text-decoration:underline;">🗺️ Maps</a>` : '';
+
+                            return `<div style="font-size:11px; margin-bottom:3px; ${style}"><b>${i+1}.</b> ${icon} ${SecuritySanitizer.escapeHtml(p.rawTipo||'Punto')}: <strong>${SecuritySanitizer.escapeHtml(descTabla)}</strong> (${SecuritySanitizer.escapeHtml(pagoTabla)})${mapsHtmlTabla}${telHtmlTabla}${comprobanteHtml}${delegadoStr}</div>`;
                         }).join('');
 
                         const alertasHtml = `
@@ -15630,43 +16137,43 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
         };
 
         window.filtrarTipoFactura = function() {
-    const filtro = document.getElementById('filtro-tipo-factura').value;
+    const filtroEl = document.getElementById('filtro-tipo-factura');
+    if (!filtroEl) return;
+    const filtro = filtroEl.value;
     const filas = document.querySelectorAll('#facturas-table-body tr');
     
     filas.forEach(fila => {
-        // Evitar filtrar la fila vacía o de carga
         if (fila.cells.length < 2) return; 
         
         const tdNro = fila.querySelector('td:first-child');
         if (!tdNro) return;
         
-        // REGLA CLAVE: Leer solo el texto de la PRIMERA columna para evitar leer el <select>
         const textoCeldaNro = tdNro.textContent.toUpperCase();
-        
-        // Aislar SOLO el número de control (Ej: #00000625N o #00000615)
         const coincidencia = textoCeldaNro.match(/#[0-9]+[A-Z]?/);
         const numeroPrincipal = coincidencia ? coincidencia[0] : "";
         
-        // Lógica estricta aplicada solo a la primera columna
-        const esNotaEntrega = numeroPrincipal.endsWith('N');
+        const dataEsFiscal = fila.getAttribute('data-es-fiscal');
+        const dataAplicaIva = fila.getAttribute('data-aplica-iva');
+        const dataTipoDoc = fila.getAttribute('data-tipo-doc') || '';
+
         const esAnuladaONC = textoCeldaNro.includes('N/C') || textoCeldaNro.includes('ANULADA');
+        const esNESinIva = dataAplicaIva === 'false' || dataTipoDoc === 'nota_entrega_simple' || dataEsFiscal === 'false';
+        const esNotaEntrega = esNESinIva || (dataEsFiscal !== 'true' && numeroPrincipal.endsWith('N'));
         
         let mostrar = false;
         
         if (filtro === 'todas') {
             mostrar = true;
         } else if (filtro === 'fiscales') {
-            // Es fiscal activa si NO es nota de entrega y NO está anulada ni tiene N/C
             mostrar = !esNotaEntrega && !esAnuladaONC;
+        } else if (filtro === 'ne_sin_iva') {
+            mostrar = esNESinIva && !esAnuladaONC;
         } else if (filtro === 'nofiscales') {
-            // Solo notas de entrega puras
             mostrar = esNotaEntrega && !esAnuladaONC;
         } else if (filtro === 'anuladas') {
-            // Solo anuladas o con Nota de Crédito
             mostrar = esAnuladaONC;
         }
         
-        // Usar un string vacío en lugar de 'table-row' previene que se rompan las clases de Tailwind (Responsive)
         fila.style.display = mostrar ? '' : 'none';
     });
 };
@@ -22752,6 +23259,11 @@ ${historialStr}`;
             const ped = window._iaFacState.pedidoSeleccionado;
             window._pedidoOrigenFacturacionId = ped ? ped.id : null;
 
+            const pedEsSinIva = !!(ped && (ped.tipoEmision === 'nota_entrega_simple' || ped.aplicaIva === false || ped.esFiscal === false || ped.tipoDocumento === 'nota_entrega_simple'));
+            if (typeof window.cambiarModoEmisionFactura === 'function') {
+                window.cambiarModoEmisionFactura(pedEsSinIva ? 'nota_entrega_simple' : 'fiscal', { skipRecalc: true });
+            }
+
             const monedaDestino = document.getElementById('ia-fac-moneda-destino')?.value === 'USD' ? 'USD' : 'VES';
             const tasaModal = parseNumeroAsistenteFac(document.getElementById('ia-fac-tasa')?.value);
             const tasaAplicada = res.finanzas?.tasa_aplicada > 1
@@ -22820,7 +23332,7 @@ ${historialStr}`;
                     position: 'top-end',
                     icon: 'success',
                     title: `${cargados} ítem(s) cargados en ${monedaDestino}${ped ? ' · Pedido vinculado' : ''}`,
-                    text: monedaDestino === 'VES' ? 'Listo para imprimir o Copiar Montos en Bs (Caja)' : '',
+                    text: pedEsSinIva ? 'Modo: Solo Nota de Entrega (Sin IVA)' : (monedaDestino === 'VES' ? 'Listo para imprimir o Copiar Montos en Bs (Caja)' : ''),
                     showConfirmButton: false,
                     timer: 3200
                 });
@@ -24083,6 +24595,9 @@ window.renderizarDespachosEnRutaCards = function(rutas) {
 
         const puntosOrdenados = [...(r.puntos || [])].sort((a, b) => (a.orden || 0) - (b.orden || 0));
         const esMultiParada = !esEjecutivoCard && puntosOrdenados.length >= 2;
+        const tieneParadasEstructuradas = !esEjecutivoCard && puntosOrdenados.some(p => Boolean(
+            p && (p.descripcion || p.linkMaps || p.telefono || (p.pagoEstado && p.pagoEstado !== 'no_especificado') || p.pagoDetalle || p.ubicacion)
+        ));
         const completadas = puntosOrdenados.filter(p => p.estado === 'Completada' || p.completada === true).length;
         const totalParadas = puntosOrdenados.length;
         const porcentaje = totalParadas > 0 ? Math.round((completadas / totalParadas) * 100) : 0;
@@ -24090,6 +24605,8 @@ window.renderizarDespachosEnRutaCards = function(rutas) {
         const tarifaStyle = infoTar.moneda === 'EUR'
             ? 'background:#e0e7ff; color:#3730a3; border:1px solid #a5b4fc;'
             : 'background:#dcfce7; color:#166534; border:1px solid #86efac;';
+
+        const esc = (v) => SecuritySanitizer.escapeHtml(String(v ?? ''));
 
         let cuerpoParadasHtml = '';
         if (esEjecutivoCard) {
@@ -24105,51 +24622,84 @@ window.renderizarDespachosEnRutaCards = function(rutas) {
                     ${window.renderizarBotonesEtapasEjecutivo(r.pedidoId || '', r.rutaId, etapaEjActual, false)}
                 </div>
             `;
-        } else if (esMultiParada) {
-            const listaCheckboxes = puntosOrdenados.map((p, idx) => {
+        } else if (esMultiParada || tieneParadasEstructuradas) {
+            const listaParadasHtml = puntosOrdenados.map((p, idx) => {
                 const isDone = p.estado === 'Completada' || p.completada === true;
                 const tipoLow = String(p.rawTipo || p.tipo || '').toLowerCase();
-                const esEntrega = tipoLow.includes('entrega') || (!tipoLow.includes('retiro') && idx === totalParadas - 1);
+                const esEntrega = tipoLow.includes('entrega') || (esMultiParada && !tipoLow.includes('retiro') && idx === totalParadas - 1);
                 const tipoLabel = esEntrega ? 'Entrega Final' : 'Retiro';
                 const tipoPillStyle = esEntrega
                     ? 'background:#dcfce7; color:#166534; border:1px solid #86efac;'
                     : 'background:#e0f2fe; color:#0369a1; border:1px solid #bae6fd;';
-                const dirPrivada = p.direccionPrivada || p.rawNota || p.nota || `Parada ${idx + 1}`;
-                const horaDone = p.completadaHora ? ` ✓ ${SecuritySanitizer.escapeHtml(p.completadaHora)}` : '';
+                const horaDone = p.completadaHora ? ` ✓ ${esc(p.completadaHora)}` : '';
+
+                const descPrincipal = p.descripcion || p.rawNota || p.nota || p.direccionPrivada || `Parada ${idx + 1}`;
+                const ubicExtra = (p.ubicacion && p.ubicacion !== descPrincipal) ? p.ubicacion : '';
+
+                const pagoEst = p.pagoEstado || (
+                    p.rawPago === 'Pagado' ? 'pagado' : (p.rawPago === 'Por Pagar' ? 'pagar_en_sitio' : (p.rawPago === 'Cobrar Cliente' ? 'cobrar_cliente' : 'no_especificado'))
+                );
+                let pagoBadgeHtml = '';
+                if (pagoEst === 'pagado') {
+                    pagoBadgeHtml = `<span class="despacho-pago-badge is-pagado">✅ ${esc(p.pagoDetalle || 'Pago realizado')}</span>`;
+                } else if (pagoEst === 'pagar_en_sitio') {
+                    pagoBadgeHtml = `<span class="despacho-pago-badge is-alerta">💵 ${esc(p.pagoDetalle || 'Pagar en sitio')}</span>`;
+                } else if (pagoEst === 'cobrar_cliente') {
+                    pagoBadgeHtml = `<span class="despacho-pago-badge is-alerta">💰 ${esc(p.pagoDetalle || 'Cobrar al cliente')}</span>`;
+                } else {
+                    pagoBadgeHtml = `<span class="despacho-pago-badge is-neutro">⚪ Pago sin especificar</span>`;
+                }
+
+                const telRaw = String(p.telefono || p.rawTlf || p.tlf || '').trim();
+                const telDisplay = window.normalizarTelefonoVenezuela ? window.normalizarTelefonoVenezuela(telRaw) : telRaw;
+                const telHref = telDisplay.replace(/[^+\d]/g, '');
+
+                const tieneMaps = Boolean(p.linkMaps || p.ubicacion || (p.lat && p.lng && Number(p.lat) !== 0) || p.direccionPrivada || p.rawNota || p.nota);
+                const checkboxHtml = esMultiParada
+                    ? `<input type="checkbox" ${isDone ? 'checked' : ''} onchange="window.toggleParadaDespacho('${esc(r.rutaId)}', ${idx}, this.checked)" style="width:22px; height:22px; min-width:22px; min-height:22px; accent-color:#385723; cursor:pointer; margin-top:2px;">`
+                    : '';
 
                 return `
-                    <div style="display:flex; align-items:flex-start; gap:8px; padding:7px 8px; border-radius:8px; border:1px solid ${isDone ? '#bbf7d0' : '#e2e8f0'}; background:${isDone ? '#f0fdf4' : '#f8fafc'};">
-                        <input type="checkbox" ${isDone ? 'checked' : ''} onchange="window.toggleParadaDespacho('${SecuritySanitizer.escapeHtml(r.rutaId)}', ${idx}, this.checked)" style="width:22px; height:22px; min-width:22px; min-height:22px; accent-color:#385723; cursor:pointer; margin-top:2px;">
+                    <div class="despacho-parada-card ${isDone ? 'is-done' : ''}">
+                        ${checkboxHtml}
                         <div style="flex:1; min-width:0;">
-                            <div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap; margin-bottom:2px;">
-                                <span style="font-size:10px; font-weight:800; color:#475569;">#${idx + 1}</span>
+                            <div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap; margin-bottom:4px;">
+                                <span style="font-size:10.5px; font-weight:800; color:#475569;">#${idx + 1}</span>
                                 <span style="font-size:9.5px; font-weight:800; padding:1px 6px; border-radius:999px; ${tipoPillStyle}">${tipoLabel}</span>
+                                ${pagoBadgeHtml}
                                 ${isDone && horaDone ? `<span style="font-size:9.5px; font-weight:700; color:#15803d;">${horaDone}</span>` : ''}
                             </div>
-                            <div style="font-size:11.5px; color:${isDone ? '#64748b' : '#1e293b'}; text-decoration:${isDone ? 'line-through' : 'none'}; line-height:1.35; word-break:break-word;">
-                                ${SecuritySanitizer.escapeHtml(dirPrivada)}
+                            <div style="font-size:12.5px; font-weight:800; color:${isDone ? '#64748b' : '#0f172a'}; text-decoration:${isDone ? 'line-through' : 'none'}; line-height:1.35; word-break:break-word;">
+                                ${esc(descPrincipal)}
                             </div>
+                            ${ubicExtra ? `<div style="font-size:11px; color:#475569; margin-top:3px; word-break:break-word;">📍 ${esc(ubicExtra)}</div>` : ''}
+                            ${(tieneMaps || telHref) ? `
+                            <div class="despacho-parada-actions">
+                                ${tieneMaps ? `<button type="button" class="despacho-maps-btn" onclick="window.abrirMapsParada('${esc(r.rutaId)}', ${idx})" title="Abrir ubicación en Google Maps">🗺️ Maps</button>` : ''}
+                                ${telHref ? `<a href="tel:${esc(telHref)}" class="despacho-tel-btn" title="Llamar al contacto">📞 ${esc(telDisplay)}</a>` : ''}
+                            </div>` : ''}
                         </div>
-                        <button type="button" onclick="window.abrirMapsParada('${SecuritySanitizer.escapeHtml(r.rutaId)}', ${idx})" style="background:#ffffff; color:#0e7490; border:1px solid #bae6fd; padding:4px 7px; border-radius:6px; font-size:10.5px; font-weight:700; cursor:pointer; flex-shrink:0;" title="Abrir parada en Google Maps">
-                            🗺️ Maps
-                        </button>
                     </div>
                 `;
             }).join('');
 
+            const progresoHeaderHtml = esMultiParada ? `
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:5px;">
+                    <span style="background:#f0fdf4; color:#166534; border:1px solid #86efac; font-size:11px; font-weight:800; padding:2px 8px; border-radius:999px;">
+                        📍 ${completadas} / ${totalParadas} paradas (${porcentaje}%)
+                    </span>
+                    ${r.pedidoId ? `<span style="font-size:10px; color:#0f766e; font-weight:700;">🔗 Sincronizado con Rastreo</span>` : ''}
+                </div>
+                <div style="width:100%; height:6px; background:#e2e8f0; border-radius:999px; overflow:hidden; margin-bottom:8px;">
+                    <div style="width:${porcentaje}%; height:100%; background:#385723; transition:width 0.25s ease;"></div>
+                </div>
+            ` : (r.pedidoId ? `<div style="margin-bottom:5px;"><span style="font-size:10px; color:#0f766e; font-weight:700;">🔗 Avance sincronizado en rastreo público (privacidad protegida)</span></div>` : '');
+
             cuerpoParadasHtml = `
                 <div style="margin:8px 0;">
-                    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:5px;">
-                        <span style="background:#f0fdf4; color:#166534; border:1px solid #86efac; font-size:11px; font-weight:800; padding:2px 8px; border-radius:999px;">
-                            📍 ${completadas} / ${totalParadas} paradas (${porcentaje}%)
-                        </span>
-                        ${r.pedidoId ? `<span style="font-size:10px; color:#0f766e; font-weight:700;">🔗 Sincronizado con Rastreo</span>` : ''}
-                    </div>
-                    <div style="width:100%; height:6px; background:#e2e8f0; border-radius:999px; overflow:hidden; margin-bottom:8px;">
-                        <div style="width:${porcentaje}%; height:100%; background:#385723; transition:width 0.25s ease;"></div>
-                    </div>
-                    <div style="display:flex; flex-direction:column; gap:5px;">
-                        ${listaCheckboxes}
+                    ${progresoHeaderHtml}
+                    <div style="display:flex; flex-direction:column; gap:6px;">
+                        ${listaParadasHtml}
                     </div>
                 </div>
             `;
@@ -24196,7 +24746,12 @@ window.abrirMapsParada = function(rutaId, idx) {
     const ordenados = [...r.puntos].sort((a, b) => (a.orden || 0) - (b.orden || 0));
     const p = ordenados[idx];
     if (!p) return;
-    const dir = String(p.direccionPrivada || p.rawNota || p.nota || '').trim();
+    const directUrl = String(p.linkMaps || '').trim();
+    if (/^https?:\/\//i.test(directUrl)) {
+        window.abrirEnlaceExternoSeguro(directUrl, '🗺️ Abrir ubicación en Maps');
+        return;
+    }
+    const dir = String(p.direccionPrivada || p.ubicacion || p.rawNota || p.nota || '').trim();
     const matchUrl = dir.match(/https?:\/\/[^\s]+/i);
     if (matchUrl) {
         window.abrirEnlaceExternoSeguro(matchUrl[0], '🗺️ Abrir ubicación en Maps');
@@ -24405,8 +24960,14 @@ window.toggleParadaDespacho = async function(rutaId, idx, checked) {
             const rutaPuntosLim = r.puntos.map((p, i) => ({
                 orden: p.orden || (i + 1),
                 tipo: p.rawTipo || p.tipo || 'Retiro',
+                descripcion: p.descripcion || '',
+                ubicacion: p.ubicacion || '',
+                linkMaps: p.linkMaps || '',
+                telefono: p.telefono || p.rawTlf || p.tlf || '',
+                pagoEstado: p.pagoEstado || '',
+                pagoDetalle: p.pagoDetalle || '',
                 nota: p.direccionPrivada || p.rawNota || p.nota || '',
-                tlf: p.rawTlf || p.tlf || '',
+                tlf: p.telefono || p.rawTlf || p.tlf || '',
                 pago: p.rawPago || p.pago || 'Pagado',
                 lat: p.lat || 0,
                 lng: p.lng || 0,
@@ -24488,6 +25049,12 @@ window.culminarRutaMultiParada = async function(rutaId, opts = {}) {
                 rutaPuntos: r.puntos.map((p, i) => ({
                     orden: p.orden || (i + 1),
                     tipo: p.rawTipo || p.tipo || 'Retiro',
+                    descripcion: p.descripcion || '',
+                    ubicacion: p.ubicacion || '',
+                    linkMaps: p.linkMaps || '',
+                    telefono: p.telefono || p.rawTlf || p.tlf || '',
+                    pagoEstado: p.pagoEstado || '',
+                    pagoDetalle: p.pagoDetalle || '',
                     nota: p.direccionPrivada || p.rawNota || p.nota || '',
                     lat: p.lat || 0,
                     lng: p.lng || 0,
@@ -24536,8 +25103,155 @@ window.culminarRutaMultiParada = async function(rutaId, opts = {}) {
     }
 };
 
-// 📋 MODAL: IMPORTADOR DE RUTA MULTI-PARADA DESDE WHATSAPP
+// 📋 MODAL: IMPORTADOR DE RUTA DESDE WHATSAPP (1 O MÚLTIPLES PARADAS SEMÁNTICAS)
 window._paradasWABorrador = [];
+
+window.normalizarTelefonoVenezuela = function(raw) {
+    const dig = String(raw || '').replace(/\D/g, '');
+    if (!dig) return '';
+    let local = dig;
+    if (local.startsWith('58') && local.length >= 12) {
+        local = local.slice(2);
+    }
+    if (local.length === 10 && /^(412|414|424|416|426|2\d{2})/.test(local)) {
+        local = '0' + local;
+    }
+    if (local.length === 11 && /^0(412|414|424|416|426|2\d{2})/.test(local)) {
+        return `${local.slice(0, 4)}-${local.slice(4)}`;
+    }
+    return String(raw || '').trim();
+};
+
+window.extraerTelefonoVenezuela = function(texto) {
+    const src = String(texto || '');
+    const reTlf = /(?:^|[\s:(,])(?:tlf\.?|tel\.?|cel\.?|whatsapp)?[\s:]*(\+?58[\s.-]*)?(0?(?:412|414|424|416|426|2(?:12|[2-9]\d)))[\s.-]*(\d{3})[\s.-]*(\d{4})(?=$|[\s).,;/])/i;
+    const m = src.match(reTlf);
+    if (!m) return { telefono: '', textoSinTelefono: src };
+    const telNorm = window.normalizarTelefonoVenezuela(`${m[2]}${m[3]}${m[4]}`);
+    const sin = src.replace(reTlf, ' ').replace(/\s{2,}/g, ' ').trim();
+    return { telefono: telNorm, textoSinTelefono: sin };
+};
+
+window.extraerLinkMapsWA = function(texto) {
+    const src = String(texto || '');
+    const reMaps = /(https?:\/\/(?:maps\.app\.goo\.gl|goo\.gl\/maps|(?:www\.)?google\.com\/maps|maps\.google\.com)[^\s]*|\b(?:maps\.app\.goo\.gl|goo\.gl\/maps|(?:www\.)?google\.com\/maps|maps\.google\.com)\/[^\s]*)/i;
+    const m = src.match(reMaps);
+    if (!m) return { linkMaps: '', textoSinMaps: src };
+    let url = String(m[1] || '').replace(/[),.;]+$/, '').trim();
+    if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
+    const sin = src.replace(m[1], ' ').replace(/\s{2,}/g, ' ').trim();
+    return { linkMaps: url, textoSinMaps: sin };
+};
+
+window.detectarEstadoPagoWA = function(texto) {
+    const src = String(texto || '');
+    const patrones = [
+        {
+            estado: 'pagado',
+            re: /\b(pago\s+realizado|ya\s+(?:se\s+)?pag[oó]|ya\s+pago|pagad[oa]|cancelad[oa]\s+por\s+(?:pago\s*m[oó]vil|transferencia|zelle|binance)|se\s+pag[oó]\s+ya|listo\s+el\s+pago)(?=$|[\s).,;!?])/i
+        },
+        {
+            estado: 'cobrar_cliente',
+            re: /\b(cobrar(?:\s+al\s+cliente)?(?:\s*(?:en\s+)?(?:efectivo|bs\.?|bol[ií]vares|\$|usd|eur|€)?\s*\d+(?:[.,]\d+)?)?|cobro\s+al\s+cliente|contra\s*entrega)(?=$|[\s).,;!?])/i
+        },
+        {
+            estado: 'pagar_en_sitio',
+            re: /\b((?:hay\s+que\s+)?pagar(?:\s+(?:en\s+)?(?:sitio|tienda|local|almac[eé]n|repuest[oa]|punto|caja|all[aá]))?(?:\s*(?:bs\.?|\$|usd|eur|€)?\s*\d+(?:[.,]\d+)?)?|pago\s+en\s+(?:sitio|tienda|local|caja)|por\s+pagar)(?=$|[\s).,;!?])/i
+        }
+    ];
+    for (const pat of patrones) {
+        const m = src.match(pat.re);
+        if (m) {
+            const detalle = String(m[0] || '').trim();
+            const sin = src.replace(pat.re, ' ').replace(/\s{2,}/g, ' ').trim();
+            return { pagoEstado: pat.estado, pagoDetalle: detalle, textoSinPago: sin };
+        }
+    }
+    return { pagoEstado: 'no_especificado', pagoDetalle: '', textoSinPago: src };
+};
+
+window.etiquetaPagoPorEstadoWA = function(pagoEstado, pagoDetalle = '') {
+    const det = String(pagoDetalle || '').trim();
+    if (det) return det;
+    if (pagoEstado === 'pagado') return 'PAGO REALIZADO';
+    if (pagoEstado === 'pagar_en_sitio') return 'PAGAR EN SITIO';
+    if (pagoEstado === 'cobrar_cliente') return 'COBRAR AL CLIENTE';
+    return '';
+};
+
+window.normalizarObjetoParadaWA = function(p = {}, idx = 0) {
+    const tipoLow = String(p.tipo || p.rawTipo || '').toLowerCase();
+    const tipo = tipoLow === 'entrega' ? 'entrega' : 'retiro';
+
+    let linkMaps = String(p.linkMaps || p.mapsUrl || '').trim();
+    let ubicacion = SecuritySanitizer.cleanNote(String(p.ubicacion || '').trim(), 240);
+    let descripcion = SecuritySanitizer.cleanNote(String(p.descripcion || p.direccionPrivada || p.rawNota || p.nota || '').trim(), 320);
+
+    if (!linkMaps) {
+        const extU = window.extraerLinkMapsWA(`${ubicacion} ${descripcion}`);
+        if (extU.linkMaps) linkMaps = extU.linkMaps;
+    }
+    if (linkMaps) {
+        descripcion = descripcion.replace(linkMaps, '').replace(/\s{2,}/g, ' ').trim();
+        ubicacion = ubicacion.replace(linkMaps, '').replace(/\s{2,}/g, ' ').trim();
+    }
+
+    let telefono = window.normalizarTelefonoVenezuela(p.telefono || p.tlf || p.rawTlf || '');
+    if (!telefono) {
+        const extT = window.extraerTelefonoVenezuela(`${descripcion} ${ubicacion}`);
+        if (extT.telefono) {
+            telefono = extT.telefono;
+        }
+    }
+
+    let pagoEstado = String(p.pagoEstado || '').trim();
+    let pagoDetalle = SecuritySanitizer.cleanNote(String(p.pagoDetalle || '').trim(), 120);
+    const estadosValidos = new Set(['pagado', 'pagar_en_sitio', 'cobrar_cliente', 'no_especificado']);
+    if (!estadosValidos.has(pagoEstado)) {
+        const detP = window.detectarEstadoPagoWA(`${pagoDetalle} ${descripcion}`);
+        pagoEstado = detP.pagoEstado;
+        if (!pagoDetalle) pagoDetalle = detP.pagoDetalle;
+    }
+    if (!pagoDetalle && pagoEstado !== 'no_especificado') {
+        pagoDetalle = window.etiquetaPagoPorEstadoWA(pagoEstado, '');
+    }
+
+    const direccionPrivada = SecuritySanitizer.cleanNote([descripcion, ubicacion, linkMaps].filter(Boolean).join(' • '), 340);
+
+    return {
+        orden: idx + 1,
+        tipo,
+        descripcion,
+        ubicacion,
+        linkMaps,
+        telefono,
+        pagoEstado,
+        pagoDetalle,
+        direccionPrivada,
+        completada: Boolean(p.completada)
+    };
+};
+
+window.mostrarBadgeFuenteExtractorWA = function(fuente = 'local', detalleError = '') {
+    const badge = document.getElementById('pwa-extractor-source-badge');
+    if (!badge) return;
+    if (fuente === 'none') {
+        badge.style.display = 'none';
+        badge.innerHTML = '';
+        badge.className = '';
+        return;
+    }
+    if (fuente === 'gemini') {
+        badge.className = 'is-gemini';
+        badge.innerHTML = '🤖 Analizado con <strong>IA Gemini</strong>';
+        badge.title = 'Paradas agrupadas y estructuradas con IA Gemini';
+    } else {
+        badge.className = 'is-local';
+        badge.innerHTML = '⚡ Analizado con <strong>Parser Inteligente Local</strong>';
+        badge.title = detalleError ? `Respaldo local usado (${detalleError})` : 'Agrupación semántica local sin dividir líneas aisladas';
+    }
+    badge.style.display = 'inline-flex';
+};
 
 window.abrirModalPegarRutaWA = async function() {
     await window.cargarMotorizadosYTarifario();
@@ -24560,6 +25274,7 @@ window.abrirModalPegarRutaWA = async function() {
     if (document.getElementById('pwa-ruta-texto')) document.getElementById('pwa-ruta-texto').value = '';
     if (document.getElementById('pwa-ruta-preview-box')) document.getElementById('pwa-ruta-preview-box').style.display = 'none';
     if (document.getElementById('pwa-ruta-lista-edit')) document.getElementById('pwa-ruta-lista-edit').innerHTML = '';
+    window.mostrarBadgeFuenteExtractorWA('none');
     window.alCambiarMotorizadoModalPegarWA();
     document.getElementById('modal-pegar-ruta-wa').style.display = 'flex';
 };
@@ -24580,46 +25295,147 @@ window.alCambiarMotorizadoModalPegarWA = function() {
 };
 
 window.parsearParadasWALocal = function(textoRaw) {
-    const lineas = String(textoRaw || '')
-        .split(/\r?\n/)
-        .map(l => l.trim())
-        .filter(Boolean);
+    const texto = String(textoRaw || '').trim();
+    if (!texto) return [];
 
-    const ignorarRe = /^(hola|buen[oa]s|saludos|despacho|ruta|orden\s+de|por\s+favor|gracias|atentamente|\*?cliente|\*?repuestos|\*?instrucci[oó]n)/i;
-    const limpias = [];
-    lineas.forEach(l => {
-        if (/^https?:\/\//i.test(l) && limpias.length > 0) {
-            limpias[limpias.length - 1] += ' ' + l;
-            return;
-        }
-        if (ignorarRe.test(l.replace(/^[*_•\-\d.)\s]+/, ''))) return;
-        const clean = l.replace(/^(\d+[.):\-]\s*|parada\s*\d+\s*[:\-]?\s*|[•\-*👉📍🚚✅🔵🟢]+\s*)/i, '').trim();
-        if (clean.length >= 4) limpias.push(clean);
+    // Procesar por agrupación semántica (jamás dividir ciegamente por \n para crear paradas)
+    const lineasRaw = texto.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+    const ignorarRuidoRe = /^(hola|buen[oa]s(\s+d[ií]as|\s+tardes|\s+noches)?|saludos|gracias|muchas\s+gracias|ok|listo|por\s+favor|atentamente)[!.,:\s]*$/i;
+    const etiquetaVaciaRe = /^(ubicaci[oó]n|direcci[oó]n|dir\.?|tlf\.?|tel[ée]fono|cel\.?|contacto|whatsapp|pago|repuestos?|piezas?|retiro|entrega)\s*:?$/i;
+
+    const paradas = [];
+    let actual = null;
+
+    const crearParadaVacia = () => ({
+        orden: paradas.length + 1,
+        tipo: 'retiro',
+        descripcion: '',
+        ubicacion: '',
+        linkMaps: '',
+        telefono: '',
+        pagoEstado: 'no_especificado',
+        pagoDetalle: '',
+        completada: false
     });
 
-    if (limpias.length === 0 && String(textoRaw || '').trim()) {
-        limpias.push(String(textoRaw).trim());
+    const tieneContenidoSustancial = (p) => Boolean(p && (p.descripcion || p.ubicacion || p.linkMaps || p.telefono || p.pagoDetalle));
+
+    for (const lineaOrig of lineasRaw) {
+        if (ignorarRuidoRe.test(lineaOrig)) continue;
+
+        const esSoloTelefonoLinea = /^\s*(?:tlf\.?|tel\.?|cel\.?|whatsapp)?[\s:]*(\+?58[\s.-]*)?0?(?:412|414|424|416|426|2(?:12|[2-9]\d))[\s.-]*\d{3}[\s.-]*\d{4}\s*$/i.test(lineaOrig);
+        const marcadorSecuenciaMatch = !esSoloTelefonoLinea
+            ? lineaOrig.match(/^\s*(?:parada\s*(\d{1,2})\b[:.\-]*|punto\s*(\d{1,2})\b[:.\-]*|(\d{1,2})(?:\s*[.)]\s*|\s*:\s+|\s+-\s+))\s*(.*)$/i)
+            : null;
+        const esConectorNuevaParada = /^\s*(?:luego(?:\s+ir\s+a)?|despu[eé]s(?:\s+ir\s+a)?|siguiente(?:\s+parada)?|por\s+[uú]ltimo|finalmente)\b/i.test(lineaOrig);
+
+        let numMarcador = 0;
+        let lineaTrabajo = lineaOrig;
+        if (marcadorSecuenciaMatch) {
+            numMarcador = parseInt(marcadorSecuenciaMatch[1] || marcadorSecuenciaMatch[2] || marcadorSecuenciaMatch[3] || '0', 10) || 0;
+            lineaTrabajo = (marcadorSecuenciaMatch[4] || '').trim();
+        }
+        lineaTrabajo = lineaTrabajo.replace(/^[•\-*👉📍🚚✅🔵🟢📞🗺️]+\s*/gu, '').trim();
+        if (!lineaTrabajo) continue;
+
+        const extMaps = window.extraerLinkMapsWA(lineaTrabajo);
+        const extTlf = window.extraerTelefonoVenezuela(extMaps.textoSinMaps);
+        const extPago = window.detectarEstadoPagoWA(extTlf.textoSinTelefono);
+
+        let textoRestante = extPago.textoSinPago
+            .replace(/^(?:ubicaci[oó]n|direcci[oó]n|repuestos?|piezas?|contacto|tlf\.?|tel[ée]fono|pago)\s*:\s*/i, '')
+            .replace(/^[:\-•–|,\s]+|[:\-•–|,\s]+$/g, '')
+            .replace(/\s{2,}/g, ' ')
+            .trim();
+
+        if (etiquetaVaciaRe.test(textoRestante)) textoRestante = '';
+
+        const lowRest = textoRestante.toLowerCase();
+        const esEntrega = /\b(entregar|entrega\s+(?:a|en|final)|despachar|enviar\s+por|llevar\s+a|tealca|zoom|mrw|liberty|domesa|encomienda|cliente\s+final)\b/i.test(lowRest);
+        const esRetiro = /\b(retirar|retiro|buscar|recoger|comprar)\b/i.test(lowRest);
+        const esDireccionTienda = !esEntrega && !esRetiro && textoRestante.length >= 4 && (
+            /\b(av\.?|avenida|calle|c\.?c\.?|centro\s+comercial|edif\.?|edificio|urb\.?|urbanizaci[oó]n|sector|zona\s+industrial|boleita|chacao|altamira|quinta\s+crespo|la\s+california|los\s+ruices|los\s+cortijos|las\s+mercedes|sabana\s+grande|la\s+candelaria|caracas|maracay|valencia|autopartes|repuestos|tienda|agencia)\b/i.test(lowRest)
+        );
+
+        const linkNuevo = extMaps.linkMaps;
+        const linkDiferenteAlActual = Boolean(
+            linkNuevo && actual && actual.linkMaps
+            && linkNuevo.toLowerCase() !== actual.linkMaps.toLowerCase()
+        );
+
+        const marcadorPideNueva = Boolean((numMarcador >= 2 || esConectorNuevaParada) && tieneContenidoSustancial(actual));
+        const cambioARetiroOEntrega = Boolean(
+            actual && tieneContenidoSustancial(actual) && (
+                (esEntrega && actual.tipo === 'retiro' && (actual.linkMaps || actual.ubicacion || actual.descripcion))
+                || (esRetiro && actual.tipo === 'entrega' && (actual.linkMaps || actual.ubicacion))
+            )
+        );
+        const nuevaDireccionFisica = Boolean(
+            esDireccionTienda && actual && actual.descripcion && actual.ubicacion
+        );
+
+        if (!actual || marcadorPideNueva || linkDiferenteAlActual || cambioARetiroOEntrega || nuevaDireccionFisica) {
+            actual = crearParadaVacia();
+            paradas.push(actual);
+        }
+
+        if (linkNuevo && !actual.linkMaps) actual.linkMaps = linkNuevo;
+        if (extTlf.telefono && !actual.telefono) actual.telefono = extTlf.telefono;
+        if (extPago.pagoEstado !== 'no_especificado') {
+            if (actual.pagoEstado === 'no_especificado') {
+                actual.pagoEstado = extPago.pagoEstado;
+                actual.pagoDetalle = extPago.pagoDetalle;
+            } else if (extPago.pagoDetalle && !actual.pagoDetalle.includes(extPago.pagoDetalle)) {
+                actual.pagoDetalle = `${actual.pagoDetalle} / ${extPago.pagoDetalle}`;
+            }
+        }
+
+        if (textoRestante) {
+            if (esEntrega) actual.tipo = 'entrega';
+            else if (esRetiro) actual.tipo = 'retiro';
+
+            if (esDireccionTienda && !actual.ubicacion) {
+                actual.ubicacion = textoRestante;
+            } else if (!actual.descripcion) {
+                actual.descripcion = textoRestante;
+            } else if (esDireccionTienda && !actual.ubicacion.includes(textoRestante)) {
+                actual.ubicacion = actual.ubicacion ? `${actual.ubicacion} - ${textoRestante}` : textoRestante;
+            } else if (!actual.descripcion.includes(textoRestante)) {
+                actual.descripcion = `${actual.descripcion} • ${textoRestante}`;
+            }
+        }
     }
 
-    return limpias.map((dir, i) => {
-        const low = dir.toLowerCase();
-        const esUltima = i === limpias.length - 1;
-        const pareceEntrega = /\b(entregar|entrega\s+a|cliente|destino|tealca|zoom|mrw|liberty|encomienda|despachar)\b/.test(low);
-        const pareceRetiro = /\b(retirar|retiro|buscar|recoger|tienda|repuest|almacen|almacén)\b/.test(low);
-        const tipo = (pareceEntrega || (esUltima && !pareceRetiro)) ? 'entrega' : 'retiro';
-        return {
-            orden: i + 1,
-            tipo,
-            direccionPrivada: dir,
-            completada: false
-        };
-    });
+    // Fusionar cualquier fragmento huérfano residual sin descripción/ubicación/link distinto
+    const consolidadas = [];
+    for (const p of paradas) {
+        const tieneTextoPropio = Boolean(p.descripcion || p.ubicacion);
+        if (consolidadas.length > 0 && !tieneTextoPropio && !p.linkMaps && (p.telefono || p.pagoDetalle)) {
+            const prev = consolidadas[consolidadas.length - 1];
+            if (p.telefono && !prev.telefono) prev.telefono = p.telefono;
+            if (p.pagoEstado !== 'no_especificado' && prev.pagoEstado === 'no_especificado') {
+                prev.pagoEstado = p.pagoEstado;
+                prev.pagoDetalle = p.pagoDetalle;
+            }
+            continue;
+        }
+        consolidadas.push(p);
+    }
+
+    if (consolidadas.length === 0) {
+        consolidadas.push({
+            ...crearParadaVacia(),
+            descripcion: texto
+        });
+    }
+
+    return consolidadas.map((p, idx) => window.normalizarObjetoParadaWA(p, idx));
 };
 
 window.extraerParadasRutaWA = async function() {
     const texto = (document.getElementById('pwa-ruta-texto')?.value || '').trim();
     if (!texto) {
-        alert('⚠️ Pega primero el mensaje de WhatsApp con las ubicaciones de la ruta.');
+        alert('⚠️ Pega primero el mensaje de WhatsApp con la información de la ruta.');
         return;
     }
 
@@ -24627,18 +25443,32 @@ window.extraerParadasRutaWA = async function() {
     const oldHtml = btn ? btn.innerHTML : '';
     if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Analizando paradas con IA...'; }
 
-    const promptSys = `Eres un extractor logístico para Inversiones FB Parts (Caracas, Venezuela).
-Analiza el texto de WhatsApp enviado a un motorizado y extrae cada parada física en orden cronológico.
-Reglas:
-- Paradas donde se busca, compra o recoge mercancía/repuestos llevan "tipo": "retiro".
-- La parada donde se entrega al cliente final o se deja en agencia de encomiendas (Tealca, Zoom, MRW, Liberty) lleva "tipo": "entrega".
-- Conserva en "direccionPrivada" la dirección o referencia exacta (y URL de Google Maps si aparece).
-- Ignora saludos o encabezados sin dirección.
-Responde ÚNICAMENTE con un JSON válido:
+    const promptSys = `Eres un extractor logístico experto para Inversiones F&B Parts, C.A. (Caracas, Venezuela).
+Analiza un mensaje pegado de WhatsApp y agrúpalo SEMÁNTICAMENTE en paradas reales.
+PROHIBIDO dividir ciegamente por saltos de línea (\\n).
+
+REGLAS ESTRICTAS DE AGRUPACIÓN SEMÁNTICA:
+1. Un enlace de Google Maps (maps.app.goo.gl, google.com/maps, goo.gl/maps), una instrucción de piezas (RETIRO ..., BUSCAR ..., ENTREGAR ...), un estado de pago (PAGO REALIZADO, PAGADO, YA SE PAGÓ, PAGAR $X, COBRAR $X), un número telefónico venezolano (0412, 0414, 0424, 0416, 0426, 0212 con o sin 0 inicial) y un nombre de contacto/tienda pertenecen a LA MISMA PARADA y JAMÁS pueden convertirse en paradas independientes.
+2. Solo abre una nueva parada cuando aparezca una SEGUNDA ubicación distinta: otro link de Google Maps diferente, otra dirección física nueva de otro lugar, un bloque numerado nuevo ("2.", "Parada 2", "Luego ir a..."), o un cambio explícito de Retiro a Entrega en Tealca/Zoom/MRW/Cliente.
+3. Si el mensaje completo tiene 1 solo link de Maps (o 1 sola dirección) con sus piezas, pago y teléfono distribuidos en varias líneas, DEBES devolver EXACTAMENTE 1 parada con todos esos campos agrupados.
+4. Detecta "pagoEstado" estrictamente como uno de: "pagado", "pagar_en_sitio", "cobrar_cliente", "no_especificado".
+5. Normaliza teléfonos venezolanos agregando el "0" inicial si vino sin cero (ej. "414-2763806" -> "0414-2763806").
+6. "tipo" debe ser "retiro" o "entrega". Ignora saludos sin contenido.
+
+Responde ÚNICAMENTE con un JSON válido siguiendo exactamente esta estructura:
 {
   "paradas": [
-    { "orden": 1, "tipo": "retiro", "direccionPrivada": "..." },
-    { "orden": 2, "tipo": "entrega", "direccionPrivada": "..." }
+    {
+      "orden": 1,
+      "tipo": "retiro",
+      "descripcion": "RETIRO ESTOPER LEVA Y CIGÜEÑAL DELANTERA LANCER 2.0",
+      "ubicacion": "",
+      "linkMaps": "https://maps.app.goo.gl/...",
+      "telefono": "0414-2763806",
+      "pagoEstado": "pagado",
+      "pagoDetalle": "PAGO REALIZADO",
+      "completada": false
+    }
   ]
 }`;
 
@@ -24646,58 +25476,118 @@ Responde ÚNICAMENTE con un JSON válido:
         try {
             let txt = typeof raw === 'string' ? raw : (raw?.message?.content || raw?.text || JSON.stringify(raw));
             if (Array.isArray(txt)) txt = txt.map(p => p?.text || '').join('\n');
-            const m = String(txt).match(/\{[\s\S]*\}/);
+            const cleaned = String(txt || '').replace(/```json\s*/gi, '').replace(/```/g, '');
+            const m = cleaned.match(/\{[\s\S]*\}/);
             return m ? JSON.parse(m[0]) : null;
-        } catch (_) { return null; }
+        } catch (errParse) {
+            console.warn('Error parseando JSON de IA en Pegar Ruta WA:', errParse, raw);
+            return null;
+        }
     };
 
     let parsed = null;
+    let origenAnalisis = 'local';
+    const motivosFalloGemini = [];
+
     try {
-        if (typeof puter !== 'undefined' && puter.ai && typeof puter.ai.chat === 'function') {
-            try {
-                const respP = await puter.ai.chat(`${promptSys}\n\nMENSAJE:\n${texto}`, { model: 'gemini-2.0-flash' });
-                parsed = limpiarJSON(respP);
-            } catch (_) {}
-        }
-        if (!parsed && window.obtenerApiKeyGemini) {
-            const gKey = window.obtenerApiKeyGemini(false);
-            if (gKey) {
-                const rG = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${gKey}`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        systemInstruction: { parts: [{ text: promptSys }] },
-                        contents: [{ parts: [{ text: `MENSAJE:\n${texto}` }] }],
-                        generationConfig: { temperature: 0.1, responseMimeType: 'application/json' }
-                    })
-                });
-                if (rG.ok) {
-                    const gJ = await rG.json();
-                    parsed = limpiarJSON(gJ?.candidates?.[0]?.content?.parts?.[0]?.text || '');
+        const gKey = window.obtenerApiKeyGemini ? window.obtenerApiKeyGemini(false) : '';
+        if (gKey) {
+            const modelosGemini = ['gemini-2.5-flash', 'gemini-2.0-flash'];
+            for (const modelName of modelosGemini) {
+                try {
+                    const rG = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(gKey)}`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            systemInstruction: { parts: [{ text: promptSys }] },
+                            contents: [{ parts: [{ text: `MENSAJE DE WHATSAPP:\n${texto}` }] }],
+                            generationConfig: { temperature: 0.1, responseMimeType: 'application/json' }
+                        })
+                    });
+                    if (rG.ok) {
+                        const gJ = await rG.json();
+                        const candidateTxt = gJ?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+                        parsed = limpiarJSON(candidateTxt);
+                        if (parsed && Array.isArray(parsed.paradas) && parsed.paradas.length > 0) {
+                            origenAnalisis = 'gemini';
+                            break;
+                        }
+                        motivosFalloGemini.push(`${modelName}: respuesta sin arreglo paradas válido`);
+                    } else {
+                        const errTxt = await rG.text().catch(() => '');
+                        const msgFail = `${modelName} HTTP ${rG.status}: ${errTxt.slice(0, 180)}`;
+                        motivosFalloGemini.push(msgFail);
+                        console.warn('[Pegar Ruta WA] Fallo API Gemini ->', msgFail);
+                    }
+                } catch (errModel) {
+                    const msgEx = `${modelName}: ${errModel?.message || errModel}`;
+                    motivosFalloGemini.push(msgEx);
+                    console.warn('[Pegar Ruta WA] Excepción llamando a Gemini ->', errModel);
                 }
             }
+        } else {
+            motivosFalloGemini.push('API Key de Gemini no configurada');
+            console.info('[Pegar Ruta WA] Sin API Key de Gemini en sesión; intentando Puter/Parser Local.');
         }
-    } catch (e) { console.warn('Aviso IA extractor ruta WA:', e); }
+
+        if (!parsed && typeof puter !== 'undefined' && puter.ai && typeof puter.ai.chat === 'function') {
+            try {
+                const respP = await puter.ai.chat(`${promptSys}\n\nMENSAJE DE WHATSAPP:\n${texto}`, { model: 'gemini-2.0-flash' });
+                parsed = limpiarJSON(respP);
+                if (parsed && Array.isArray(parsed.paradas) && parsed.paradas.length > 0) {
+                    origenAnalisis = 'gemini';
+                } else {
+                    motivosFalloGemini.push('Puter AI no devolvió paradas válidas');
+                }
+            } catch (errPuter) {
+                motivosFalloGemini.push(`Puter AI: ${errPuter?.message || errPuter}`);
+                console.warn('[Pegar Ruta WA] Fallo respaldo Puter AI ->', errPuter);
+            }
+        }
+    } catch (e) {
+        motivosFalloGemini.push(e?.message || String(e));
+        console.error('[Pegar Ruta WA] Error inesperado en extractor IA:', e);
+    }
 
     if (btn) { btn.disabled = false; btn.innerHTML = oldHtml; }
 
     let lista = [];
     if (parsed && Array.isArray(parsed.paradas) && parsed.paradas.length > 0) {
-        lista = parsed.paradas
-            .map((p, idx) => ({
-                orden: idx + 1,
-                tipo: String(p.tipo || '').toLowerCase() === 'entrega' ? 'entrega' : 'retiro',
-                direccionPrivada: SecuritySanitizer.cleanNote(p.direccionPrivada || '', 300),
-                completada: false
-            }))
-            .filter(p => p.direccionPrivada);
+        const normalizadasAI = parsed.paradas
+            .map((p, idx) => window.normalizarObjetoParadaWA(p, idx))
+            .filter(p => p.descripcion || p.ubicacion || p.linkMaps || p.telefono || p.pagoDetalle);
+
+        // Salvaguarda anti-fragmentación: unificar paradas huérfanas si la IA devolvió líneas sueltas
+        const fusionadasAI = [];
+        for (const p of normalizadasAI) {
+            const soloMetadatoHuerfano = !p.descripcion && !p.ubicacion && !p.linkMaps && (p.telefono || p.pagoDetalle);
+            const soloSegundoLinkSinDesc = !p.descripcion && !p.ubicacion && p.linkMaps && fusionadasAI.length > 0 && !fusionadasAI[fusionadasAI.length - 1].linkMaps;
+            if (fusionadasAI.length > 0 && (soloMetadatoHuerfano || soloSegundoLinkSinDesc)) {
+                const prev = fusionadasAI[fusionadasAI.length - 1];
+                if (p.linkMaps && !prev.linkMaps) prev.linkMaps = p.linkMaps;
+                if (p.telefono && !prev.telefono) prev.telefono = p.telefono;
+                if (p.pagoEstado !== 'no_especificado' && prev.pagoEstado === 'no_especificado') {
+                    prev.pagoEstado = p.pagoEstado;
+                    prev.pagoDetalle = p.pagoDetalle;
+                }
+                prev.direccionPrivada = SecuritySanitizer.cleanNote([prev.descripcion, prev.ubicacion, prev.linkMaps].filter(Boolean).join(' • '), 340);
+                continue;
+            }
+            fusionadasAI.push(p);
+        }
+        lista = fusionadasAI.map((p, i) => window.normalizarObjetoParadaWA(p, i));
     }
 
     if (lista.length === 0) {
+        origenAnalisis = 'local';
+        if (motivosFalloGemini.length > 0) {
+            console.warn('[Pegar Ruta WA] Usando Parser Inteligente Local. Motivo:', motivosFalloGemini.join(' | '));
+        }
         lista = window.parsearParadasWALocal(texto);
     }
 
     window._paradasWABorrador = lista;
+    window.mostrarBadgeFuenteExtractorWA(origenAnalisis, motivosFalloGemini.join(' | '));
     window.renderizarParadasWAEditables();
 };
 
@@ -24715,26 +25605,102 @@ window.renderizarParadasWAEditables = function() {
         return;
     }
     box.style.display = 'block';
-    cont.innerHTML = list.map((p, idx) => `
-        <div style="display:grid; grid-template-columns: auto 130px 1fr auto; gap:6px; align-items:center; background:#fff; border:1px solid #cbd5e1; border-radius:8px; padding:7px 8px;">
-            <strong style="font-size:12px; color:#0f766e;">#${idx + 1}</strong>
-            <select onchange="window.actualizarCampoParadaWA(${idx}, 'tipo', this.value)" style="padding:5px; border:1px solid #cbd5e1; border-radius:5px; font-size:12px; font-weight:700; background:${p.tipo === 'entrega' ? '#f0fdf4' : '#f0f9ff'}; color:${p.tipo === 'entrega' ? '#166534' : '#0369a1'};">
-                <option value="retiro" ${p.tipo === 'retiro' ? 'selected' : ''}>🔵 Retiro</option>
-                <option value="entrega" ${p.tipo === 'entrega' ? 'selected' : ''}>🟢 Entrega Final</option>
-            </select>
-            <input type="text" value="${SecuritySanitizer.escapeHtml(p.direccionPrivada || '')}" oninput="window.actualizarCampoParadaWA(${idx}, 'direccionPrivada', this.value)" style="width:100%; padding:6px 8px; border:1px solid #cbd5e1; border-radius:5px; font-size:12.5px;">
-            <div style="display:flex; gap:4px;">
-                <button type="button" onclick="window.moverParadaWA(${idx}, -1)" style="background:#f1f5f9; border:1px solid #cbd5e1; border-radius:5px; padding:4px 7px; font-size:11px; cursor:pointer;" title="Subir">↑</button>
-                <button type="button" onclick="window.moverParadaWA(${idx}, 1)" style="background:#f1f5f9; border:1px solid #cbd5e1; border-radius:5px; padding:4px 7px; font-size:11px; cursor:pointer;" title="Bajar">↓</button>
-                <button type="button" onclick="window.eliminarParadaWA(${idx})" style="background:#fee2e2; color:#dc2626; border:1px solid #fecaca; border-radius:5px; padding:4px 7px; font-size:11px; cursor:pointer;" title="Eliminar">✕</button>
+
+    const esc = (v) => SecuritySanitizer.escapeHtml(String(v ?? ''));
+    cont.innerHTML = list.map((p, idx) => {
+        const valMapsOUbicacion = p.linkMaps || p.ubicacion || '';
+        const tieneUrlMaps = /^https?:\/\//i.test(String(p.linkMaps || ''));
+        const tieneAmbosUbicYMaps = Boolean(p.linkMaps && p.ubicacion);
+        const pagoEst = p.pagoEstado || 'no_especificado';
+
+        return `
+        <div class="pwa-parada-edit-card">
+            <div class="pwa-parada-edit-header">
+                <div class="pwa-parada-edit-header-left">
+                    <strong style="font-size:13px; color:#0f766e;">#${idx + 1}</strong>
+                    <select aria-label="Tipo de parada #${idx + 1}" onchange="window.actualizarCampoParadaWA(${idx}, 'tipo', this.value)" style="padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px; font-size:12.5px; font-weight:700; background:${p.tipo === 'entrega' ? '#f0fdf4' : '#f0f9ff'}; color:${p.tipo === 'entrega' ? '#166534' : '#0369a1'};">
+                        <option value="retiro" ${p.tipo === 'retiro' ? 'selected' : ''}>🔵 Retiro</option>
+                        <option value="entrega" ${p.tipo === 'entrega' ? 'selected' : ''}>🟢 Entrega Final</option>
+                    </select>
+                </div>
+                <div class="pwa-parada-edit-actions">
+                    <button type="button" onclick="window.moverParadaWA(${idx}, -1)" style="background:#f1f5f9; border:1px solid #cbd5e1; color:#334155;" title="Subir parada">↑</button>
+                    <button type="button" onclick="window.moverParadaWA(${idx}, 1)" style="background:#f1f5f9; border:1px solid #cbd5e1; color:#334155;" title="Bajar parada">↓</button>
+                    <button type="button" onclick="window.eliminarParadaWA(${idx})" style="background:#fee2e2; color:#dc2626; border:1px solid #fecaca;" title="Eliminar parada">✕</button>
+                </div>
+            </div>
+
+            <div>
+                <label class="pwa-parada-field-label" for="pwa-desc-${idx}">Qué retirar / entregar</label>
+                <textarea id="pwa-desc-${idx}" rows="2" placeholder="Ej: RETIRO ESTOPER LEVA Y CIGÜEÑAL DELANTERA LANCER 2.0" oninput="window.actualizarCampoParadaWA(${idx}, 'descripcion', this.value)" style="width:100%; padding:7px 9px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px; box-sizing:border-box; line-height:1.35;">${esc(p.descripcion || '')}</textarea>
+            </div>
+
+            <div>
+                <label class="pwa-parada-field-label" for="pwa-maps-${idx}">Ubicación / Link Google Maps</label>
+                <div class="pwa-parada-maps-row">
+                    <input id="pwa-maps-${idx}" type="text" value="${esc(valMapsOUbicacion)}" placeholder="https://maps.app.goo.gl/... o dirección del sitio" onchange="window.actualizarUbicacionOMapsParadaWA(${idx}, this.value)" oninput="window.actualizarUbicacionOMapsParadaWA(${idx}, this.value, true)" style="padding:7px 9px; border:1px solid #cbd5e1; border-radius:6px; font-size:12.5px; box-sizing:border-box;">
+                    ${tieneUrlMaps ? `<button type="button" onclick="window.abrirEnlaceExternoSeguro('${esc(p.linkMaps)}', '🗺️ Abrir Maps')" style="background:#ecfeff; color:#0e7490; border:1px solid #7dd3fc; border-radius:6px; padding:7px 10px; font-size:12px; font-weight:800; cursor:pointer; white-space:nowrap; min-height:38px;">🗺️ Abrir Maps</button>` : ''}
+                </div>
+                ${tieneAmbosUbicYMaps ? `<div style="margin-top:4px; font-size:11px; color:#475569;">📍 Lugar: <strong>${esc(p.ubicacion)}</strong></div>` : ''}
+            </div>
+
+            <div class="pwa-parada-two-col">
+                <div>
+                    <label class="pwa-parada-field-label" for="pwa-tlf-${idx}">Teléfono del sitio</label>
+                    <input id="pwa-tlf-${idx}" type="tel" value="${esc(p.telefono || '')}" placeholder="Ej: 0414-2763806" onchange="window.actualizarTelefonoParadaWA(${idx}, this)" oninput="window.actualizarCampoParadaWA(${idx}, 'telefono', this.value)" style="width:100%; padding:7px 9px; border:1px solid #cbd5e1; border-radius:6px; font-size:12.5px; box-sizing:border-box;">
+                </div>
+                <div>
+                    <label class="pwa-parada-field-label" for="pwa-pago-${idx}">Estado de Pago</label>
+                    <select id="pwa-pago-${idx}" onchange="window.actualizarEstadoPagoParadaWA(${idx}, this.value)" style="width:100%; padding:7px 9px; border:1px solid #cbd5e1; border-radius:6px; font-size:12.5px; font-weight:700; box-sizing:border-box; background:${pagoEst === 'pagado' ? '#f0fdf4' : (pagoEst === 'pagar_en_sitio' || pagoEst === 'cobrar_cliente' ? '#fffbeb' : '#fff')}; color:${pagoEst === 'pagado' ? '#166534' : (pagoEst === 'pagar_en_sitio' || pagoEst === 'cobrar_cliente' ? '#92400e' : '#475569')};">
+                        <option value="pagado" ${pagoEst === 'pagado' ? 'selected' : ''}>✅ Pago realizado</option>
+                        <option value="pagar_en_sitio" ${pagoEst === 'pagar_en_sitio' ? 'selected' : ''}>💵 Pagar en sitio</option>
+                        <option value="cobrar_cliente" ${pagoEst === 'cobrar_cliente' ? 'selected' : ''}>💰 Cobrar cliente</option>
+                        <option value="no_especificado" ${pagoEst === 'no_especificado' ? 'selected' : ''}>⚪ Sin especificar</option>
+                    </select>
+                </div>
             </div>
         </div>
-    `).join('');
+    `;
+    }).join('');
 };
 
 window.actualizarCampoParadaWA = function(idx, field, val) {
     if (!window._paradasWABorrador[idx]) return;
     window._paradasWABorrador[idx][field] = val;
+    if (field === 'tipo') {
+        window.renderizarParadasWAEditables();
+    }
+};
+
+window.actualizarUbicacionOMapsParadaWA = function(idx, val, skipRender = false) {
+    const p = window._paradasWABorrador[idx];
+    if (!p) return;
+    const raw = String(val || '').trim();
+    const ext = window.extraerLinkMapsWA(raw);
+    if (ext.linkMaps) {
+        p.linkMaps = ext.linkMaps;
+        if (ext.textoSinMaps) p.ubicacion = ext.textoSinMaps;
+    } else {
+        p.linkMaps = '';
+        p.ubicacion = raw;
+    }
+    if (!skipRender) window.renderizarParadasWAEditables();
+};
+
+window.actualizarTelefonoParadaWA = function(idx, inputEl) {
+    const p = window._paradasWABorrador[idx];
+    if (!p || !inputEl) return;
+    const norm = window.normalizarTelefonoVenezuela(inputEl.value);
+    p.telefono = norm;
+    inputEl.value = norm;
+};
+
+window.actualizarEstadoPagoParadaWA = function(idx, nuevoEstado) {
+    const p = window._paradasWABorrador[idx];
+    if (!p) return;
+    p.pagoEstado = nuevoEstado || 'no_especificado';
+    p.pagoDetalle = window.etiquetaPagoPorEstadoWA(p.pagoEstado, '');
+    window.renderizarParadasWAEditables();
 };
 
 window.moverParadaWA = function(idx, delta) {
@@ -24757,12 +25723,17 @@ window.eliminarParadaWA = function(idx) {
 window.agregarParadaManualWA = function() {
     window._paradasWABorrador = window._paradasWABorrador || [];
     const idx = window._paradasWABorrador.length;
-    window._paradasWABorrador.push({
+    window._paradasWABorrador.push(window.normalizarObjetoParadaWA({
         orden: idx + 1,
         tipo: idx === 0 ? 'retiro' : 'entrega',
-        direccionPrivada: '',
+        descripcion: '',
+        ubicacion: '',
+        linkMaps: '',
+        telefono: '',
+        pagoEstado: 'no_especificado',
+        pagoDetalle: '',
         completada: false
-    });
+    }, idx));
     window.renderizarParadasWAEditables();
 };
 
@@ -24770,16 +25741,19 @@ window.guardarRutaMultiParadaDesdeWA = async function() {
     const chofer = SecuritySanitizer.cleanText(document.getElementById('pwa-ruta-motorizado')?.value || '', 60);
     if (!chofer) { alert('⚠️ Selecciona un motorizado / chofer.'); return; }
 
-    let paradas = (window._paradasWABorrador || []).filter(p => String(p.direccionPrivada || '').trim() !== '');
-    if (paradas.length === 0) {
+    let paradasRaw = (window._paradasWABorrador || [])
+        .map((p, i) => window.normalizarObjetoParadaWA(p, i))
+        .filter(p => p.descripcion || p.ubicacion || p.linkMaps);
+
+    if (paradasRaw.length === 0) {
         const rawTxt = (document.getElementById('pwa-ruta-texto')?.value || '').trim();
         if (rawTxt) {
-            paradas = window.parsearParadasWALocal(rawTxt);
-            window._paradasWABorrador = paradas;
+            paradasRaw = window.parsearParadasWALocal(rawTxt);
+            window._paradasWABorrador = paradasRaw;
             window.renderizarParadasWAEditables();
         }
     }
-    if (paradas.length === 0) {
+    if (paradasRaw.length === 0) {
         alert('⚠️ Extrae o agrega al menos una parada válida antes de guardar.');
         return;
     }
@@ -24803,23 +25777,40 @@ window.guardarRutaMultiParadaDesdeWA = async function() {
         const horaSalida = ahoraDate.toLocaleTimeString('es-VE', { hour: '2-digit', minute: '2-digit' });
         const clienteTitulo = pedOriginal.cliente
             ? SecuritySanitizer.cleanText(pedOriginal.cliente, 120)
-            : SecuritySanitizer.cleanText(`Ruta Multi-Parada (${paradas.length} stops)`, 120);
+            : SecuritySanitizer.cleanText(
+                paradasRaw.length === 1
+                    ? (paradasRaw[0].ubicacion || (paradasRaw[0].tipo === 'entrega' ? 'Entrega en Ruta' : 'Retiro en Ruta'))
+                    : `Ruta Multi-Parada (${paradasRaw.length} paradas)`,
+                120
+            );
 
-        const paradasNorm = paradas.map((p, i) => {
-            const dirClean = SecuritySanitizer.cleanNote(p.direccionPrivada, 280);
-            const mLatLng = dirClean.match(/[?&]q=(-?\d+\.\d+),\s*(-?\d+\.\d+)/i);
+        const paradasNorm = paradasRaw.map((p, i) => {
+            const normP = window.normalizarObjetoParadaWA(p, i);
+            const rawTipo = normP.tipo === 'entrega' ? 'Entrega' : 'Retiro';
+            const linkRef = normP.linkMaps || '';
+            const mLatLng = linkRef.match(/[?@&](?:q=)?(-?\d+\.\d+),\s*(-?\d+\.\d+)/i);
             const lat = mLatLng ? parseFloat(mLatLng[1]) : 0;
             const lng = mLatLng ? parseFloat(mLatLng[2]) : 0;
-            const rawTipo = p.tipo === 'entrega' ? 'Entrega' : 'Retiro';
+            const notaCompacta = normP.descripcion || normP.ubicacion || normP.linkMaps || `Parada ${i + 1}`;
+            const rawPagoLegible = normP.pagoEstado === 'pagado'
+                ? 'Pagado'
+                : (normP.pagoEstado === 'pagar_en_sitio' ? 'Por Pagar' : (normP.pagoEstado === 'cobrar_cliente' ? 'Cobrar Cliente' : 'Pendiente'));
+
             return {
                 orden: i + 1,
                 tipo: rawTipo,
                 rawTipo,
-                nota: dirClean,
-                rawNota: dirClean,
-                direccionPrivada: dirClean,
-                tlf: pedOriginal.telefono || '',
-                pago: 'Pagado',
+                descripcion: normP.descripcion,
+                ubicacion: normP.ubicacion,
+                linkMaps: normP.linkMaps,
+                telefono: normP.telefono,
+                pagoEstado: normP.pagoEstado,
+                pagoDetalle: normP.pagoDetalle,
+                nota: notaCompacta,
+                rawNota: notaCompacta,
+                direccionPrivada: normP.direccionPrivada || notaCompacta,
+                tlf: normP.telefono || pedOriginal.telefono || '',
+                pago: rawPagoLegible,
                 confianza: 'Conocido',
                 pagoDinero: 0,
                 lat,
@@ -24835,11 +25826,14 @@ window.guardarRutaMultiParadaDesdeWA = async function() {
                 pedidoId: pedidoId || '',
                 cliente: clienteTitulo,
                 telefonoCliente: SecuritySanitizer.cleanPhone(pedOriginal.telefono || ''),
-                repuestos: SecuritySanitizer.cleanText(Array.isArray(pedOriginal.productos) ? pedOriginal.productos.map(x => `${x.cantidad}x ${x.nombre}`).join(', ') : (pedOriginal.producto || 'Ruta Multi-Parada'), 240),
+                repuestos: SecuritySanitizer.cleanText(
+                    p.descripcion || (Array.isArray(pedOriginal.productos) ? pedOriginal.productos.map(x => `${x.cantidad}x ${x.nombre}`).join(', ') : (pedOriginal.producto || 'Ruta WA')),
+                    240
+                ),
                 orden: p.orden,
                 chofer,
                 motorizadoId: motObj ? motObj.id : '',
-                zonaNombre: `Multi-Parada (${paradasNorm.length})`,
+                zonaNombre: paradasNorm.length === 1 ? 'Parada Única WA' : `Multi-Parada (${paradasNorm.length})`,
                 monedaTarifa,
                 tarifaMotorizado: tarifaFinal,
                 tarifaMotorizadoUSD: monedaTarifa === 'USD' ? tarifaFinal : 0,
@@ -24851,8 +25845,14 @@ window.guardarRutaMultiParadaDesdeWA = async function() {
                 rawTipo: p.rawTipo,
                 rawNota: p.rawNota,
                 direccionPrivada: p.direccionPrivada,
-                rawTlf: p.tlf,
-                rawPago: 'Pagado',
+                descripcion: p.descripcion,
+                ubicacion: p.ubicacion,
+                linkMaps: p.linkMaps,
+                telefono: p.telefono,
+                pagoEstado: p.pagoEstado,
+                pagoDetalle: p.pagoDetalle,
+                rawTlf: p.telefono || p.tlf,
+                rawPago: p.pago,
                 rawConfianza: 'Conocido',
                 lat: p.lat,
                 lng: p.lng,
@@ -24867,7 +25867,7 @@ window.guardarRutaMultiParadaDesdeWA = async function() {
         }
 
         if (pedidoId) {
-            const resumen = paradasNorm.map(p => `${p.rawTipo} ${p.rawNota}`).join(' -> ');
+            const resumenPrivadoAdmin = paradasNorm.map(p => `${p.rawTipo}: ${p.descripcion || p.ubicacion || 'Parada'}`).join(' -> ');
             const infoCorrImportWA = window.asegurarCorrelativoPedido ? window.asegurarCorrelativoPedido(pedidoId, pedOriginal) : null;
             const updPed = {
                 ...(infoCorrImportWA ? { numeroPedido: infoCorrImportWA.numCorrelativo, guiaInternaFBP: infoCorrImportWA.codigoFBP, codigoGuiaPublica: infoCorrImportWA.codigoFBP } : {}),
@@ -24881,7 +25881,7 @@ window.guardarRutaMultiParadaDesdeWA = async function() {
                 pagoMotorizadoEstatus: pedOriginal.pagoMotorizadoEstatus || 'Pendiente',
                 liquidado: pedOriginal.liquidado === true,
                 trackingMotorizado: rutaIdMaster,
-                rutasMotorizado: SecuritySanitizer.cleanText(resumen, 260),
+                rutasMotorizado: SecuritySanitizer.cleanText(resumenPrivadoAdmin, 260),
                 rutaPuntos: paradasNorm,
                 rutaId: rutaIdMaster,
                 rutaEstado: 'En Ruta',
@@ -24903,6 +25903,7 @@ window.guardarRutaMultiParadaDesdeWA = async function() {
             if (window.pedidosDBLocal && window.pedidosDBLocal[pedidoId]) {
                 Object.assign(window.pedidosDBLocal[pedidoId], updPed);
             }
+            // Envía únicamente etapa genérica y % a tracking_publico (sin Maps, teléfonos ni pago interno)
             await window.sincronizarProgresoRutaTrackingPublico(pedidoId, paradasNorm, { rutaId: rutaIdMaster });
         }
 
@@ -24916,13 +25917,13 @@ window.guardarRutaMultiParadaDesdeWA = async function() {
         if (typeof Swal !== 'undefined') {
             Swal.fire({
                 icon: 'success',
-                title: '📋 Ruta Multi-Parada Creada',
-                text: `${paradasNorm.length} paradas asignadas a ${chofer} (${monedaTarifa === 'EUR' ? '€' : '$'}${tarifaFinal.toFixed(2)}). Ya puedes ir marcando los checkboxes.`,
+                title: paradasNorm.length === 1 ? '📋 Despacho en Ruta Creado' : '📋 Ruta Multi-Parada Creada',
+                text: `${paradasNorm.length} parada${paradasNorm.length === 1 ? '' : 's'} asignada${paradasNorm.length === 1 ? '' : 's'} a ${chofer} (${monedaTarifa === 'EUR' ? '€' : '$'}${tarifaFinal.toFixed(2)}).`,
                 confirmButtonColor: '#385723'
             });
         }
     } catch (err) {
-        console.error('Error guardando ruta multi-parada WA:', err);
+        console.error('Error guardando ruta WA:', err);
         alert('❌ Error creando ruta: ' + (err?.message || err));
     } finally {
         if (btn) { btn.disabled = false; btn.innerHTML = oldHtml; }
@@ -26820,6 +27821,10 @@ window.sincronizarPedidoTrackingPublico = async function(docId, ped) {
             } catch(ePrev) {}
 
             if (movsExistentesNac.length === 0) {
+                const tienePrivadoMot = Boolean(
+                    ped.progresoRutaLocal || ped.rutaId || (Array.isArray(ped.rutaPuntos) && ped.rutaPuntos.length > 0)
+                    || /https?:\/\/|maps\.app|pago|pagar|cobrar|retiro|\b0?4(?:12|14|24|16|26)/i.test(String(ped.rutasMotorizado || ''))
+                );
                 movsExistentesNac.push({
                     paso: 1,
                     tramo: 'nacional',
@@ -26828,7 +27833,7 @@ window.sincronizarPedidoTrackingPublico = async function(docId, ped) {
                     estatus: estLow.includes('entregad')
                         ? 'Entregado al cliente (Confirmado por F&B Parts)'
                         : `Despacho nacional registrado vía ${gObj.agencia}`,
-                    ubicacion: (ped.tipoDespacho === 'ejecutivo' || ped.rutaInterurbana) ? 'Caracas, Venezuela' : (ped.rutasMotorizado ? window.sanitizarTextoOrigenEjecutivo(ped.rutasMotorizado).toUpperCase() : 'Caracas, Venezuela'),
+                    ubicacion: (ped.tipoDespacho === 'ejecutivo' || ped.rutaInterurbana || tienePrivadoMot) ? 'Caracas, Venezuela' : (ped.rutasMotorizado ? window.sanitizarTextoOrigenEjecutivo(ped.rutasMotorizado).toUpperCase() : 'Caracas, Venezuela'),
                     oficina: gObj.agencia
                 });
             }
@@ -26854,7 +27859,8 @@ window.sincronizarPedidoTrackingPublico = async function(docId, ped) {
             const estadoTextoPrev = prevDoc?.estadoTexto && !(window._esCourierInternacionalPrivado && window._esCourierInternacionalPrivado(prevDoc.estadoTexto)) ? prevDoc.estadoTexto : '';
             const progRutaSync = ped.progresoRutaLocal || prevDoc?.progresoRutaLocal || null;
             const progEjSync = ped.progresoEjecutivo || prevDoc?.progresoEjecutivo || null;
-            const ciudadPublicaSegura = (progRutaSync || progEjSync || ped.tipoDespacho === 'ejecutivo' || ped.rutaInterurbana)
+            const rutasMotEsPrivado = Boolean(ped.rutaId || (Array.isArray(ped.rutaPuntos) && ped.rutaPuntos.length > 0) || /https?:\/\/|maps\.app|pago|pagar|cobrar|retiro|\b0?4(?:12|14|24|16|26)/i.test(String(ped.rutasMotorizado || '')));
+            const ciudadPublicaSegura = (progRutaSync || progEjSync || ped.tipoDespacho === 'ejecutivo' || ped.rutaInterurbana || rutasMotEsPrivado)
                 ? (window.sanitizarTextoOrigenEjecutivo(ped.ciudadDestino || prevDoc?.ciudadDestino || 'Venezuela') || 'Venezuela')
                 : (ped.rutasMotorizado ? ped.rutasMotorizado.toUpperCase() : (prevDoc?.ciudadDestino || 'Venezuela'));
 
