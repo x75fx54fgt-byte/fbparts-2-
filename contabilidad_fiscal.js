@@ -1,7 +1,7 @@
 /**
  * =========================================================================
  * 📊 MÓDULO: CONTABILIDAD Y TRIBUTOS (VENEZUELA 2027+)
- * Inversiones F&B Parts, C.A. — RIF: J-50397111-8 (Terminal 8)
+ * INVERSIONES FB PARTS, C.A. — RIF: J-50397111-8 (Terminal 8)
  * =========================================================================
  * Separación estricta entre:
  *  1) Contabilidad Fiscal Oficial (Facturas Fiscales / Reporte Z, Compras Fiscales / DUA,
@@ -36,12 +36,16 @@ export function initContabilidadModule(deps) {
     ];
 
     const DEFAULT_PERFIL_FISCAL = {
-        razonSocial: 'Inversiones F&B Parts, C.A.',
+        razonSocial: 'INVERSIONES FB PARTS, C.A.',
         rif: 'J-50397111-8',
         terminalRif: '8',
         condicionSeniat: 'ordinario',
         fechaInicioContabilidad: '2027-01-01',
-        cierreEjercicio: '12-31'
+        cierreEjercicio: '12-31',
+        domicilioFiscal: 'Av. Panteón, Casa Nro. 20, Sector Norte 9, Caracas, Distrito Capital',
+        jurisdiccionSeniat: 'Gerencia Regional de Tributos Internos Libertador',
+        rubroObjeto: 'Compra, venta al mayor y detal, distribución e importación de repuestos, autopartes y accesorios automotrices e industriales',
+        aplicaImpuestoMunicipal: false
     };
 
     const DEFAULT_PARAMETROS_TRIBUTARIOS = {
@@ -379,9 +383,16 @@ export function initContabilidadModule(deps) {
 
             if (perfilSnap.exists()) {
                 const d = perfilSnap.data();
+                const razonRaw = String(d.razonSocial || '').trim();
+                const esNombreLegacy = !razonRaw || /^Inversiones\s+F&B\s+Parts,\s*C\.A\.$/i.test(razonRaw);
                 state.perfilFiscal = {
                     ...DEFAULT_PERFIL_FISCAL,
                     ...d,
+                    razonSocial: esNombreLegacy ? DEFAULT_PERFIL_FISCAL.razonSocial : razonRaw,
+                    domicilioFiscal: String(d.domicilioFiscal || '').trim() || DEFAULT_PERFIL_FISCAL.domicilioFiscal,
+                    jurisdiccionSeniat: String(d.jurisdiccionSeniat || '').trim() || DEFAULT_PERFIL_FISCAL.jurisdiccionSeniat,
+                    rubroObjeto: String(d.rubroObjeto || '').trim() || DEFAULT_PERFIL_FISCAL.rubroObjeto,
+                    aplicaImpuestoMunicipal: typeof d.aplicaImpuestoMunicipal === 'boolean' ? d.aplicaImpuestoMunicipal : false,
                     terminalRif: extraerTerminalRif(d.rif || DEFAULT_PERFIL_FISCAL.rif)
                 };
             } else {
@@ -1010,10 +1021,11 @@ export function initContabilidadModule(deps) {
             ? round2(Math.abs(cuotaPreRetencion) + totalRetencionesIva)
             : round2(Math.max(0, totalRetencionesIva - cuotaPreRetencion));
 
-        // Impuesto Municipal
+        // Impuesto Municipal (0 si no aplica patente municipal activa)
+        const aplicaMuni = state.perfilFiscal?.aplicaImpuestoMunicipal === true;
         const ingresosBrutosFiscalesMes = round2(vBase + vExentas);
-        const alicuotaMuni = Number(paramMes.alicuotaMunicipal ?? 2.0);
-        const estimadoMunicipalBs = round2(ingresosBrutosFiscalesMes * (alicuotaMuni / 100));
+        const alicuotaMuni = aplicaMuni ? Number(paramMes.alicuotaMunicipal ?? 0) : 0;
+        const estimadoMunicipalBs = aplicaMuni ? round2(ingresosBrutosFiscalesMes * (alicuotaMuni / 100)) : 0;
 
         // Proyección Acumulada ISLR Anual (Tarifa N° 2 Dinámica)
         const mesMaxNum = parseInt(mesTarget, 10);
@@ -1350,6 +1362,7 @@ export function initContabilidadModule(deps) {
     function construirObligacionesOrdinario(anioTarget) {
         const list = [];
         const p = state.parametros || DEFAULT_PARAMETROS_TRIBUTARIOS;
+        const aplicaMuni = state.perfilFiscal?.aplicaImpuestoMunicipal === true;
         const diaIva = Math.min(28, Math.max(1, parseInt(p.diaLimiteIvaOrdinario || 15, 10)));
         const diaIslr = Math.min(28, Math.max(1, parseInt(p.diaLimiteRetIslr || 10, 10)));
         const diaMuni = Math.min(28, Math.max(1, parseInt(p.diaLimiteMunicipal || 15, 10)));
@@ -1368,6 +1381,23 @@ export function initContabilidadModule(deps) {
             fechaDeclaracion: '',
             nroPlanilla: '',
             nota: 'Formulario DPJ-99026 en Portal SENIAT',
+            origen: 'ordinario'
+        });
+
+        // Recordatorio Mercantil Anual (Cláusulas 12ª y 18ª Acta Constitutiva)
+        list.push({
+            id: `${anioTarget}-registro-mercantil`,
+            tipo: 'REGISTRO_MERCANTIL',
+            titulo: `Asamblea Ordinaria y Depósito de Balance + Informe Comisario (Ejercicio ${anioTarget - 1})`,
+            periodoMes: '12',
+            periodoAnio: anioTarget - 1,
+            periodoLabel: `Ejercicio ${anioTarget - 1}`,
+            ventanaTexto: `Hasta el 31 de Marzo ${anioTarget}`,
+            fechaVencimiento: `${anioTarget}-03-31`,
+            declarado: false,
+            fechaDeclaracion: '',
+            nroPlanilla: '',
+            nota: 'Cláusulas 12ª y 18ª — Registro Mercantil Primero del Distrito Capital (10 días tras aprobación)',
             origen: 'ordinario'
         });
 
@@ -1413,22 +1443,24 @@ export function initContabilidadModule(deps) {
                 origen: 'ordinario'
             });
 
-            // 3. Impuesto Municipal (Patente Actividades Económicas)
-            list.push({
-                id: `${anioTarget}-${mesStr}-municipal`,
-                tipo: 'MUNICIPAL',
-                titulo: `Impuesto Municipal / Patente (${perLabel})`,
-                periodoMes: mesStr,
-                periodoAnio: anioTarget,
-                periodoLabel: perLabel,
-                ventanaTexto: `Hasta el ${String(diaMuni).padStart(2, '0')} de ${sigMesNombre} ${sigAnio}`,
-                fechaVencimiento: `${sigAnio}-${sigMesStr}-${String(diaMuni).padStart(2, '0')}`,
-                declarado: false,
-                fechaDeclaracion: '',
-                nroPlanilla: '',
-                nota: 'Alcaldía / Dirección de Hacienda Municipal',
-                origen: 'ordinario'
-            });
+            // 3. Impuesto Municipal (Patente Actividades Económicas — solo si aplicaImpuestoMunicipal está activo)
+            if (aplicaMuni) {
+                list.push({
+                    id: `${anioTarget}-${mesStr}-municipal`,
+                    tipo: 'MUNICIPAL',
+                    titulo: `Impuesto Municipal / Patente (${perLabel})`,
+                    periodoMes: mesStr,
+                    periodoAnio: anioTarget,
+                    periodoLabel: perLabel,
+                    ventanaTexto: `Hasta el ${String(diaMuni).padStart(2, '0')} de ${sigMesNombre} ${sigAnio}`,
+                    fechaVencimiento: `${sigAnio}-${sigMesStr}-${String(diaMuni).padStart(2, '0')}`,
+                    declarado: false,
+                    fechaDeclaracion: '',
+                    nroPlanilla: '',
+                    nota: 'Alcaldía / Dirección de Hacienda Municipal',
+                    origen: 'ordinario'
+                });
+            }
         }
 
         // Definitiva ISLR del propio ejercicio (vence 31 de marzo del año siguiente)
@@ -1454,8 +1486,15 @@ export function initContabilidadModule(deps) {
 
     async function asegurarCalendarioAnio(anioTarget, forzarRegenerar = false) {
         const anioKey = String(anioTarget);
+        const aplicaMuni = state.perfilFiscal?.aplicaImpuestoMunicipal === true;
         if (!forzarRegenerar && state.obligacionesPorAnio[anioKey]) {
-            return state.obligacionesPorAnio[anioKey];
+            const listaActual = state.obligacionesPorAnio[anioKey];
+            if (!aplicaMuni) {
+                const filtrada = listaActual.filter(o => o.tipo !== 'MUNICIPAL' || o.declarado);
+                state.obligacionesPorAnio[anioKey] = filtrada;
+                return filtrada;
+            }
+            return listaActual;
         }
         try {
             const docSnap = await getDoc(doc(db, 'obligaciones_fiscales', anioKey));
@@ -1463,7 +1502,11 @@ export function initContabilidadModule(deps) {
 
             if (docSnap.exists() && !forzarRegenerar) {
                 const data = docSnap.data();
-                const existentes = Array.isArray(data.obligaciones) ? data.obligaciones : [];
+                const existentesRaw = Array.isArray(data.obligaciones) ? data.obligaciones : [];
+                // Si no aplica impuesto municipal, filtrar automáticamente obligaciones MUNICIPAL no declaradas
+                const existentes = aplicaMuni
+                    ? existentesRaw
+                    : existentesRaw.filter(o => o.tipo !== 'MUNICIPAL' || o.declarado);
                 // Sincronizar nuevas o fechas límite si no han sido declaradas y son de origen ordinario
                 const mapExist = new Map(existentes.map(o => [o.id, o]));
                 const combinadas = [...existentes];
@@ -1476,6 +1519,8 @@ export function initContabilidadModule(deps) {
                         if (!ex.declarado && ex.origen !== 'spe_providencia') {
                             ex.fechaVencimiento = gen.fechaVencimiento;
                             ex.ventanaTexto = gen.ventanaTexto;
+                            if (gen.titulo) ex.titulo = gen.titulo;
+                            if (gen.nota) ex.nota = gen.nota;
                         }
                     }
                 });
@@ -1498,6 +1543,8 @@ export function initContabilidadModule(deps) {
             prevList.forEach(p => {
                 if (p.origen === 'spe_providencia' && !merged.some(x => x.id === p.id)) {
                     merged.push(p);
+                } else if (p.tipo === 'MUNICIPAL' && p.declarado && !merged.some(x => x.id === p.id)) {
+                    merged.push(p);
                 }
             });
             merged.sort((a, b) => String(a.fechaVencimiento || '').localeCompare(String(b.fechaVencimiento || '')));
@@ -1508,6 +1555,7 @@ export function initContabilidadModule(deps) {
                     anio: anioTarget,
                     condicionSeniat: state.perfilFiscal.condicionSeniat || 'ordinario',
                     terminalRif: state.perfilFiscal.terminalRif || '8',
+                    aplicaImpuestoMunicipal: aplicaMuni,
                     obligaciones: merged,
                     actualizadoEn: new Date().toISOString()
                 }, { merge: true }).catch(() => {});
@@ -1601,12 +1649,14 @@ export function initContabilidadModule(deps) {
     window.obtenerAlertasTributariasCampana = function() {
         const alertas = [];
         const hoy = fechaHoyISO();
+        const aplicaMuni = state.perfilFiscal.aplicaImpuestoMunicipal === true;
         const aniosRevisar = new Set([2027, state.anio, new Date().getFullYear(), new Date().getFullYear() + 1]);
 
         aniosRevisar.forEach(yr => {
             const lista = state.obligacionesPorAnio[String(yr)] || [];
             lista.forEach(ob => {
                 if (ob.declarado) return;
+                if (!aplicaMuni && ob.tipo === 'MUNICIPAL') return;
                 const dias = diasEntreISO(hoy, ob.fechaVencimiento);
                 if (dias <= 5) {
                     const vencido = dias < 0;
@@ -1858,13 +1908,33 @@ export function initContabilidadModule(deps) {
         // 2. Impuesto Municipal
         const elMun = document.getElementById('contab-declarar-municipal');
         if (elMun) {
-            elMun.innerHTML = `
-                <h3 style="margin:0 0 8px 0; color:#1e40af; font-family:'Oswald', sans-serif; font-size:17px;">
-                    <i class="fas fa-landmark"></i> 2. Impuesto Municipal (Patente Actividades Económicas)
-                </h3>
-                ${filaCasillaHtml('Ingresos Brutos Fiscales del Mes', mun.ingresosBrutosBs, 'Base Imponible + Ventas Exentas (solo facturas fiscales)')}
-                ${filaCasillaHtml(`Estimado Municipal (${mun.alicuota.toFixed(2)}%)`, mun.estimadoBs, 'Calculado con alícuota vigente en Parámetros Tributarios', true, '#1e40af')}
-            `;
+            const aplicaMuni = state.perfilFiscal.aplicaImpuestoMunicipal === true;
+            if (!aplicaMuni) {
+                elMun.innerHTML = `
+                    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+                        <div>
+                            <h3 style="margin:0 0 4px 0; color:#64748b; font-family:'Oswald', sans-serif; font-size:16px;">
+                                <i class="fas fa-landmark"></i> 2. Impuesto Municipal
+                            </h3>
+                            <div style="font-size:12px; color:#64748b;">
+                                No aplica actualmente (Operación a puerta cerrada sin Patente Municipal activa — activable en Perfil Fiscal)
+                            </div>
+                        </div>
+                        <div style="text-align:right;">
+                            <span style="background:#f1f5f9; color:#475569; border:1px solid #cbd5e1; padding:3px 10px; border-radius:999px; font-size:11px; font-weight:800;">Inactivo</span>
+                            <div style="font-size:15px; font-weight:800; color:#64748b; margin-top:4px;">${fmtBs(0)}</div>
+                        </div>
+                    </div>
+                `;
+            } else {
+                elMun.innerHTML = `
+                    <h3 style="margin:0 0 8px 0; color:#1e40af; font-family:'Oswald', sans-serif; font-size:17px;">
+                        <i class="fas fa-landmark"></i> 2. Impuesto Municipal (Patente Actividades Económicas)
+                    </h3>
+                    ${filaCasillaHtml('Ingresos Brutos Fiscales del Mes', mun.ingresosBrutosBs, 'Base Imponible + Ventas Exentas (solo facturas fiscales)')}
+                    ${filaCasillaHtml(`Estimado Municipal (${mun.alicuota.toFixed(2)}%)`, mun.estimadoBs, 'Calculado con alícuota vigente en Parámetros Tributarios', true, '#1e40af')}
+                `;
+            }
         }
 
         // 3. Retenciones ISLR Practicadas / IGTF
@@ -1988,8 +2058,9 @@ export function initContabilidadModule(deps) {
 
         // 5. Alertas de Calendario y Radar Gaceta
         const hoy = fechaHoyISO();
+        const aplicaMuni = state.perfilFiscal.aplicaImpuestoMunicipal === true;
         const obPendientes = (state.obligacionesPorAnio[String(state.anio)] || [])
-            .filter(o => !o.declarado)
+            .filter(o => !o.declarado && (aplicaMuni || o.tipo !== 'MUNICIPAL'))
             .map(o => ({ ob: o, dias: diasEntreISO(hoy, o.fechaVencimiento) }))
             .sort((a, b) => a.dias - b.dias);
         if (obPendientes.length > 0) {
@@ -2291,18 +2362,35 @@ export function initContabilidadModule(deps) {
         if (!grid) return;
 
         const esEspecial = state.perfilFiscal.condicionSeniat === 'especial';
+        const aplicaMuni = state.perfilFiscal.aplicaImpuestoMunicipal === true;
         if (btnSpe) btnSpe.style.display = esEspecial ? 'inline-flex' : 'none';
         if (infoCond) {
-            infoCond.innerHTML = esEspecial
-                ? `<strong>Modo Sujeto Pasivo Especial (Terminal ${esc(state.perfilFiscal.terminalRif)}):</strong> Puedes importar la Providencia SENIAT oficial para actualizar fechas exactas del terminal ${esc(state.perfilFiscal.terminalRif)}.`
-                : `<strong>Contribuyente Ordinario (RIF ${esc(state.perfilFiscal.rif)} • Terminal ${esc(state.perfilFiscal.terminalRif)}):</strong> IVA del 1 al ${state.parametros.diaLimiteIvaOrdinario}, Ret. ISLR primeros ${state.parametros.diaLimiteRetIslr} días, Municipal hasta el ${state.parametros.diaLimiteMunicipal} y Definitiva ISLR hasta el 31/03.`;
+            if (esEspecial) {
+                infoCond.innerHTML = `<strong>Modo Sujeto Pasivo Especial (Terminal ${esc(state.perfilFiscal.terminalRif)}):</strong> Puedes importar la Providencia SENIAT oficial para actualizar fechas exactas del terminal ${esc(state.perfilFiscal.terminalRif)}.${aplicaMuni ? '' : ' <span style="color:#475569;">(Sin Impuesto Municipal activo)</span>'}`;
+            } else {
+                const muniPart = aplicaMuni ? `, Municipal hasta el ${state.parametros.diaLimiteMunicipal}` : '';
+                infoCond.innerHTML = `<strong>Contribuyente Ordinario (RIF ${esc(state.perfilFiscal.rif)} • Terminal ${esc(state.perfilFiscal.terminalRif)}):</strong> IVA del 1 al ${state.parametros.diaLimiteIvaOrdinario}, Ret. ISLR primeros ${state.parametros.diaLimiteRetIslr} días${muniPart} y Definitiva ISLR hasta el 31/03.${aplicaMuni ? '' : ' <span style="color:#475569;">(Operación a puerta cerrada sin Impuesto Municipal activo)</span>'}`;
+            }
+        }
+
+        const selFiltroTipo = document.getElementById('contab-calendario-filtro-tipo');
+        if (selFiltroTipo) {
+            const optMuni = selFiltroTipo.querySelector('option[value="MUNICIPAL"]');
+            if (optMuni) {
+                optMuni.hidden = !aplicaMuni;
+                optMuni.disabled = !aplicaMuni;
+            }
+            if (!aplicaMuni && selFiltroTipo.value === 'MUNICIPAL') {
+                selFiltroTipo.value = 'todos';
+            }
         }
 
         const obligaciones = state.obligacionesPorAnio[String(state.anio)] || [];
-        const filtroTipo = document.getElementById('contab-calendario-filtro-tipo')?.value || 'todos';
+        const filtroTipo = selFiltroTipo?.value || 'todos';
         const filtroEstado = document.getElementById('contab-calendario-filtro-estado')?.value || 'todos';
 
         const filtradas = obligaciones.filter(ob => {
+            if (!aplicaMuni && ob.tipo === 'MUNICIPAL' && !ob.declarado) return false;
             if (filtroTipo !== 'todos' && ob.tipo !== filtroTipo) return false;
             if (filtroEstado === 'pendientes' && ob.declarado) return false;
             if (filtroEstado === 'declaradas' && !ob.declarado) return false;
@@ -2317,13 +2405,22 @@ export function initContabilidadModule(deps) {
         grid.innerHTML = filtradas.map(ob => {
             const sem = obtenerEstadoSemaforoObligacion(ob);
             const fVenc = parseFechaContable(ob.fechaVencimiento)?.dmy || ob.fechaVencimiento;
-            const tipoTag = ob.tipo === 'IVA' ? 'IVA Mensual' : (ob.tipo === 'RET_ISLR' ? 'Ret. ISLR' : (ob.tipo === 'MUNICIPAL' ? 'Municipal' : 'ISLR Anual'));
+            const tipoTag = ob.tipo === 'IVA'
+                ? 'IVA Mensual'
+                : (ob.tipo === 'RET_ISLR'
+                    ? 'Ret. ISLR'
+                    : (ob.tipo === 'MUNICIPAL'
+                        ? 'Municipal'
+                        : (ob.tipo === 'REGISTRO_MERCANTIL' ? 'Registro Mercantil' : 'ISLR Anual')));
+            const tipoStyle = ob.tipo === 'REGISTRO_MERCANTIL'
+                ? 'background:#ede9fe; color:#6d28d9; border:1px solid #ddd6fe;'
+                : 'background:#ffffff; color:#475569; border:1px solid #e2e8f0;';
 
             return `
                 <div style="background:${sem.bg}; border:1.5px solid ${sem.border}; border-radius:12px; padding:14px; display:flex; flex-direction:column; justify-content:space-between; gap:10px;">
                     <div>
                         <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:6px;">
-                            <span style="font-size:10.5px; font-weight:800; text-transform:uppercase; color:#475569; background:#ffffff; padding:2px 8px; border-radius:999px; border:1px solid #e2e8f0;">${esc(tipoTag)}</span>
+                            <span style="font-size:10.5px; font-weight:800; text-transform:uppercase; ${tipoStyle} padding:2px 8px; border-radius:999px;">${esc(tipoTag)}</span>
                             <span style="background:${sem.badgeBg}; color:${sem.badgeText}; padding:3px 8px; border-radius:999px; font-size:11px; font-weight:800;">
                                 ${sem.emoji} ${esc(sem.label)}
                             </span>
@@ -2331,6 +2428,7 @@ export function initContabilidadModule(deps) {
                         <div style="font-weight:800; font-size:14px; color:#0f172a; line-height:1.3;">${esc(ob.titulo)}</div>
                         <div style="font-size:12px; color:#475569; margin-top:4px;"><i class="fas fa-calendar-alt"></i> Vence: <strong>${esc(fVenc)}</strong></div>
                         <div style="font-size:11px; color:#64748b; margin-top:2px;">${esc(ob.ventanaTexto)}</div>
+                        ${ob.tipo === 'REGISTRO_MERCANTIL' && ob.nota ? `<div style="font-size:11px; color:#5b21b6; margin-top:4px;">⚖️ ${esc(ob.nota)}</div>` : ''}
                         ${ob.declarado ? `
                             <div style="margin-top:6px; font-size:11px; color:#166534; background:#dcfce7; padding:5px 8px; border-radius:6px;">
                                 ✅ Presentada el <strong>${esc(ob.fechaDeclaracion || 'N/A')}</strong>${ob.nroPlanilla ? ` • Planilla: <code>${esc(ob.nroPlanilla)}</code>` : ''}
@@ -2657,22 +2755,57 @@ export function initContabilidadModule(deps) {
     // =====================================================================
     // ⚙️ MODAL: PERFIL Y PARÁMETROS FISCALES (BLOQUE 1)
     // =====================================================================
+    window.toggleAplicaImpuestoMunicipalUI = function() {
+        const chk = document.getElementById('pf-aplica-municipal');
+        const activo = !!chk?.checked;
+        const inpAlicuota = document.getElementById('pt-municipal');
+        const inpDia = document.getElementById('pt-dia-muni');
+        const wrapAlicuota = document.getElementById('pt-municipal-wrap');
+        const wrapDia = document.getElementById('pt-dia-muni-wrap');
+        const avisoMuni = document.getElementById('pf-municipal-aviso');
+
+        if (inpAlicuota) {
+            inpAlicuota.disabled = !activo;
+            inpAlicuota.style.backgroundColor = activo ? '#ffffff' : '#f1f5f9';
+            inpAlicuota.style.color = activo ? '#0f172a' : '#94a3b8';
+        }
+        if (inpDia) {
+            inpDia.disabled = !activo;
+            inpDia.style.backgroundColor = activo ? '#ffffff' : '#f1f5f9';
+            inpDia.style.color = activo ? '#0f172a' : '#94a3b8';
+        }
+        if (wrapAlicuota) wrapAlicuota.style.opacity = activo ? '1' : '0.58';
+        if (wrapDia) wrapDia.style.opacity = activo ? '1' : '0.58';
+        if (avisoMuni) {
+            avisoMuni.style.display = activo ? 'none' : 'block';
+        }
+    };
+
     window.abrirModalPerfilFiscal = function() {
         const modal = document.getElementById('modal-contab-perfil');
         if (!modal) return;
         const p = state.perfilFiscal;
         const par = state.parametros;
 
-        document.getElementById('pf-razon-social').value = p.razonSocial || '';
-        document.getElementById('pf-rif').value = p.rif || '';
+        document.getElementById('pf-razon-social').value = p.razonSocial || DEFAULT_PERFIL_FISCAL.razonSocial;
+        document.getElementById('pf-rif').value = p.rif || DEFAULT_PERFIL_FISCAL.rif;
         document.getElementById('pf-condicion').value = p.condicionSeniat || 'ordinario';
         document.getElementById('pf-fecha-inicio').value = p.fechaInicioContabilidad || '2027-01-01';
         document.getElementById('pf-cierre').value = p.cierreEjercicio || '12-31';
 
+        const elDom = document.getElementById('pf-domicilio');
+        if (elDom) elDom.value = p.domicilioFiscal || DEFAULT_PERFIL_FISCAL.domicilioFiscal;
+        const elJur = document.getElementById('pf-jurisdiccion');
+        if (elJur) elJur.value = p.jurisdiccionSeniat || DEFAULT_PERFIL_FISCAL.jurisdiccionSeniat;
+        const elRub = document.getElementById('pf-rubro');
+        if (elRub) elRub.value = p.rubroObjeto || DEFAULT_PERFIL_FISCAL.rubroObjeto;
+        const elMuniChk = document.getElementById('pf-aplica-municipal');
+        if (elMuniChk) elMuniChk.checked = p.aplicaImpuestoMunicipal === true;
+
         document.getElementById('pt-iva-general').value = par.alicuotaIvaGeneral ?? 16;
         document.getElementById('pt-iva-reducida').value = par.alicuotaIvaReducida ?? 8;
         document.getElementById('pt-igtf').value = par.alicuotaIgtf ?? 3;
-        document.getElementById('pt-municipal').value = par.alicuotaMunicipal ?? 2.0;
+        document.getElementById('pt-municipal').value = par.alicuotaMunicipal ?? 0;
         document.getElementById('pt-dia-iva').value = par.diaLimiteIvaOrdinario ?? 15;
         document.getElementById('pt-dia-islr').value = par.diaLimiteRetIslr ?? 10;
         document.getElementById('pt-dia-muni').value = par.diaLimiteMunicipal ?? 15;
@@ -2680,6 +2813,7 @@ export function initContabilidadModule(deps) {
         document.getElementById('pt-vigente-desde').value = fechaHoyISO();
         document.getElementById('pt-gaceta-ref').value = '';
 
+        window.toggleAplicaImpuestoMunicipalUI();
         renderTramosIslrEditor(par.tramosIslrTarifa2 || DEFAULT_TRAMOS_ISLR);
         renderHistorialVigenciasModal(par.historialVigencias || []);
         modal.style.display = 'flex';
@@ -2737,13 +2871,22 @@ export function initContabilidadModule(deps) {
     window.guardarPerfilYParametrosFiscales = async function(e) {
         if (e) e.preventDefault();
         const rif = String(document.getElementById('pf-rif').value || '').trim().toUpperCase();
+        const elDom = document.getElementById('pf-domicilio');
+        const elJur = document.getElementById('pf-jurisdiccion');
+        const elRub = document.getElementById('pf-rubro');
+        const elMuniChk = document.getElementById('pf-aplica-municipal');
+
         const nuevoPerfil = {
             razonSocial: SecuritySanitizer.cleanText(document.getElementById('pf-razon-social').value, 160) || DEFAULT_PERFIL_FISCAL.razonSocial,
             rif: rif || DEFAULT_PERFIL_FISCAL.rif,
             terminalRif: extraerTerminalRif(rif || DEFAULT_PERFIL_FISCAL.rif),
             condicionSeniat: document.getElementById('pf-condicion').value === 'especial' ? 'especial' : 'ordinario',
             fechaInicioContabilidad: document.getElementById('pf-fecha-inicio').value || '2027-01-01',
-            cierreEjercicio: SecuritySanitizer.cleanText(document.getElementById('pf-cierre').value, 10) || '12-31'
+            cierreEjercicio: SecuritySanitizer.cleanText(document.getElementById('pf-cierre').value, 10) || '12-31',
+            domicilioFiscal: elDom ? (SecuritySanitizer.cleanText(elDom.value, 240) || DEFAULT_PERFIL_FISCAL.domicilioFiscal) : DEFAULT_PERFIL_FISCAL.domicilioFiscal,
+            jurisdiccionSeniat: elJur ? (SecuritySanitizer.cleanText(elJur.value, 180) || DEFAULT_PERFIL_FISCAL.jurisdiccionSeniat) : DEFAULT_PERFIL_FISCAL.jurisdiccionSeniat,
+            rubroObjeto: elRub ? (SecuritySanitizer.cleanText(elRub.value, 280) || DEFAULT_PERFIL_FISCAL.rubroObjeto) : DEFAULT_PERFIL_FISCAL.rubroObjeto,
+            aplicaImpuestoMunicipal: elMuniChk ? !!elMuniChk.checked : false
         };
 
         const tramos = [];
@@ -2761,11 +2904,16 @@ export function initContabilidadModule(deps) {
         const vigenteDesde = document.getElementById('pt-vigente-desde').value || fechaHoyISO();
         const gacetaRef = SecuritySanitizer.cleanText(document.getElementById('pt-gaceta-ref').value, 160) || 'Actualización Manual de Parámetros';
 
+        const rawMuniVal = document.getElementById('pt-municipal')?.value;
+        const alicuotaMuniVal = (rawMuniVal === '' || rawMuniVal === null || rawMuniVal === undefined)
+            ? 0
+            : Math.max(0, parseNum(rawMuniVal));
+
         const nuevosParametrosBase = {
             alicuotaIvaGeneral: parseNum(document.getElementById('pt-iva-general').value) || 16,
             alicuotaIvaReducida: parseNum(document.getElementById('pt-iva-reducida').value) || 8,
             alicuotaIgtf: parseNum(document.getElementById('pt-igtf').value) || 3,
-            alicuotaMunicipal: parseNum(document.getElementById('pt-municipal').value) || 2.0,
+            alicuotaMunicipal: alicuotaMuniVal,
             diaLimiteIvaOrdinario: Math.min(28, Math.max(1, parseInt(document.getElementById('pt-dia-iva').value || '15', 10))),
             diaLimiteRetIslr: Math.min(28, Math.max(1, parseInt(document.getElementById('pt-dia-islr').value || '10', 10))),
             diaLimiteMunicipal: Math.min(28, Math.max(1, parseInt(document.getElementById('pt-dia-muni').value || '15', 10))),
@@ -2779,7 +2927,7 @@ export function initContabilidadModule(deps) {
         const snapshot = {
             vigenteDesde,
             gaceta: gacetaRef,
-            resumen: `IVA ${nuevosParametrosBase.alicuotaIvaGeneral}%, IGTF ${nuevosParametrosBase.alicuotaIgtf}%, Municipal ${nuevosParametrosBase.alicuotaMunicipal}%, UT Bs. ${nuevosParametrosBase.valorUT}`,
+            resumen: `IVA ${nuevosParametrosBase.alicuotaIvaGeneral}%, IGTF ${nuevosParametrosBase.alicuotaIgtf}%, Municipal ${nuevosParametrosBase.alicuotaMunicipal}%${nuevoPerfil.aplicaImpuestoMunicipal ? '' : ' (Inactivo)'}, UT Bs. ${nuevosParametrosBase.valorUT}`,
             ...structuredCloneSafe(nuevosParametrosBase)
         };
         const idxExist = historial.findIndex(h => h.vigenteDesde === vigenteDesde);
@@ -4041,21 +4189,35 @@ Devuelve SOLO JSON válido con este formato:
 
         try {
             const hoy = fechaHoyISO();
+            const p = state.perfilFiscal || DEFAULT_PERFIL_FISCAL;
+            const razonOficial = p.razonSocial || 'INVERSIONES FB PARTS, C.A.';
+            const jurisdiccion = p.jurisdiccionSeniat || DEFAULT_PERFIL_FISCAL.jurisdiccionSeniat;
+            const rubro = p.rubroObjeto || DEFAULT_PERFIL_FISCAL.rubroObjeto;
+            const domicilio = p.domicilioFiscal || DEFAULT_PERFIL_FISCAL.domicilioFiscal;
+            const muniActivo = p.aplicaImpuestoMunicipal === true;
+
             const paramResumen = JSON.stringify({
                 alicuotaIvaGeneral: state.parametros.alicuotaIvaGeneral,
                 alicuotaIvaReducida: state.parametros.alicuotaIvaReducida,
                 alicuotaIgtf: state.parametros.alicuotaIgtf,
-                alicuotaMunicipal: state.parametros.alicuotaMunicipal,
+                alicuotaMunicipal: muniActivo ? state.parametros.alicuotaMunicipal : 0,
+                aplicaImpuestoMunicipal: muniActivo,
                 diaLimiteIvaOrdinario: state.parametros.diaLimiteIvaOrdinario,
                 diaLimiteRetIslr: state.parametros.diaLimiteRetIslr,
                 diaLimiteMunicipal: state.parametros.diaLimiteMunicipal,
                 valorUT: state.parametros.valorUT
             });
 
-            const promptSistema = `Eres un Auditor Tributario Senior especialista en Derecho Tributario Venezolano asesorando a "Inversiones F&B Parts, C.A." (RIF: ${state.perfilFiscal.rif}, Contribuyente ${state.perfilFiscal.condicionSeniat}).
+            const promptSistema = `Eres un Auditor Tributario Senior especialista en Derecho Tributario Venezolano asesorando a "${razonOficial}" (RIF: ${p.rif || 'J-50397111-8'}, Terminal ${p.terminalRif || '8'}).
+PERFIL LEGAL Y TRIBUTARIO OFICIAL:
+- Condición SENIAT: ${p.condicionSeniat === 'especial' ? 'Sujeto Pasivo Especial (SPE)' : 'Contribuyente Ordinario del IVA (sujeto a retención del 75% de IVA por clientes agentes de retención SPE)'}.
+- Jurisdicción SENIAT: ${jurisdiccion}.
+- Domicilio Fiscal: ${domicilio}.
+- Rubro / Objeto Social: ${rubro}.
+- Impuesto Municipal / Patente: ${muniActivo ? 'ACTIVO (aplica declaración municipal)' : 'NO APLICA actualmente (operación a puerta cerrada sin Patente Municipal activa — priorizar tributos nacionales SENIAT e importaciones; mencionar municipal solo como referencia secundaria si hay reforma nacional relevante)'}.
 Fecha de consulta: ${hoy}.
 REGLA ANTI-ALUCINACIÓN OBLIGATORIA:
-1. Utiliza Google Search Grounding para consultar fuentes reales y vigentes de Venezuela (2025/2026/2027).
+1. Utiliza búsqueda web real para consultar fuentes reales y vigentes de Venezuela (2025/2026/2027), priorizando normativa relevante al sector de repuestos/autopartes, importaciones/aduanas (DUA) y Contribuyentes Ordinarios del IVA con retenciones SPE del 75%.
 2. Devuelve ÚNICAMENTE cambios respaldados por fuentes reales citando Número de Gaceta Oficial o Providencia Administrativa SENIAT, fecha de publicación y fuente.
 3. Si un tema sigue siendo propuesta, anteproyecto o rumor sin Gaceta Oficial publicada, colócalo EXCLUSIVAMENTE en "enDiscusion" y declara explícitamente "Sin cambios confirmados en Gaceta Oficial" en "cambiosOficiales" para ese tema.
 4. Compara contra nuestros parámetros actuales: ${paramResumen}. Solo incluye entradas en "cambiosParametrosNivel1" si existe una Gaceta/Providencia oficial publicada que cambie alguno de estos campos: alicuotaIvaGeneral, alicuotaIvaReducida, alicuotaIgtf, alicuotaMunicipal, diaLimiteIvaOrdinario, diaLimiteRetIslr, diaLimiteMunicipal, valorUT, tramosIslrTarifa2.
@@ -4077,9 +4239,9 @@ REGLA ANTI-ALUCINACIÓN OBLIGATORIA:
   ]
 }`;
 
-            const promptUsuario = `Busca novedades oficiales vigentes en Venezuela sobre:
+            const promptUsuario = `Busca novedades oficiales vigentes en Venezuela para "${razonOficial}" (${jurisdiccion}, sector repuestos/autopartes e importaciones, ${p.condicionSeniat === 'especial' ? 'SPE' : 'Contribuyente Ordinario del IVA con 75% retención por agentes SPE'}, Impuesto Municipal ${muniActivo ? 'activo' : 'inactivo'}) sobre:
 1) Reforma Tributaria 2026/2027 y reformas al Código Orgánico Tributario, IVA, IGTF o ISLR.
-2) Providencias recientes del SENIAT (incluyendo facturación digital / máquinas fiscales y calificación de Sujetos Pasivos Especiales).
+2) Providencias recientes del SENIAT (facturación digital / máquinas fiscales, retenciones de IVA 75% por SPE, calificación de Sujetos Pasivos Especiales e importaciones de repuestos).
 3) Valor oficial vigente de la Unidad Tributaria (UT) publicado por el SENIAT en Gaceta Oficial.
 4) Cambios en alícuotas de IVA (general/reducida), IGTF, ISLR o Ley Orgánica de Coordinación y Armonización de las Potestades Tributarias de los Estados y Municipios (Impuesto Municipal).
 Separa estrictamente "✅ Oficial en Gaceta" de "⚠️ En Discusión / Proyecto".`;
@@ -4174,11 +4336,23 @@ Separa estrictamente "✅ Oficial en Gaceta" de "⚠️ En Discusión / Proyecto
         if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Comparando contra parámetros...'; }
 
         try {
-            const promptSistema = `Eres un Auditor Tributario Venezolano. Analiza la Gaceta Oficial o Providencia adjunta y compárala contra la configuración actual de "Inversiones F&B Parts, C.A.":
+            const p = state.perfilFiscal || DEFAULT_PERFIL_FISCAL;
+            const razonOficial = p.razonSocial || 'INVERSIONES FB PARTS, C.A.';
+            const jurisdiccion = p.jurisdiccionSeniat || DEFAULT_PERFIL_FISCAL.jurisdiccionSeniat;
+            const rubro = p.rubroObjeto || DEFAULT_PERFIL_FISCAL.rubroObjeto;
+            const muniActivo = p.aplicaImpuestoMunicipal === true;
+
+            const promptSistema = `Eres un Auditor Tributario Venezolano. Analiza la Gaceta Oficial o Providencia adjunta y compárala contra la configuración actual de "${razonOficial}" (RIF: ${p.rif || 'J-50397111-8'}):
+- Jurisdicción SENIAT: ${jurisdiccion}
+- Condición: ${p.condicionSeniat === 'especial' ? 'Sujeto Pasivo Especial (SPE)' : 'Contribuyente Ordinario del IVA (sujeto a retención del 75% por agentes SPE)'}
+- Rubro / Objeto: ${rubro}
+- Impuesto Municipal / Patente: ${muniActivo ? 'ACTIVO' : 'NO APLICA actualmente (operación a puerta cerrada sin Patente Municipal activa)'}
+Parámetros actuales:
 ${JSON.stringify(state.parametros, null, 2)}
 
 REGLA ESTRICTA:
 - Extrae únicamente disposiciones presentes en el documento/texto suministrado. Nunca inventes números de Gaceta, tasas ni fechas.
+- Prioriza el impacto real en el sector repuestos/autopartes e importaciones y en Contribuyente Ordinario del IVA (75% retención SPE).
 - Clasifica cambios numéricos directos en "cambiosParametrosNivel1" (campos permitidos: alicuotaIvaGeneral, alicuotaIvaReducida, alicuotaIgtf, alicuotaMunicipal, diaLimiteIvaOrdinario, diaLimiteRetIslr, diaLimiteMunicipal, valorUT, tramosIslrTarifa2).
 - Clasifica nuevos tributos, nuevas columnas de Libros o nuevas fórmulas que requieran editar código en "cambiosEstructuralesNivel2" generando un prompt técnico claro para Antigravity.
 Responde ÚNICAMENTE con JSON válido:
@@ -4193,7 +4367,7 @@ Responde ÚNICAMENTE con JSON válido:
 
             const res = await ejecutarGeminiREST({
                 promptSistema,
-                promptUsuario: texto || 'Analiza el documento oficial adjunto y detecta qué parámetros tributarios o estructuras contables cambian para Inversiones F&B Parts, C.A.',
+                promptUsuario: texto || `Analiza el documento oficial adjunto y detecta qué parámetros tributarios o estructuras contables cambian para ${razonOficial}.`,
                 usarGoogleSearch: false,
                 adjuntos: state.gacetaAdjuntos
             });

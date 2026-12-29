@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
     <script>
-        window.FB_PWA_VERSION = '2026.12.29-v35';
+        window.FB_PWA_VERSION = '2026.12.29-v36';
         window._pwaErroresLog = window._pwaErroresLog || [];
         window.registrarErrorPWA = function(tipo, mensaje, archivo, linea) {
             try {
@@ -182,8 +182,8 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js" crossorigin="anonymous"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js" crossorigin="anonymous"></script>
 
-    <link rel="stylesheet" href="styles.css?v=20261229_v35">
-    <link rel="stylesheet" href="styles-mobile-admin.css?v=20261229_v35">
+    <link rel="stylesheet" href="styles.css?v=20261229_v36">
+    <link rel="stylesheet" href="styles-mobile-admin.css?v=20261229_v36">
 
     <style>
 
@@ -1499,7 +1499,7 @@
                     </button>
                 </div>
                 <div id="sidebar-pwa-version-box" class="text-center text-[10px] text-gray-400 font-mono">
-                    PWA v<span id="sidebar-pwa-version">2026.12.29-v35</span>
+                    PWA v<span id="sidebar-pwa-version">2026.12.29-v36</span>
                 </div>
             </div>
         </aside>
@@ -4907,6 +4907,7 @@
                                     <option value="RET_ISLR">Retenciones ISLR</option>
                                     <option value="MUNICIPAL">Impuesto Municipal</option>
                                     <option value="ISLR_ANUAL">Definitiva ISLR Anual</option>
+                                    <option value="REGISTRO_MERCANTIL">Registro Mercantil</option>
                                 </select>
                                 <select id="contab-calendario-filtro-estado" onchange="window.filtrarCalendarioContab()" style="padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 13px;">
                                     <option value="todos">Todos los estados</option>
@@ -6185,7 +6186,7 @@
                 <div style="background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 10px; padding: 12px;">
                     <div style="font-size: 13px; font-weight: 800; color: #385723; margin-bottom: 10px;">1. Perfil Fiscal (<code>configuracion/perfil_fiscal</code>)</div>
                     <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px;">
-                        <div class="form-group" style="margin: 0;"><label>Razón Social</label><input type="text" id="pf-razon-social" required></div>
+                        <div class="form-group" style="margin: 0;"><label>Razón Social</label><input type="text" id="pf-razon-social" placeholder="INVERSIONES FB PARTS, C.A." required></div>
                         <div class="form-group" style="margin: 0;"><label>RIF</label><input type="text" id="pf-rif" placeholder="J-50397111-8" required></div>
                         <div class="form-group" style="margin: 0;">
                             <label>Condición SENIAT</label>
@@ -6196,6 +6197,18 @@
                         </div>
                         <div class="form-group" style="margin: 0;"><label>Arranque Contabilidad (Fecha)</label><input type="date" id="pf-fecha-inicio" required></div>
                         <div class="form-group" style="margin: 0;"><label>Cierre Ejercicio (MM-DD)</label><input type="text" id="pf-cierre" value="12-31" required></div>
+                        <div class="form-group" style="margin: 0;"><label>Jurisdicción SENIAT</label><input type="text" id="pf-jurisdiccion" placeholder="Gerencia Regional de Tributos Internos Libertador"></div>
+                        <div class="form-group" style="margin: 0; grid-column: 1 / -1;"><label>Domicilio Fiscal (RIF / Registro Mercantil)</label><input type="text" id="pf-domicilio" placeholder="Av. Panteón, Casa Nro. 20, Sector Norte 9, Caracas, Distrito Capital"></div>
+                        <div class="form-group" style="margin: 0; grid-column: 1 / -1;"><label>Rubro / Objeto Social</label><input type="text" id="pf-rubro" placeholder="Compra, venta al mayor y detal, distribución e importación de repuestos, autopartes y accesorios automotrices e industriales"></div>
+                        <div style="grid-column: 1 / -1; background: #fffbeb; border: 1px solid #fde68a; border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; gap: 4px;">
+                            <label style="display: flex; align-items: center; gap: 8px; cursor: pointer; font-weight: 700; font-size: 13px; color: #0f172a; margin: 0;">
+                                <input type="checkbox" id="pf-aplica-municipal" onchange="window.toggleAplicaImpuestoMunicipalUI()" style="width: 16px; height: 16px; accent-color: #385723;">
+                                <span>Aplica Impuesto Municipal / Patente Activa</span>
+                            </label>
+                            <div id="pf-municipal-aviso" style="font-size: 11.5px; color: #92400e;">
+                                Operación actual a puerta cerrada sin Patente Municipal activa: se omiten obligaciones y alertas municipales (puedes activarlo aquí cuando tramites patente).
+                            </div>
+                        </div>
                     </div>
                 </div>
 
@@ -6205,10 +6218,10 @@
                         <div class="form-group" style="margin: 0;"><label>Alícuota IVA General (%)</label><input type="number" step="0.1" id="pt-iva-general" required></div>
                         <div class="form-group" style="margin: 0;"><label>Alícuota IVA Reducida (%)</label><input type="number" step="0.1" id="pt-iva-reducida" required></div>
                         <div class="form-group" style="margin: 0;"><label>Alícuota IGTF (%)</label><input type="number" step="0.1" id="pt-igtf" required></div>
-                        <div class="form-group" style="margin: 0;"><label>Alícuota Municipal (%)</label><input type="number" step="0.01" id="pt-municipal" required></div>
+                        <div class="form-group" id="pt-municipal-wrap" style="margin: 0;"><label>Alícuota Municipal (%)</label><input type="number" step="0.01" min="0" id="pt-municipal"></div>
                         <div class="form-group" style="margin: 0;"><label>Día Límite IVA Ord.</label><input type="number" min="1" max="28" id="pt-dia-iva" required></div>
                         <div class="form-group" style="margin: 0;"><label>Día Límite Ret. ISLR</label><input type="number" min="1" max="28" id="pt-dia-islr" required></div>
-                        <div class="form-group" style="margin: 0;"><label>Día Límite Municipal</label><input type="number" min="1" max="28" id="pt-dia-muni" required></div>
+                        <div class="form-group" id="pt-dia-muni-wrap" style="margin: 0;"><label>Día Límite Municipal</label><input type="number" min="1" max="28" id="pt-dia-muni"></div>
                         <div class="form-group" style="margin: 0;"><label>Valor UT Vigente (Bs)</label><input type="number" step="0.01" min="0.01" id="pt-valor-ut" required></div>
                     </div>
                     <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; margin-top: 10px; padding-top: 10px; border-top: 1px dashed #cbd5e1;">
@@ -7673,7 +7686,7 @@
             }
         }, 8000);
     </script>
-    <script type="module" src="admin_logic.js?v=20261229_v35"></script>
+    <script type="module" src="admin_logic.js?v=20261229_v36"></script>
 
 
     <!-- MODAL AUDITORIA INTERNA -->
@@ -8614,7 +8627,7 @@
             </button>
         </div>
         <div style="text-align: center; font-size: 10px; color: #94a3b8; padding: 4px 12px calc(6px + env(safe-area-inset-bottom, 0px)) 12px; font-family: monospace; background: #fafafa;">
-            F&B Parts Admin PWA v2026.12.29-v35
+            F&B Parts Admin PWA v2026.12.29-v36
         </div>
     </div>
 
