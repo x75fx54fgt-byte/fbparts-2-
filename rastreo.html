@@ -6,6 +6,7 @@
     <title>Rastreo de Despacho Oficial • Inversiones FB Parts</title>
 
     <!-- PWA & Mobile Meta Tags -->
+    <meta name="fb-pwa-version" content="2026.12.29-v33">
     <meta name="theme-color" content="#385723">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -485,11 +486,12 @@
         <div class="max-w-3xl mx-auto px-4 py-4 text-center text-xs text-gray-500 space-y-1">
             <div class="font-oswald font-bold text-gray-700 uppercase tracking-wider">Inversiones FB Parts • Despacho Nacional &amp; Delivery</div>
             <p>Caracas, Venezuela • Repuestos Automotrices Genuinos y Envíos Garantizados</p>
-            <p class="text-[11px] text-gray-400">© 2026 Inversiones FB Parts C.A. Todos los derechos reservados.</p>
+            <p class="text-[11px] text-gray-400">© 2026 Inversiones FB Parts C.A. Todos los derechos reservados. • <span id="rastreo-pwa-version">v2026.12.29-v33</span></p>
         </div>
     </footer>
 
     <script>
+        window.FB_PWA_VERSION = '2026.12.29-v33';
         const GOOGLE_MAPS_EMBED_API_KEY = 'AIzaSyC01Xs2xANGhK7P4mV5fcIwZDI2iRC1IOw';
         const FIREBASE_CONFIG = {
             apiKey: "AIzaSyC9bOFYHL68yoksRU9G2dwLSxCfMrSW-ew",
@@ -825,6 +827,28 @@
                     historialMovimientos: gItem?.historialMovimientos || []
                 };
                 docVuelo.pasaPorSucursal = resolverPasaPorSucursalRastreo(docVuelo, pedidoContexto);
+                if (!docVuelo.pasaPorSucursal && Array.isArray(pedidoContexto.rutaPuntos) && pedidoContexto.rutaPuntos.length > 0) {
+                    const ptsOrd = [...pedidoContexto.rutaPuntos].sort((a, b) => (a.orden || 0) - (b.orden || 0));
+                    const entregas = ptsOrd.filter(pt => String(pt?.rawTipo || pt?.tipo || '').toLowerCase().includes('entrega'));
+                    const ultima = ptsOrd[ptsOrd.length - 1];
+                    const pEnt = entregas.length > 0 ? entregas[entregas.length - 1] : (ultima && !String(ultima?.rawTipo || ultima?.tipo || '').toLowerCase().includes('retiro') ? ultima : null);
+                    if (pEnt) {
+                        const latP = Number(pEnt.lat);
+                        const lngP = Number(pEnt.lng);
+                        const okP = Number.isFinite(latP) && Number.isFinite(lngP) && (Math.abs(latP) > 0.0001 || Math.abs(lngP) > 0.0001);
+                        const rawL = String(pEnt.linkMaps || pEnt.urlFinalMaps || '').trim();
+                        const linkP = /^https:\/\/[^\s<>"{}|\\^`[\]]+$/i.test(rawL) ? rawL : '';
+                        if (okP || linkP) {
+                            docVuelo.ubicacionEntregaFinal = {
+                                lat: okP ? latP : null,
+                                lng: okP ? lngP : null,
+                                linkMaps: linkP,
+                                direccion: String(pEnt.ubicacion || '').trim(),
+                                etiqueta: 'Entrega Directa'
+                            };
+                        }
+                    }
+                }
                 return fusionarTramoInternacionalEnDoc(docVuelo, pedidoContexto);
             }
 
@@ -1309,7 +1333,7 @@
             if (!txtLimpio || txtLimpio.length < 3) return true;
             const norm = normalizarTextoRastreo(txtLimpio);
             if (!norm || norm === 'venezuela' || norm === 'n/a' || norm === 's/n') return true;
-            return /^(en\s+transito|en\s+camino|en\s+ruta|movimiento\s+registrado|actualizacion|despacho\s+registrado|despacho\s+activo|entregado\s+al\s+cliente|recibido\s+en\s+agencia|guia\s+creada|red\s+logistica|sede\s+principal|direccion\s+acordada)/.test(norm);
+            return /^(en\s+transito|en\s+camino|en\s+ruta|movimiento\s+registrado|actualizacion|despacho\s+registrado|despacho\s+activo|entregado\s+al\s+cliente|recibido\s+en\s+agencia|guia\s+creada|red\s+logistica|sede\s+principal|direccion\s+acordada|entrega\s+directa|inversiones\s+f&?b\s+parts)/.test(norm);
         }
 
         function construirConsultaMapaSede(data, estadoFinal, ultimoEvento) {
@@ -1335,8 +1359,11 @@
                 return { visible: false };
             }
 
-            // REGLA 1.5 — Retiro en Tienda / Sede F&B Parts (excluyendo pedidos en importación)
-            if ((normEnvio.includes('retiro') || normEnvio.includes('tienda fb') || normEnvio.includes('local')) && !normEnvio.includes('inversiones f&b parts')) {
+            // REGLA 1.5 — Retiro en Tienda / Oficina F&B Parts (SOLO cuando es explícitamente retiro en tienda/oficina)
+            const esRetiroExplicitoTienda = /(retiro\s+en\s+(tienda|oficina|sede)|retiro\s+personal|tienda\s+f&?b|oficina\s+f&?b)/.test(normEnvio)
+                && !normEnvio.includes('entrega directa')
+                && !esEncomiendaNacionalSede;
+            if (esRetiroExplicitoTienda) {
                 return {
                     visible: true,
                     modo: 'place',
@@ -1345,8 +1372,8 @@
                 };
             }
 
-            // Delivery / Motorizado sin sede física pública
-            if (normEnvio.includes('motorizado') || normEnvio.includes('delivery')) {
+            // Delivery / Motorizado / Entrega directa sin sede física pública
+            if (normEnvio.includes('motorizado') || normEnvio.includes('delivery') || normEnvio.includes('entrega directa')) {
                 return { visible: false };
             }
 
@@ -1455,6 +1482,68 @@
 
             if (!seccion || !iframe) return;
 
+            const btnSpan = btnLlegar ? btnLlegar.querySelector('span') : null;
+            const pasaSucursal = resolverPasaPorSucursalRastreo(data);
+
+            // CASO A — Entrega Directa (pasaPorSucursal === false): NUNCA usar sede F&B Parts como fallback
+            if (!pasaSucursal) {
+                const uef = (data && data.ubicacionEntregaFinal && typeof data.ubicacionEntregaFinal === 'object')
+                    ? data.ubicacionEntregaFinal
+                    : null;
+
+                const latNum = (uef && uef.lat !== null && uef.lat !== undefined && uef.lat !== '') ? Number(uef.lat) : NaN;
+                const lngNum = (uef && uef.lng !== null && uef.lng !== undefined && uef.lng !== '') ? Number(uef.lng) : NaN;
+                const tieneCoords = Number.isFinite(latNum) && Number.isFinite(lngNum)
+                    && (Math.abs(latNum) > 0.0001 || Math.abs(lngNum) > 0.0001)
+                    && latNum >= -90 && latNum <= 90 && lngNum >= -180 && lngNum <= 180;
+
+                const rawLink = String(uef?.linkMaps || '').trim();
+                const linkMapsValido = /^https:\/\/[^\s<>"{}|\\^`[\]]+$/i.test(rawLink) ? rawLink : '';
+
+                const dirRaw = String(uef?.direccion || '').trim();
+                const dirNorm = normalizarTextoRastreo(dirRaw);
+                const dirEsInvalida = !dirRaw || dirNorm.includes('inversiones fb parts') || dirNorm.includes('inversiones f&b parts') || dirNorm === 'entrega directa' || dirNorm.includes('panteon') || dirNorm.includes('porvenir');
+                const subtituloDirecto = dirEsInvalida ? 'Entrega directa al destinatario' : dirRaw;
+
+                if (!tieneCoords && !linkMapsValido) {
+                    seccion.classList.add('hidden');
+                    iframe.removeAttribute('src');
+                    _mapaPendienteUrl = '';
+                    return;
+                }
+
+                seccion.className = 'bg-white rounded-2xl p-4 sm:p-5 shadow-sm border border-emerald-200 transition-all';
+                if (tituloEl) tituloEl.textContent = estadoFinal === 'entregado' ? '📍 Punto de Entrega Final' : '📍 Ubicación de Entrega';
+                if (badgeEl) badgeEl.classList.add('hidden');
+                if (nombreEl) nombreEl.textContent = subtituloDirecto;
+                if (wrapBtnEntregado) wrapBtnEntregado.classList.add('hidden');
+
+                if (tieneCoords) {
+                    const coordPair = `${latNum},${lngNum}`;
+                    const embedDirect = `https://maps.google.com/maps?q=${encodeURIComponent(coordPair)}&z=16&output=embed`;
+                    const mapsHref = linkMapsValido || `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(coordPair)}`;
+                    _mapaPendienteUrl = embedDirect;
+                    if (btnLlegar) {
+                        btnLlegar.href = mapsHref;
+                        if (btnSpan) btnSpan.textContent = 'Cómo llegar';
+                        btnLlegar.classList.remove('hidden');
+                    }
+                    if (wrapIframe) wrapIframe.classList.remove('hidden');
+                    iframe.src = embedDirect;
+                } else {
+                    _mapaPendienteUrl = '';
+                    iframe.removeAttribute('src');
+                    if (wrapIframe) wrapIframe.classList.add('hidden');
+                    if (btnLlegar) {
+                        btnLlegar.href = linkMapsValido;
+                        if (btnSpan) btnSpan.textContent = 'Ver ubicación en Maps';
+                        btnLlegar.classList.remove('hidden');
+                    }
+                }
+                return;
+            }
+
+            // CASO B — Envío por Agencia (Tealca/Zoom/MRW) o Retiro explícito en Oficina
             const consulta = construirConsultaMapaSede(data, estadoFinal, ultimoEvento);
             if (!consulta || !consulta.visible) {
                 seccion.classList.add('hidden');
@@ -1468,16 +1557,17 @@
             const mapsLink = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(consulta.query)}`;
             _mapaPendienteUrl = embedUrl;
 
-            if (nombreEl) nombreEl.innerText = consulta.etiqueta || consulta.query;
+            if (nombreEl) nombreEl.textContent = consulta.etiqueta || consulta.query;
             if (btnLlegar) {
                 btnLlegar.href = mapsLink;
+                if (btnSpan) btnSpan.textContent = 'Cómo llegar';
                 btnLlegar.classList.remove('hidden');
             }
 
             if (estadoFinal === 'en_origen') {
                 // REGLA 2: Registrado en Oficina Nacional de Origen
                 seccion.className = 'bg-white rounded-2xl p-4 sm:p-5 shadow-sm border border-amber-300 transition-all';
-                if (tituloEl) tituloEl.innerHTML = '🏢 Registrado en Oficina de Origen';
+                if (tituloEl) tituloEl.textContent = '🏢 Registrado en Oficina de Origen';
                 if (badgeEl) badgeEl.classList.add('hidden');
                 if (wrapBtnEntregado) wrapBtnEntregado.classList.add('hidden');
                 if (wrapIframe) wrapIframe.classList.remove('hidden');
@@ -1485,7 +1575,7 @@
             } else if (estadoFinal === 'en_sucursal') {
                 // REGLA 4: En Oficina de Entrega / Destino
                 seccion.className = 'bg-white rounded-2xl p-4 sm:p-5 shadow-sm border-2 border-[#385723] transition-all';
-                if (tituloEl) tituloEl.innerHTML = '📍 Disponible en Oficina de Entrega';
+                if (tituloEl) tituloEl.textContent = '📍 Disponible en Oficina de Entrega';
                 if (badgeEl) badgeEl.classList.remove('hidden');
                 if (wrapBtnEntregado) wrapBtnEntregado.classList.add('hidden');
                 if (wrapIframe) wrapIframe.classList.remove('hidden');
@@ -1493,7 +1583,7 @@
             } else if (estadoFinal === 'entregado') {
                 // REGLA 5: Entregado — colapsado por defecto con botón discreto
                 seccion.className = 'bg-white rounded-2xl p-4 sm:p-5 shadow-sm border border-gray-200/80 transition-all';
-                if (tituloEl) tituloEl.innerHTML = '📍 Oficina de Entrega Final';
+                if (tituloEl) tituloEl.textContent = '📍 Oficina de Entrega Final';
                 if (badgeEl) badgeEl.classList.add('hidden');
                 if (wrapBtnEntregado) wrapBtnEntregado.classList.remove('hidden');
                 if (wrapIframe) wrapIframe.classList.add('hidden');

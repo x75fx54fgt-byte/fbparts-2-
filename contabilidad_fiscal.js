@@ -3675,20 +3675,32 @@ export function initContabilidadModule(deps) {
     // =====================================================================
     // 🤖 GEMINI API REST + GOOGLE SEARCH GROUNDING + MULTIMODAL (BLOQUE 6 & 7)
     // =====================================================================
-    window.configurarGeminiKeyContabilidad = function() {
-        if (typeof window.obtenerApiKeyGemini === 'function') {
+    window.configurarGeminiKeyContabilidad = async function() {
+        if (typeof window.configurarApiKeyGeminiAsync === 'function') {
+            const k = await window.configurarApiKeyGeminiAsync();
+            if (k) toast('success', 'Gemini API Key guardada en Firestore');
+        } else if (typeof window.obtenerApiKeyGemini === 'function') {
             const k = window.obtenerApiKeyGemini(true);
             if (k) toast('success', 'Gemini API Key configurada');
         } else {
-            alert('Función obtenerApiKeyGemini no disponible.');
+            alert('Función de configuración de Gemini API Key no disponible.');
         }
     };
 
-    function obtenerGeminiKeySilenciosa(pedirSiFalta = true) {
+    async function obtenerGeminiKeySilenciosaAsync(pedirSiFalta = true) {
+        if (typeof window.cargarConfigGeminiIA === 'function') {
+            try { await window.cargarConfigGeminiIA(); } catch (_) {}
+        }
         let key = '';
         if (typeof window.obtenerApiKeyGemini === 'function') {
             key = window.obtenerApiKeyGemini(false);
-            if (!key && pedirSiFalta) key = window.obtenerApiKeyGemini(true);
+            if (!key && pedirSiFalta) {
+                if (typeof window.configurarApiKeyGeminiAsync === 'function') {
+                    key = await window.configurarApiKeyGeminiAsync();
+                } else {
+                    key = window.obtenerApiKeyGemini(true);
+                }
+            }
         }
         return key;
     }
@@ -3713,67 +3725,32 @@ export function initContabilidadModule(deps) {
     }
 
     async function ejecutarGeminiREST({ promptSistema, promptUsuario, usarGoogleSearch = false, adjuntos = [] }) {
-        const apiKey = obtenerGeminiKeySilenciosa(true);
+        const apiKey = await obtenerGeminiKeySilenciosaAsync(true);
         if (!apiKey) {
-            throw new Error('Se requiere una Gemini API Key activa para esta consulta.');
+            throw new Error('Se requiere una Gemini API Key activa para esta consulta. Configúrala con el botón "🔑 API Key Gemini".');
         }
 
-        const parts = [{ text: promptUsuario }];
-        (adjuntos || []).forEach(adj => {
-            if (adj?.base64 && adj?.mimeType) {
-                parts.push({ inline_data: { mime_type: adj.mimeType, data: adj.base64 } });
-            }
-        });
-
-        const payload = {
-            systemInstruction: { parts: [{ text: promptSistema }] },
-            contents: [{ parts }],
-            generationConfig: {
-                temperature: 0.1
-            }
-        };
-
-        if (usarGoogleSearch) {
-            // Google Search Grounding obligatorio según especificación
-            payload.tools = [{ google_search: {} }];
-        } else {
-            payload.generationConfig.responseMimeType = 'application/json';
+        if (typeof window.llamarGeminiIA === 'function') {
+            const res = await window.llamarGeminiIA({
+                apiKey,
+                systemInstruction: promptSistema,
+                prompt: promptUsuario,
+                adjuntos,
+                tools: usarGoogleSearch ? [{ google_search: {} }] : undefined,
+                generationConfig: usarGoogleSearch
+                    ? { temperature: 0.1 }
+                    : { temperature: 0.1, responseMimeType: 'application/json' },
+                pedirSiFalta: true
+            });
+            return {
+                rawText: res.rawText || '',
+                json: extraerJsonTolerante(res.rawText || ''),
+                fuentes: res.fuentes || [],
+                model: res.model || 'gemini-3.8-flash'
+            };
         }
 
-        const modelos = usarGoogleSearch ? ['gemini-2.5-flash', 'gemini-2.0-flash'] : ['gemini-2.0-flash', 'gemini-2.5-flash'];
-        let lastErr = '';
-
-        for (const model of modelos) {
-            try {
-                const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
-                const resp = await fetch(url, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(payload)
-                });
-                if (!resp.ok) {
-                    const errBody = await resp.text().catch(() => '');
-                    lastErr = `Gemini ${model} HTTP ${resp.status}: ${errBody.slice(0, 180)}`;
-                    continue;
-                }
-                const data = await resp.json();
-                const cand = data?.candidates?.[0] || {};
-                const rawText = (cand?.content?.parts || []).map(p => p.text || '').join('\n');
-                const groundingMeta = cand?.groundingMetadata || null;
-                const fuentes = [];
-                if (groundingMeta && Array.isArray(groundingMeta.groundingChunks)) {
-                    groundingMeta.groundingChunks.forEach(ch => {
-                        if (ch?.web?.uri) {
-                            fuentes.push({ uri: ch.web.uri, title: ch.web.title || ch.web.uri });
-                        }
-                    });
-                }
-                return { rawText, json: extraerJsonTolerante(rawText), fuentes, model };
-            } catch (e) {
-                lastErr = e?.message || 'Error de red';
-            }
-        }
-        throw new Error(lastErr || 'No se pudo conectar con Gemini API.');
+        throw new Error('El motor centralizado window.llamarGeminiIA no está inicializado.');
     }
 
     // Importar Providencia SENIAT SPE Terminal 8 (Bloque 6)
@@ -3869,7 +3846,8 @@ Devuelve SOLO JSON válido con este formato:
                 }
             }
         } catch (err) {
-            alert('Error analizando Providencia SPE: ' + err.message);
+            const msgErr = err?.userMessage || err?.message || 'Error analizando la Providencia SPE.';
+            alert(msgErr);
         } finally {
             if (btn) { btn.disabled = false; btn.innerHTML = '✨ Extraer Fechas Terminal ' + esc(terminal); }
         }
@@ -4008,8 +3986,15 @@ Separa estrictamente "✅ Oficial en Gaceta" de "⚠️ En Discusión / Proyecto
             if (typeof window.actualizarCentroAlertas === 'function') window.actualizarCentroAlertas();
             toast('success', 'Consulta en Gaceta Oficial completada');
         } catch (err) {
-            console.error(err);
-            alert('Error consultando Gaceta Oficial con IA: ' + err.message);
+            console.error('[Radar Gaceta IA]', err);
+            const msgLimpio = err?.userMessage || err?.message || 'No se pudo consultar la Gaceta Oficial con Gemini IA.';
+            const resBox = document.getElementById('contab-radar-resultado-activo');
+            if (resBox) {
+                resBox.innerHTML = `<div style="background:#fef2f2; border:1.5px solid #fca5a5; color:#991b1b; padding:12px 14px; border-radius:10px; font-size:13px; line-height:1.45;">
+                    <strong>⚠️ Consulta en Gaceta Oficial / SENIAT no completada:</strong><br>${esc(msgLimpio)}
+                </div>`;
+            }
+            alert(msgLimpio);
         } finally {
             if (btn) { btn.disabled = false; btn.innerHTML = oldHtml; }
         }
@@ -4107,7 +4092,8 @@ Responde ÚNICAMENTE con JSON válido:
             if (typeof window.actualizarCentroAlertas === 'function') window.actualizarCentroAlertas();
             toast('success', 'Documento analizado y guardado en alertas_gaceta');
         } catch (err) {
-            alert('Error analizando documento: ' + err.message);
+            const msgErr = err?.userMessage || err?.message || 'Error analizando el documento con Gemini IA.';
+            alert(msgErr);
         } finally {
             if (btn) { btn.disabled = false; btn.innerHTML = '⚖️ Analizar y Comparar con IA'; }
         }

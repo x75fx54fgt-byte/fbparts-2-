@@ -3,7 +3,7 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
         import { getFirestore, collection, getDocs, getDoc, setDoc, addDoc, doc, updateDoc, deleteDoc, query, where, arrayUnion, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
         import { getStorage, ref as storageRef, uploadBytes, getDownloadURL } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-storage.js";
         import { getMessaging, getToken, onMessage, isSupported } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-messaging.js";
-        import { initContabilidadModule } from "./contabilidad_fiscal.js?v=20261229_v32";
+        import { initContabilidadModule } from "./contabilidad_fiscal.js?v=20261229_v33";
 
         // 🤫 Silenciar banner promocional de Puter.js en consola
         if (typeof puter !== 'undefined') puter.quiet = true;
@@ -4277,7 +4277,7 @@ REGLAS CRÍTICAS:
             try {
                 if (typeof puter !== 'undefined' && puter.ai) {
                     try {
-                        const resp = await puter.ai.chat(promptIA, window._guiaImagenActualBase64, { model: 'gemini-2.0-flash' });
+                        const resp = await puter.ai.chat(promptIA, window._guiaImagenActualBase64, { model: 'gemini-3.8-flash' });
                         dataExtraida = window.parsearJSONRespuestaGuia(resp);
                     } catch (eModel) {
                         try {
@@ -4290,7 +4290,8 @@ REGLAS CRÍTICAS:
                 }
 
                 // Fallback directo a Gemini API si Puter no respondió
-                if (!dataExtraida) {
+                if (!dataExtraida && window.llamarGeminiIA) {
+                    if (window.cargarConfigGeminiIA) await window.cargarConfigGeminiIA();
                     const geminiKey = window.obtenerApiKeyGemini ? window.obtenerApiKeyGemini(false) : '';
                     if (geminiKey) {
                         const base64Data = window._guiaImagenActualBase64.split(',')[1];
@@ -4299,26 +4300,13 @@ REGLAS CRÍTICAS:
                             window._guiaImagenActualBase64.indexOf(';')
                         ) || 'image/jpeg';
 
-                        const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${geminiKey}`;
-                        const gResp = await fetch(url, {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({
-                                contents: [{
-                                    parts: [
-                                        { text: promptIA },
-                                        { inline_data: { mime_type: mimeType, data: base64Data } }
-                                    ]
-                                }],
-                                generationConfig: { temperature: 0.1, maxOutputTokens: 1024 }
-                            })
+                        const rGem = await window.llamarGeminiIA({
+                            apiKey: geminiKey,
+                            prompt: promptIA,
+                            adjuntos: [{ mimeType, base64: base64Data }],
+                            generationConfig: { temperature: 0.1, maxOutputTokens: 1024 }
                         });
-
-                        if (gResp.ok) {
-                            const gData = await gResp.json();
-                            const rawText = gData?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-                            dataExtraida = window.parsearJSONRespuestaGuia(rawText);
-                        }
+                        dataExtraida = window.parsearJSONRespuestaGuia(rGem?.rawText || '');
                     }
                 }
             } catch (err) {
@@ -11609,6 +11597,7 @@ REGLAS CRÍTICAS:
             await runSafe('cargarHistorialReventas');
             
             await runSafe('cargarTasaBCV');
+            await runSafe('cargarConfigGeminiIA');
             await runSafe('cargarMotorizadosYTarifario');
             await runSafe('cargarPuntosRuta');
             await runSafe('inicializarAlertasContabilidadBackground');
@@ -12515,13 +12504,13 @@ REGLAS OBLIGATORIAS:
             let origenAnalisis = 'ia';
             let errorAPI = '';
 
-            // 1A. Puter.js (Gemini 2.0 Flash -> modelo por defecto)
+            // 1A. Puter.js (Gemini 3.8 Flash -> modelo por defecto)
             if (typeof puter !== 'undefined' && puter.ai && typeof puter.ai.chat === 'function') {
                 try {
                     const fullPrompt = `${promptSistema}\n\n${promptUsuario}`;
                     let respuesta;
                     try {
-                        respuesta = await puter.ai.chat(fullPrompt, { model: 'gemini-2.0-flash' });
+                        respuesta = await puter.ai.chat(fullPrompt, { model: 'gemini-3.8-flash' });
                     } catch (eModel) {
                         respuesta = await puter.ai.chat(fullPrompt);
                     }
@@ -12539,39 +12528,30 @@ REGLAS OBLIGATORIAS:
             }
 
             // 1B. Respaldo directo con Gemini API REST si hay API Key guardada
-            if (!parsedData) {
+            if (!parsedData && window.llamarGeminiIA) {
+                if (window.cargarConfigGeminiIA) await window.cargarConfigGeminiIA();
                 const geminiKey = window.obtenerApiKeyGemini ? window.obtenerApiKeyGemini(false) : '';
                 if (geminiKey) {
                     try {
-                        const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${geminiKey}`;
-                        const gResp = await fetch(url, {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({
-                                systemInstruction: { parts: [{ text: promptSistema }] },
-                                contents: [{ parts: [{ text: promptUsuario }] }],
-                                generationConfig: {
-                                    temperature: 0.1,
-                                    responseMimeType: 'application/json'
-                                }
-                            })
-                        });
-                        if (gResp.ok) {
-                            const gJson = await gResp.json();
-                            const rawText = gJson?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-                            const candidate = parsearRespuestaIAOrden(rawText);
-                            if (candidate && candidate.items && candidate.items.length > 0) {
-                                parsedData = candidate;
-                                origenAnalisis = 'ia';
-                                errorAPI = '';
-                            } else {
-                                errorAPI = 'Gemini API no identificó productos válidos.';
+                        const rGem = await window.llamarGeminiIA({
+                            apiKey: geminiKey,
+                            systemInstruction: promptSistema,
+                            prompt: promptUsuario,
+                            generationConfig: {
+                                temperature: 0.1,
+                                responseMimeType: 'application/json'
                             }
+                        });
+                        const candidate = parsearRespuestaIAOrden(rGem?.rawText || '');
+                        if (candidate && candidate.items && candidate.items.length > 0) {
+                            parsedData = candidate;
+                            origenAnalisis = 'ia';
+                            errorAPI = '';
                         } else {
-                            errorAPI = `Gemini API HTTP ${gResp.status}`;
+                            errorAPI = 'Gemini API no identificó productos válidos.';
                         }
                     } catch (errGem) {
-                        errorAPI = errGem?.message || 'Error de red consultando Gemini API';
+                        errorAPI = errGem?.userMessage || errGem?.message || 'Error consultando Gemini API';
                     }
                 }
             }
@@ -12889,26 +12869,296 @@ REGLAS OBLIGATORIAS:
         };
 
         /**
-         * Obtiene o solicita la API Key de Gemini
+         * Configuración persistente en Firestore (configuracion/gemini_ia) + Motor Centralizado Gemini (3.8-flash con respaldo anti-404)
          */
+        window._GEMINI_MODELO_DEFAULT = 'gemini-3.8-flash';
+        window._geminiConfig = window._geminiConfig || { apiKey: '', modelo: window._GEMINI_MODELO_DEFAULT };
+        window._geminiConfigLoaded = Boolean(window._geminiConfigLoaded);
+
+        function normalizarNombreModeloGemini(raw) {
+            const clean = String(raw || '').trim().replace(/^models\//i, '');
+            if (!clean) return window._GEMINI_MODELO_DEFAULT;
+            if (/^gemini-(?:1\.[05]|2\.0)-/i.test(clean)) return window._GEMINI_MODELO_DEFAULT;
+            return clean;
+        }
+
+        window.obtenerModeloGeminiActivo = function() {
+            return normalizarNombreModeloGemini(window._geminiConfig?.modelo || window._GEMINI_MODELO_DEFAULT);
+        };
+
+        window.cargarConfigGeminiIA = async function(forceRefresh = false) {
+            if (!forceRefresh && window._geminiConfigLoaded && window._geminiConfig?.apiKey) {
+                return window._geminiConfig;
+            }
+            const legacyKey = String(storageLeer('fb_gemini_api_key', true) || storageLeer('fb_gemini_api_key') || '').trim();
+            try {
+                const snap = await getDoc(doc(db, 'configuracion', 'gemini_ia'));
+                if (snap.exists()) {
+                    const d = snap.data() || {};
+                    const keyFS = String(d.apiKey || '').trim();
+                    const modeloFS = normalizarNombreModeloGemini(d.modelo);
+                    const finalKey = keyFS || legacyKey;
+                    window._geminiConfig = { apiKey: finalKey, modelo: modeloFS };
+                    if (finalKey) {
+                        storageGuardar('fb_gemini_api_key', finalKey);
+                    }
+                    if (!keyFS && legacyKey && auth?.currentUser) {
+                        setDoc(doc(db, 'configuracion', 'gemini_ia'), {
+                            apiKey: legacyKey,
+                            modelo: modeloFS,
+                            updatedAt: new Date().toISOString()
+                        }, { merge: true }).catch(() => {});
+                    }
+                } else {
+                    window._geminiConfig = {
+                        apiKey: legacyKey,
+                        modelo: window._GEMINI_MODELO_DEFAULT
+                    };
+                    if (legacyKey && auth?.currentUser) {
+                        setDoc(doc(db, 'configuracion', 'gemini_ia'), {
+                            apiKey: legacyKey,
+                            modelo: window._GEMINI_MODELO_DEFAULT,
+                            updatedAt: new Date().toISOString()
+                        }, { merge: true }).catch(() => {});
+                    }
+                }
+                window._geminiConfigLoaded = true;
+            } catch (err) {
+                console.warn('[Gemini Config] Error leyendo configuracion/gemini_ia:', err?.message || err);
+                if (!window._geminiConfig.apiKey && legacyKey) {
+                    window._geminiConfig.apiKey = legacyKey;
+                }
+            }
+            return window._geminiConfig;
+        };
+
+        window.guardarConfigGeminiIA = async function(apiKey, modeloOpt = null) {
+            const keyClean = String(apiKey || '').trim();
+            const modeloClean = normalizarNombreModeloGemini(modeloOpt || window._geminiConfig?.modelo || window._GEMINI_MODELO_DEFAULT);
+            window._geminiConfig = { apiKey: keyClean, modelo: modeloClean };
+            window._geminiConfigLoaded = true;
+            if (keyClean) {
+                storageGuardar('fb_gemini_api_key', keyClean);
+                storageGuardar('fb_gemini_api_key', keyClean, true);
+            } else {
+                storageEliminar('fb_gemini_api_key');
+                storageEliminar('fb_gemini_api_key', true);
+            }
+            try {
+                await setDoc(doc(db, 'configuracion', 'gemini_ia'), {
+                    apiKey: keyClean,
+                    modelo: modeloClean,
+                    updatedAt: new Date().toISOString()
+                }, { merge: true });
+            } catch (err) {
+                console.warn('[Gemini Config] No se pudo persistir en Firestore:', err?.message || err);
+                throw err;
+            }
+            return window._geminiConfig;
+        };
+
         window.obtenerApiKeyGemini = function(forzarPrompt = false) {
-            let key = storageLeer('fb_gemini_api_key', true) || storageLeer('fb_gemini_api_key') || '';
+            let key = String(window._geminiConfig?.apiKey || storageLeer('fb_gemini_api_key') || storageLeer('fb_gemini_api_key', true) || '').trim();
             if (!key || forzarPrompt) {
-                const input = prompt("🔑 Ingresa tu Gemini API Key (Google AI Studio) para autocompletar repuestos con IA:\n(Se guardará únicamente en esta sesión)", key);
+                const input = prompt("🔑 Ingresa tu Gemini API Key (Google AI Studio):\nSe guardará de forma permanente en Firestore para todos los módulos de IA en computadora y teléfono.", key);
                 if (input !== null) {
                     key = input.trim();
                     if (key) {
-                        storageGuardar('fb_gemini_api_key', key, true);
-                        storageGuardar('fb_gemini_api_key', key);
+                        window.guardarConfigGeminiIA(key).catch(() => {});
                     }
                 }
             }
             return key;
         };
 
-        window.cambiarApiKeyGeminiRapido = function() {
-            const k = window.obtenerApiKeyGemini(true);
-            if (k) alert("✅ Gemini API Key configurada correctamente.");
+        window.configurarApiKeyGeminiAsync = async function() {
+            await window.cargarConfigGeminiIA(true);
+            const current = String(window._geminiConfig?.apiKey || storageLeer('fb_gemini_api_key') || storageLeer('fb_gemini_api_key', true) || '').trim();
+            const input = prompt("🔑 Ingresa o actualiza tu Gemini API Key (Google AI Studio):\nSe guardará de forma permanente en Firestore (configuracion/gemini_ia) para computadora y teléfono.", current);
+            if (input === null) return current;
+            const nueva = input.trim();
+            if (!nueva) return '';
+            await window.guardarConfigGeminiIA(nueva);
+            return nueva;
+        };
+
+        window.cambiarApiKeyGeminiRapido = async function() {
+            try {
+                const k = await window.configurarApiKeyGeminiAsync();
+                if (k) {
+                    if (typeof window.mostrarToastAdmin === 'function') {
+                        window.mostrarToastAdmin('✅ Gemini API Key guardada permanentemente en Firestore.', 'success');
+                    } else {
+                        alert('✅ Gemini API Key guardada permanentemente en Firestore.');
+                    }
+                }
+            } catch (err) {
+                alert('❌ Error guardando la Gemini API Key en Firestore: ' + (err?.message || err));
+            }
+        };
+
+        window.mensajeErrorGeminiES = function(status = 0, errBody = '', opts = {}) {
+            let errStatus = '';
+            let errMsg = '';
+            try {
+                const parsed = typeof errBody === 'string' && errBody.trim().startsWith('{') ? JSON.parse(errBody) : null;
+                errStatus = String(parsed?.error?.status || '');
+                errMsg = String(parsed?.error?.message || '');
+            } catch (_) {}
+            const combined = `${errStatus} ${errMsg} ${String(errBody || '')}`.toLowerCase();
+
+            if (status === 429 || errStatus === 'RESOURCE_EXHAUSTED' || /quota|rate limit|exceeded|resource exhausted/.test(combined)) {
+                return 'Límite de cuota gratuita o frecuencia de Gemini API alcanzado (HTTP 429). Espera unos segundos o revisa el consumo de tu clave en Google AI Studio.';
+            }
+            if (opts.usaGoogleSearch && (status === 400 || status === 403 || /google_search|search|grounding|tool|unsupported|not supported/.test(combined))) {
+                return `La búsqueda web (Google Search Grounding) no está disponible o no está habilitada para el nivel gratuito de tu API Key (HTTP ${status || 400}). Puedes usar la opción "📄 Analizar Gaceta Oficial o Providencia (Subir PDF / Foto / Pegar Texto)".`;
+            }
+            if (status === 401 || status === 403 || errStatus === 'PERMISSION_DENIED' || /api key|permission|unauthenticated|expired|invalid argument.*key/.test(combined)) {
+                return `La Gemini API Key es inválida, expiró o no tiene permisos suficientes (HTTP ${status}). Actualízala con el botón "🔑 API Key Gemini".`;
+            }
+            if (status === 404 || /is not found|not supported for generatecontent|deprecated|retired/.test(combined)) {
+                return 'El modelo de Gemini solicitado fue retirado o no está disponible temporalmente (HTTP 404).';
+            }
+            const detalle = errMsg ? errMsg.replace(/[\r\n]+/g, ' ').slice(0, 180) : `HTTP ${status || 'desconocido'}`;
+            return `No se pudo completar la consulta con Gemini IA (${detalle}).`;
+        };
+
+        window.resolverModeloGeminiDisponible = async function(apiKey, modeloFallido = '') {
+            const keyClean = String(apiKey || '').trim();
+            if (!keyClean) return '';
+            const fallidoNorm = String(modeloFallido || '').replace(/^models\//i, '').toLowerCase();
+
+            const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(keyClean)}`);
+            if (!resp.ok) return '';
+            const data = await resp.json().catch(() => null);
+            const models = Array.isArray(data?.models) ? data.models : [];
+
+            const candidatos = models.filter(m => {
+                const nameLower = String(m?.name || '').toLowerCase();
+                const shortName = nameLower.replace(/^models\//, '');
+                const methods = Array.isArray(m?.supportedGenerationMethods) ? m.supportedGenerationMethods : [];
+                return methods.includes('generateContent')
+                    && shortName.includes('flash')
+                    && shortName !== fallidoNorm;
+            });
+
+            if (candidatos.length === 0) return '';
+
+            const puntuarModelo = (m) => {
+                const shortName = String(m?.name || '').replace(/^models\//i, '').toLowerCase();
+                const mVer = shortName.match(/gemini-(\d+)(?:\.(\d+))?/);
+                const major = mVer ? parseInt(mVer[1], 10) : 0;
+                const minor = (mVer && mVer[2]) ? parseInt(mVer[2], 10) : 0;
+                let score = (major * 10000) + (minor * 100);
+                if (shortName.includes('flash-latest')) score = Math.max(score, 25000);
+                if (/(tts|image|audio|native|live|robotics|computer-use)/.test(shortName)) score -= 50000;
+                if (shortName.includes('-lite')) score -= 50;
+                if (/(preview|exp)/.test(shortName)) score -= 10;
+                return score;
+            };
+
+            candidatos.sort((a, b) => puntuarModelo(b) - puntuarModelo(a));
+            const bestName = String(candidatos[0].name || '').replace(/^models\//i, '');
+            if (!bestName) return '';
+
+            window._geminiConfig = { ...(window._geminiConfig || {}), modelo: bestName };
+            try {
+                if (db && auth?.currentUser) {
+                    await setDoc(doc(db, 'configuracion', 'gemini_ia'), {
+                        modelo: bestName,
+                        updatedAt: new Date().toISOString()
+                    }, { merge: true });
+                }
+            } catch (_) {}
+            return bestName;
+        };
+
+        window.llamarGeminiIA = async function(opts = {}) {
+            if (!opts.apiKey && !window._geminiConfigLoaded) {
+                await window.cargarConfigGeminiIA();
+            }
+            let apiKey = String(opts.apiKey || window.obtenerApiKeyGemini(false) || '').trim();
+            if (!apiKey && opts.pedirSiFalta) {
+                apiKey = await window.configurarApiKeyGeminiAsync();
+            }
+            if (!apiKey) {
+                const eKey = new Error('Se requiere una Gemini API Key activa para usar esta función.');
+                eKey.userMessage = eKey.message;
+                throw eKey;
+            }
+
+            let contents = Array.isArray(opts.contents) ? opts.contents : null;
+            if (!contents) {
+                const parts = [{ text: String(opts.prompt || opts.promptUsuario || '') }];
+                (opts.adjuntos || []).forEach(adj => {
+                    if (adj?.base64 && adj?.mimeType) {
+                        parts.push({ inline_data: { mime_type: adj.mimeType, data: adj.base64 } });
+                    }
+                });
+                contents = [{ parts }];
+            }
+
+            const bodyPayload = { contents };
+            if (opts.systemInstruction) {
+                bodyPayload.systemInstruction = typeof opts.systemInstruction === 'string'
+                    ? { parts: [{ text: opts.systemInstruction }] }
+                    : opts.systemInstruction;
+            }
+            if (opts.generationConfig && typeof opts.generationConfig === 'object') {
+                bodyPayload.generationConfig = opts.generationConfig;
+            }
+            if (Array.isArray(opts.tools) && opts.tools.length > 0) {
+                bodyPayload.tools = opts.tools;
+            }
+
+            const usaGoogleSearch = Boolean(Array.isArray(opts.tools) && opts.tools.some(t => t && 'google_search' in t));
+            let modeloUsado = normalizarNombreModeloGemini(opts.modelo || window.obtenerModeloGeminiActivo());
+
+            const invocarEndpoint = async (modelId) => {
+                const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelId)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+                return await fetch(url, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(bodyPayload),
+                    ...(opts.signal ? { signal: opts.signal } : {})
+                });
+            };
+
+            let resp = await invocarEndpoint(modeloUsado);
+            if (!resp.ok) {
+                const errBody = await resp.text().catch(() => '');
+                const esModeloNoDisp = resp.status === 404 || /is not found for API version|not supported for generateContent|model.*not found/i.test(errBody);
+                if (esModeloNoDisp) {
+                    const altModel = await window.resolverModeloGeminiDisponible(apiKey, modeloUsado);
+                    if (altModel && altModel !== modeloUsado) {
+                        modeloUsado = altModel;
+                        resp = await invocarEndpoint(modeloUsado);
+                    }
+                }
+                if (!resp.ok) {
+                    const errFinalBody = resp.status === 404 ? errBody : (await resp.text().catch(() => errBody));
+                    const msgES = window.mensajeErrorGeminiES(resp.status, errFinalBody || errBody, { usaGoogleSearch });
+                    const errOut = new Error(msgES);
+                    errOut.status = resp.status;
+                    errOut.userMessage = msgES;
+                    throw errOut;
+                }
+            }
+
+            const data = await resp.json();
+            const cand = data?.candidates?.[0] || {};
+            const rawText = (cand?.content?.parts || []).map(p => p.text || '').join('\n');
+            const groundingMetadata = cand?.groundingMetadata || null;
+            const fuentes = [];
+            if (groundingMetadata && Array.isArray(groundingMetadata.groundingChunks)) {
+                groundingMetadata.groundingChunks.forEach(ch => {
+                    if (ch?.web?.uri) {
+                        fuentes.push({ uri: ch.web.uri, title: ch.web.title || ch.web.uri });
+                    }
+                });
+            }
+
+            return { rawText, data, model: modeloUsado, groundingMetadata, fuentes };
         };
 
         /**
@@ -13223,27 +13473,22 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
 
             let respPuter = null;
             try {
-                respPuter = await puter.ai.chat(promptPuter, { model: 'gemini-2.0-flash' });
+                respPuter = await puter.ai.chat(promptPuter, { model: 'gemini-3.8-flash' });
             } catch (mErr) {
-                console.warn("Fallo con modelo gemini-2.0-flash en Puter, reintentando con modelo por defecto:", mErr);
+                console.warn("Fallo con modelo gemini-3.8-flash en Puter, reintentando con modelo por defecto:", mErr);
                 try {
                     respPuter = await puter.ai.chat(promptPuter);
                 } catch (mErr2) {
+                    if (window.cargarConfigGeminiIA) await window.cargarConfigGeminiIA();
                     const geminiKey = window.obtenerApiKeyGemini ? window.obtenerApiKeyGemini(false) : '';
-                    if (geminiKey) {
+                    if (geminiKey && window.llamarGeminiIA) {
                         console.warn("Puter AI no respondió, recurriendo a Gemini API directo...");
-                        const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${geminiKey}`;
-                        const gResp = await fetch(url, {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({
-                                contents: [{ parts: [{ text: promptPuter }] }],
-                                generationConfig: { temperature: 0.2, maxOutputTokens: 1024 }
-                            })
+                        const rGem = await window.llamarGeminiIA({
+                            apiKey: geminiKey,
+                            prompt: promptPuter,
+                            generationConfig: { temperature: 0.2, maxOutputTokens: 1024 }
                         });
-                        if (!gResp.ok) throw new Error(`Puter (${mErr2?.message || 'error'}) y Gemini (${gResp.statusText}) fallaron`);
-                        const gData = await gResp.json();
-                        respPuter = gData?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+                        respPuter = rGem?.rawText || '';
                     } else {
                         throw mErr2;
                     }
@@ -13587,7 +13832,7 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
             try {
                 const pingPromise = (async () => {
                     try {
-                        return await puter.ai.chat('Ping', { model: 'gemini-2.0-flash' });
+                        return await puter.ai.chat('Ping', { model: 'gemini-3.8-flash' });
                     } catch (p1) {
                         return await puter.ai.chat('Ping');
                     }
@@ -15513,6 +15758,13 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
                     };
                     await updateDoc(doc(db, 'pedidos', r.pedidoId), updPed);
                     if (pedLocal) Object.assign(pedLocal, updPed);
+                    if (window.sincronizarProgresoRutaTrackingPublico) {
+                        await window.sincronizarProgresoRutaTrackingPublico(r.pedidoId, ordenados, {
+                            ...r,
+                            pasaPorSucursal: pedLocal?.pasaPorSucursal ?? r.pasaPorSucursal,
+                            pasaPorSucursalManual: pedLocal?.pasaPorSucursalManual ?? r.pasaPorSucursalManual
+                        });
+                    }
                 }
 
                 const rutaFocus = pend.rutaId;
@@ -15974,9 +16226,12 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
                 return { resolvedCount: 0, unresolvedCount: 0 };
             }
             const manual = Boolean(opts && opts.manual);
-            const todas = (window._despachosActivosMap && Object.keys(window._despachosActivosMap).length > 0)
-                ? Object.values(window._despachosActivosMap)
-                : Object.values(window.rutasAgrupadasLocal || {});
+            const mapaCombinado = { ...(window.rutasAgrupadasLocal || {}), ...(window._despachosActivosMap || {}) };
+            const todas = rutaIdOnly
+                ? (mapaCombinado[rutaIdOnly] ? [mapaCombinado[rutaIdOnly]] : [])
+                : ((window._despachosActivosMap && Object.keys(window._despachosActivosMap).length > 0)
+                    ? Object.values(window._despachosActivosMap)
+                    : Object.values(window.rutasAgrupadasLocal || {}));
             const candidatas = rutaIdOnly ? todas.filter(r => r.rutaId === rutaIdOnly) : todas;
             if (candidatas.length === 0) return { resolvedCount: 0, unresolvedCount: 0 };
 
@@ -16047,43 +16302,52 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
                     }
                 }
 
-                if (rutaActualizada && r.pedidoId) {
+                if ((rutaActualizada || manual) && r.pedidoId) {
                     const pedLocal = window.pedidosDBLocal ? window.pedidosDBLocal[r.pedidoId] : null;
-                    const basePts = Array.isArray(pedLocal?.rutaPuntos) && pedLocal.rutaPuntos.length === ordenados.length
-                        ? JSON.parse(JSON.stringify(pedLocal.rutaPuntos))
-                        : ordenados.map((pt, i) => ({
-                            orden: pt.orden || (i + 1),
-                            tipo: pt.rawTipo || pt.tipo || 'Retiro',
-                            descripcion: pt.descripcion || pt.rawNota || pt.nota || '',
-                            ubicacion: pt.ubicacion || '',
-                            linkMaps: pt.linkMaps || '',
-                            telefono: pt.telefono || pt.rawTlf || pt.tlf || '',
-                            pagoEstado: pt.pagoEstado || '',
-                            pagoDetalle: pt.pagoDetalle || '',
-                            lat: Number(pt.lat) || 0,
-                            lng: Number(pt.lng) || 0,
-                            coordenadasResueltas: Boolean(window.esCoordenadaValidaAdmin(pt.lat, pt.lng)),
-                            completada: pt.completada === true || pt.estado === 'Completada',
-                            estado: pt.estado || 'En Ruta'
-                        }));
-                    ordenados.forEach((pt, idx) => {
-                        if (basePts[idx] && window.esCoordenadaValidaAdmin(pt.lat, pt.lng)) {
-                            basePts[idx].lat = pt.lat;
-                            basePts[idx].lng = pt.lng;
-                            basePts[idx].coordenadasResueltas = true;
-                            if (pt.linkMaps && !basePts[idx].linkMaps) basePts[idx].linkMaps = pt.linkMaps;
-                            if (pt.urlFinalMaps) basePts[idx].urlFinalMaps = pt.urlFinalMaps;
-                            if (pt.ubicacion && !basePts[idx].ubicacion) basePts[idx].ubicacion = pt.ubicacion;
-                        }
-                    });
-                    const updPed = {
-                        rutaPuntos: basePts,
-                        ...(r.soloPedido && ordenados[0] && window.esCoordenadaValidaAdmin(ordenados[0].lat, ordenados[0].lng)
-                            ? { lat: ordenados[0].lat, lng: ordenados[0].lng, coordenadasResueltas: true }
-                            : {})
-                    };
-                    await updateDoc(doc(db, 'pedidos', r.pedidoId), updPed).catch(() => {});
-                    if (pedLocal) Object.assign(pedLocal, updPed);
+                    if (rutaActualizada) {
+                        const basePts = Array.isArray(pedLocal?.rutaPuntos) && pedLocal.rutaPuntos.length === ordenados.length
+                            ? JSON.parse(JSON.stringify(pedLocal.rutaPuntos))
+                            : ordenados.map((pt, i) => ({
+                                orden: pt.orden || (i + 1),
+                                tipo: pt.rawTipo || pt.tipo || 'Retiro',
+                                descripcion: pt.descripcion || pt.rawNota || pt.nota || '',
+                                ubicacion: pt.ubicacion || '',
+                                linkMaps: pt.linkMaps || '',
+                                telefono: pt.telefono || pt.rawTlf || pt.tlf || '',
+                                pagoEstado: pt.pagoEstado || '',
+                                pagoDetalle: pt.pagoDetalle || '',
+                                lat: Number(pt.lat) || 0,
+                                lng: Number(pt.lng) || 0,
+                                coordenadasResueltas: Boolean(window.esCoordenadaValidaAdmin(pt.lat, pt.lng)),
+                                completada: pt.completada === true || pt.estado === 'Completada',
+                                estado: pt.estado || 'En Ruta'
+                            }));
+                        ordenados.forEach((pt, idx) => {
+                            if (basePts[idx] && window.esCoordenadaValidaAdmin(pt.lat, pt.lng)) {
+                                basePts[idx].lat = pt.lat;
+                                basePts[idx].lng = pt.lng;
+                                basePts[idx].coordenadasResueltas = true;
+                                if (pt.linkMaps && !basePts[idx].linkMaps) basePts[idx].linkMaps = pt.linkMaps;
+                                if (pt.urlFinalMaps) basePts[idx].urlFinalMaps = pt.urlFinalMaps;
+                                if (pt.ubicacion && !basePts[idx].ubicacion) basePts[idx].ubicacion = pt.ubicacion;
+                            }
+                        });
+                        const updPed = {
+                            rutaPuntos: basePts,
+                            ...(r.soloPedido && ordenados[0] && window.esCoordenadaValidaAdmin(ordenados[0].lat, ordenados[0].lng)
+                                ? { lat: ordenados[0].lat, lng: ordenados[0].lng, coordenadasResueltas: true }
+                                : {})
+                        };
+                        await updateDoc(doc(db, 'pedidos', r.pedidoId), updPed).catch(() => {});
+                        if (pedLocal) Object.assign(pedLocal, updPed);
+                    }
+                    if (window.sincronizarProgresoRutaTrackingPublico) {
+                        await window.sincronizarProgresoRutaTrackingPublico(r.pedidoId, ordenados, {
+                            ...r,
+                            pasaPorSucursal: pedLocal?.pasaPorSucursal ?? r.pasaPorSucursal,
+                            pasaPorSucursalManual: pedLocal?.pasaPorSucursalManual ?? r.pasaPorSucursalManual
+                        });
+                    }
                 }
             }
 
@@ -17312,6 +17576,7 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
                                 </td>
                                 <td style="text-align: center; display: flex; gap: 4px; justify-content: center; align-items: center; height:100%;">
                                     <button type="button" onclick="window.abrirControlHibridoCarrera('${srcTarget}', '${SecuritySanitizer.escapeHtml(idTarget)}', '${SecuritySanitizer.escapeHtml(ruta.rutaId)}', 'Entregado')" style="background:#16a34a; color:white; border:none; padding:6px 8px; border-radius:4px; cursor:pointer; font-size:11px; font-weight:bold;" title="Marcar Entregado / Cierre WA"><i class="fas fa-check"></i></button>
+                                    <button type="button" onclick="window.reubicarParadasRuta('${SecuritySanitizer.escapeHtml(ruta.rutaId)}', this)" style="background:#0284c7; color:white; border:none; padding:6px 8px; border-radius:4px; cursor:pointer; font-size:11px; font-weight:bold;" title="Re-ubicar paradas y sincronizar tracking"><i class="fas fa-map-pin"></i></button>
                                     <button type="button" onclick="window.reenviarRutaWhatsApp('${srcTarget}', '${SecuritySanitizer.escapeHtml(idTarget)}', '${SecuritySanitizer.escapeHtml(ruta.rutaId)}')" style="background:#25D366; color:white; border:none; padding:6px 8px; border-radius:4px; cursor:pointer; font-size:11px; font-weight:bold;" title="Enviar Orden por WhatsApp"><i class="fab fa-whatsapp"></i></button>
                                     <button type="button" onclick="editarRutaMaestra('${SecuritySanitizer.escapeHtml(ruta.rutaId)}')" style="background:#f0ad4e; color:white; border:none; padding:6px 8px; border-radius:4px; cursor:pointer; font-size:11px; font-weight:bold;" title="Editar"><i class="fas fa-edit"></i></button>
                                     <button type="button" onclick="eliminarRutaMaestra('${SecuritySanitizer.escapeHtml(ruta.rutaId)}')" style="background:#d9534f; color:white; border:none; padding:6px 8px; border-radius:4px; cursor:pointer; font-size:11px; font-weight:bold;" title="Borrar"><i class="fas fa-times"></i></button>
@@ -23217,7 +23482,7 @@ REGLAS CRÍTICAS:
             try {
                 if (typeof puter !== 'undefined' && puter.ai) {
                     try {
-                        const resp = await puter.ai.chat(promptIA, window._precioFotoBase64, { model: 'gemini-2.0-flash' });
+                        const resp = await puter.ai.chat(promptIA, window._precioFotoBase64, { model: 'gemini-3.8-flash' });
                         dataExtraida = window.parsearJSONRespuestaPrecioFoto(resp);
                     } catch (ePuterModel) {
                         try {
@@ -23229,7 +23494,8 @@ REGLAS CRÍTICAS:
                     }
                 }
 
-                if (!dataExtraida) {
+                if (!dataExtraida && window.llamarGeminiIA) {
+                    if (window.cargarConfigGeminiIA) await window.cargarConfigGeminiIA();
                     const geminiKey = window.obtenerApiKeyGemini ? window.obtenerApiKeyGemini(false) : '';
                     if (geminiKey) {
                         const base64Data = window._precioFotoBase64.split(',')[1];
@@ -23238,26 +23504,13 @@ REGLAS CRÍTICAS:
                             window._precioFotoBase64.indexOf(';')
                         ) || 'image/jpeg';
 
-                        const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${geminiKey}`;
-                        const gResp = await fetch(url, {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({
-                                contents: [{
-                                    parts: [
-                                        { text: promptIA },
-                                        { inline_data: { mime_type: mimeType, data: base64Data } }
-                                    ]
-                                }],
-                                generationConfig: { temperature: 0.1, maxOutputTokens: 1024 }
-                            })
+                        const rGem = await window.llamarGeminiIA({
+                            apiKey: geminiKey,
+                            prompt: promptIA,
+                            adjuntos: [{ mimeType, base64: base64Data }],
+                            generationConfig: { temperature: 0.1, maxOutputTokens: 1024 }
                         });
-
-                        if (gResp.ok) {
-                            const gData = await gResp.json();
-                            const rawText = gData?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-                            dataExtraida = window.parsearJSONRespuestaPrecioFoto(rawText);
-                        }
+                        dataExtraida = window.parsearJSONRespuestaPrecioFoto(rGem?.rawText || '');
                     }
                 }
             } catch (err) {
@@ -24219,19 +24472,19 @@ REGLAS CRÍTICAS:
                     let resp = null;
                     if (soloImagenes.length === 1) {
                         try {
-                            resp = await puter.ai.chat(fullPrompt, soloImagenes[0], { model: 'gemini-2.0-flash' });
+                            resp = await puter.ai.chat(fullPrompt, soloImagenes[0], { model: 'gemini-3.8-flash' });
                         } catch (e1) {
                             resp = await puter.ai.chat(fullPrompt, soloImagenes[0]);
                         }
                     } else if (soloImagenes.length > 1) {
                         try {
-                            resp = await puter.ai.chat(fullPrompt, soloImagenes, { model: 'gemini-2.0-flash' });
+                            resp = await puter.ai.chat(fullPrompt, soloImagenes, { model: 'gemini-3.8-flash' });
                         } catch (eMulti) {
                             resp = await puter.ai.chat(fullPrompt, soloImagenes[soloImagenes.length - 1]);
                         }
                     } else {
                         try {
-                            resp = await puter.ai.chat(fullPrompt, { model: 'gemini-2.0-flash' });
+                            resp = await puter.ai.chat(fullPrompt, { model: 'gemini-3.8-flash' });
                         } catch (e2) {
                             resp = await puter.ai.chat(fullPrompt);
                         }
@@ -24246,41 +24499,29 @@ REGLAS CRÍTICAS:
 
             // 2. Gemini API REST directo (obligatorio para PDF o respaldo de Puter)
             if (!parsedJson) {
+                if (window.cargarConfigGeminiIA) await window.cargarConfigGeminiIA();
                 let geminiKey = window.obtenerApiKeyGemini ? window.obtenerApiKeyGemini(false) : '';
                 if (!geminiKey && (tienePdf || errorUltimo)) {
-                    geminiKey = window.obtenerApiKeyGemini ? window.obtenerApiKeyGemini(tienePdf) : '';
+                    geminiKey = window.configurarApiKeyGeminiAsync
+                        ? await window.configurarApiKeyGeminiAsync()
+                        : (window.obtenerApiKeyGemini ? window.obtenerApiKeyGemini(tienePdf) : '');
                 }
-                if (geminiKey) {
+                if (geminiKey && window.llamarGeminiIA) {
                     try {
-                        const parts = [{ text: promptUsuario }];
-                        listaAdjuntos.forEach(adj => {
-                            if (adj?.base64 && adj?.mimeType) {
-                                parts.push({ inline_data: { mime_type: adj.mimeType, data: adj.base64 } });
+                        const rGem = await window.llamarGeminiIA({
+                            apiKey: geminiKey,
+                            systemInstruction: promptSistema,
+                            prompt: promptUsuario,
+                            adjuntos: listaAdjuntos,
+                            generationConfig: {
+                                temperature: 0.1,
+                                responseMimeType: 'application/json'
                             }
                         });
-                        const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${geminiKey}`;
-                        const gResp = await fetch(url, {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({
-                                systemInstruction: { parts: [{ text: promptSistema }] },
-                                contents: [{ parts }],
-                                generationConfig: {
-                                    temperature: 0.1,
-                                    responseMimeType: 'application/json'
-                                }
-                            })
-                        });
-                        if (gResp.ok) {
-                            const gJson = await gResp.json();
-                            const rawText = gJson?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-                            parsedJson = limpiarJSONRespuestaAsistenteIA(rawText);
-                            if (!parsedJson) errorUltimo = 'Gemini API no devolvió un JSON válido.';
-                        } else {
-                            errorUltimo = `Gemini API HTTP ${gResp.status}`;
-                        }
+                        parsedJson = limpiarJSONRespuestaAsistenteIA(rGem?.rawText || '');
+                        if (!parsedJson) errorUltimo = 'Gemini API no devolvió un JSON válido.';
                     } catch (errGem) {
-                        errorUltimo = errGem?.message || 'Error de red consultando Gemini API.';
+                        errorUltimo = errGem?.userMessage || errGem?.message || 'Error consultando Gemini API.';
                     }
                 } else if (tienePdf) {
                     throw new Error('Para analizar archivos PDF adjuntos se requiere una Gemini API Key activa.');
@@ -27291,6 +27532,76 @@ if (!window._escEditarDespachoListenerAttached) {
 }
 
 
+window.construirUbicacionEntregaFinalPublica = function(puntos = [], fallbackPed = null) {
+    const lista = [...(Array.isArray(puntos) ? puntos : [])].sort((a, b) => (a.orden || 0) - (b.orden || 0));
+    let paradaEntrega = null;
+
+    if (lista.length > 0) {
+        const entregas = lista.filter(p => String(p?.rawTipo || p?.tipo || '').toLowerCase().includes('entrega'));
+        if (entregas.length > 0) {
+            paradaEntrega = entregas[entregas.length - 1];
+        } else {
+            const ultima = lista[lista.length - 1];
+            const tipoUlt = String(ultima?.rawTipo || ultima?.tipo || '').toLowerCase();
+            if (ultima && !tipoUlt.includes('retiro')) {
+                paradaEntrega = ultima;
+            }
+        }
+    }
+
+    if (!paradaEntrega && fallbackPed && typeof fallbackPed === 'object') {
+        if (Array.isArray(fallbackPed.rutaPuntos) && fallbackPed.rutaPuntos.length > 0 && fallbackPed.rutaPuntos !== puntos) {
+            return window.construirUbicacionEntregaFinalPublica(fallbackPed.rutaPuntos, null);
+        }
+        const latPed = Number(fallbackPed.lat);
+        const lngPed = Number(fallbackPed.lng);
+        const coordPedOk = window.esCoordenadaValidaAdmin
+            ? window.esCoordenadaValidaAdmin(latPed, lngPed)
+            : (Number.isFinite(latPed) && Number.isFinite(lngPed) && (latPed !== 0 || lngPed !== 0));
+        if (coordPedOk && (!Array.isArray(fallbackPed.rutaPuntos) || fallbackPed.rutaPuntos.length <= 1)) {
+            paradaEntrega = {
+                lat: latPed,
+                lng: lngPed,
+                linkMaps: fallbackPed.linkMaps || '',
+                ubicacion: fallbackPed.ubicacionEntrega || ''
+            };
+        }
+    }
+
+    if (!paradaEntrega) return null;
+
+    const latRaw = Number(paradaEntrega.lat);
+    const lngRaw = Number(paradaEntrega.lng);
+    const coordsOk = window.esCoordenadaValidaAdmin
+        ? window.esCoordenadaValidaAdmin(latRaw, lngRaw)
+        : (Number.isFinite(latRaw) && Number.isFinite(lngRaw) && (Math.abs(latRaw) > 0.0001 || Math.abs(lngRaw) > 0.0001) && latRaw >= -90 && latRaw <= 90 && lngRaw >= -180 && lngRaw <= 180);
+
+    const candLinks = [paradaEntrega.linkMaps, paradaEntrega.urlFinalMaps].filter(Boolean);
+    let linkLimpio = '';
+    for (const rawL of candLinks) {
+        const lStr = String(rawL).trim();
+        if (/^https:\/\/[^\s<>"{}|\\^`[\]]+$/i.test(lStr)) {
+            linkLimpio = lStr.slice(0, 500);
+            break;
+        }
+    }
+
+    const dirRaw = window.limpiarUrlDeTextoParada
+        ? window.limpiarUrlDeTextoParada(paradaEntrega.ubicacion || '')
+        : String(paradaEntrega.ubicacion || '').trim();
+    const dirLimpia = SecuritySanitizer.cleanText(dirRaw, 160);
+
+    if (!coordsOk && !linkLimpio && !dirLimpia) return null;
+
+    return {
+        lat: coordsOk ? latRaw : null,
+        lng: coordsOk ? lngRaw : null,
+        linkMaps: linkLimpio,
+        direccion: dirLimpia,
+        etiqueta: 'Entrega Directa'
+    };
+};
+
 window.sincronizarProgresoRutaTrackingPublico = async function(pedidoId, puntos = [], rutaMeta = {}) {
     if (!pedidoId) return;
     try {
@@ -27436,6 +27747,11 @@ window.sincronizarProgresoRutaTrackingPublico = async function(pedidoId, puntos 
             estadoTexto = estadoTexto || 'Despacho logístico programado en ruta';
         }
 
+        // ÚNICAMENTE ubicación de la parada de Entrega Final (jamás coordenadas/links/tlf de paradas de Retiro)
+        const ubicacionEntregaFinal = !pasaSuc
+            ? window.construirUbicacionEntregaFinalPublica(ordenados, ped)
+            : null;
+
         const payloadPublico = {
             codigoGuia: guiaNacDocId || codigoFBP,
             guiaInternaFBP: codigoFBP,
@@ -27450,6 +27766,7 @@ window.sincronizarProgresoRutaTrackingPublico = async function(pedidoId, puntos 
             paisOrigenInternacional: ped.paisOrigenInternacional || prevDocBase?.paisOrigenInternacional || '',
             pasaPorSucursal: pasaSuc,
             modalidadDespacho: modRutaSync.modalidadDespacho,
+            ubicacionEntregaFinal,
             estadoActual,
             estadoTexto,
             fechaEmision: prevDocBase?.fechaEmision || ped.fecha || new Date().toLocaleDateString('es-VE'),
@@ -28782,49 +29099,35 @@ Responde ÚNICAMENTE con un JSON válido siguiendo exactamente esta estructura:
     const motivosFalloGemini = [];
 
     try {
+        if (window.cargarConfigGeminiIA) await window.cargarConfigGeminiIA();
         const gKey = window.obtenerApiKeyGemini ? window.obtenerApiKeyGemini(false) : '';
-        if (gKey) {
-            const modelosGemini = ['gemini-2.5-flash', 'gemini-2.0-flash'];
-            for (const modelName of modelosGemini) {
-                try {
-                    const rG = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(gKey)}`, {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({
-                            systemInstruction: { parts: [{ text: promptSys }] },
-                            contents: [{ parts: [{ text: `MENSAJE DE WHATSAPP:\n${texto}` }] }],
-                            generationConfig: { temperature: 0.1, responseMimeType: 'application/json' }
-                        })
-                    });
-                    if (rG.ok) {
-                        const gJ = await rG.json();
-                        const candidateTxt = gJ?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-                        parsed = limpiarJSON(candidateTxt);
-                        if (parsed && Array.isArray(parsed.paradas) && parsed.paradas.length > 0) {
-                            origenAnalisis = 'gemini';
-                            break;
-                        }
-                        motivosFalloGemini.push(`${modelName}: respuesta sin arreglo paradas válido`);
-                    } else {
-                        const errTxt = await rG.text().catch(() => '');
-                        const msgFail = `${modelName} HTTP ${rG.status}: ${errTxt.slice(0, 180)}`;
-                        motivosFalloGemini.push(msgFail);
-                        console.warn('[Pegar Ruta WA] Fallo API Gemini ->', msgFail);
-                    }
-                } catch (errModel) {
-                    const msgEx = `${modelName}: ${errModel?.message || errModel}`;
-                    motivosFalloGemini.push(msgEx);
-                    console.warn('[Pegar Ruta WA] Excepción llamando a Gemini ->', errModel);
+        if (gKey && window.llamarGeminiIA) {
+            try {
+                const rG = await window.llamarGeminiIA({
+                    apiKey: gKey,
+                    systemInstruction: promptSys,
+                    prompt: `MENSAJE DE WHATSAPP:\n${texto}`,
+                    generationConfig: { temperature: 0.1, responseMimeType: 'application/json' }
+                });
+                parsed = limpiarJSON(rG?.rawText || '');
+                if (parsed && Array.isArray(parsed.paradas) && parsed.paradas.length > 0) {
+                    origenAnalisis = 'gemini';
+                } else {
+                    motivosFalloGemini.push(`${rG?.model || 'gemini'}: respuesta sin arreglo paradas válido`);
                 }
+            } catch (errModel) {
+                const msgEx = errModel?.userMessage || errModel?.message || String(errModel);
+                motivosFalloGemini.push(msgEx);
+                console.warn('[Pegar Ruta WA] Fallo API Gemini ->', msgEx);
             }
         } else {
             motivosFalloGemini.push('API Key de Gemini no configurada');
-            console.info('[Pegar Ruta WA] Sin API Key de Gemini en sesión; intentando Puter/Parser Local.');
+            console.info('[Pegar Ruta WA] Sin API Key de Gemini guardada; intentando Puter/Parser Local.');
         }
 
         if (!parsed && typeof puter !== 'undefined' && puter.ai && typeof puter.ai.chat === 'function') {
             try {
-                const respP = await puter.ai.chat(`${promptSys}\n\nMENSAJE DE WHATSAPP:\n${texto}`, { model: 'gemini-2.0-flash' });
+                const respP = await puter.ai.chat(`${promptSys}\n\nMENSAJE DE WHATSAPP:\n${texto}`, { model: 'gemini-3.8-flash' });
                 parsed = limpiarJSON(respP);
                 if (parsed && Array.isArray(parsed.paradas) && parsed.paradas.length > 0) {
                     origenAnalisis = 'gemini';
@@ -29562,6 +29865,9 @@ window.guardarControlHibrido = async function() {
                 const modHib = window.resolverModalidadDespachoPedido
                     ? window.resolverModalidadDespachoPedido(pedSyncObj)
                     : { pasaPorSucursal: Boolean(pedSyncObj.pasaPorSucursal), modalidadDespacho: pedSyncObj.modalidadDespacho || 'entrega_directa' };
+                const uefHib = (!modHib.pasaPorSucursal && window.construirUbicacionEntregaFinalPublica)
+                    ? window.construirUbicacionEntregaFinalPublica(pedSyncObj.rutaPuntos || [], pedSyncObj)
+                    : undefined;
                 const idsCand = new Set([pedidoIdSync, pedSyncObj.guiaInternaFBP, pedSyncObj.codigoGuiaPublica, targetRuta || pedSyncObj.trackingMotorizado].filter(Boolean));
                 for (const tId of idsCand) {
                     try {
@@ -29574,6 +29880,7 @@ window.guardarControlHibrido = async function() {
                                     : (modHib.pasaPorSucursal ? 'En tránsito hacia sucursal / destino' : 'Entrega local en curso'),
                                 pasaPorSucursal: Boolean(modHib.pasaPorSucursal),
                                 modalidadDespacho: modHib.modalidadDespacho,
+                                ...(uefHib !== undefined ? { ubicacionEntregaFinal: uefHib } : {}),
                                 fechaActualizacion: new Date().toISOString()
                             }, { merge: true });
                         }
@@ -29750,26 +30057,21 @@ Responde ÚNICAMENTE con un JSON válido:
     try {
         if (typeof puter !== 'undefined' && puter.ai && typeof puter.ai.chat === 'function') {
             try {
-                const respP = await puter.ai.chat(`${promptSys}\n\n${promptUsr}`, { model: 'gemini-2.0-flash' });
+                const respP = await puter.ai.chat(`${promptSys}\n\n${promptUsr}`, { model: 'gemini-3.8-flash' });
                 parsed = limpiarJSON(respP);
             } catch(eP) {}
         }
-        if (!parsed && window.obtenerApiKeyGemini) {
-            const gKey = window.obtenerApiKeyGemini(false);
+        if (!parsed && window.llamarGeminiIA) {
+            if (window.cargarConfigGeminiIA) await window.cargarConfigGeminiIA();
+            const gKey = window.obtenerApiKeyGemini ? window.obtenerApiKeyGemini(false) : '';
             if (gKey) {
-                const rG = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${gKey}`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        systemInstruction: { parts: [{ text: promptSys }] },
-                        contents: [{ parts: [{ text: promptUsr }] }],
-                        generationConfig: { temperature: 0.1, responseMimeType: 'application/json' }
-                    })
+                const rG = await window.llamarGeminiIA({
+                    apiKey: gKey,
+                    systemInstruction: promptSys,
+                    prompt: promptUsr,
+                    generationConfig: { temperature: 0.1, responseMimeType: 'application/json' }
                 });
-                if (rG.ok) {
-                    const gJ = await rG.json();
-                    parsed = limpiarJSON(gJ?.candidates?.[0]?.content?.parts?.[0]?.text || '');
-                }
+                parsed = limpiarJSON(rG?.rawText || '');
             }
         }
     } catch(e) { console.warn(e); }
@@ -30992,26 +31294,21 @@ Responde ÚNICAMENTE con un JSON válido con esta estructura exacta:
     try {
         if (typeof puter !== 'undefined' && puter.ai && typeof puter.ai.chat === 'function') {
             try {
-                const respP = await puter.ai.chat(`${promptSys}\n\nHISTORIAL CRUDO:\n${rawText}`, { model: 'gemini-2.0-flash' });
+                const respP = await puter.ai.chat(`${promptSys}\n\nHISTORIAL CRUDO:\n${rawText}`, { model: 'gemini-3.8-flash' });
                 parsed = limpiarJSON(respP);
             } catch(eP) { console.warn('Puter IA fallback intl:', eP); }
         }
-        if (!parsed && window.obtenerApiKeyGemini) {
-            const gKey = window.obtenerApiKeyGemini(false);
+        if (!parsed && window.llamarGeminiIA) {
+            if (window.cargarConfigGeminiIA) await window.cargarConfigGeminiIA();
+            const gKey = window.obtenerApiKeyGemini ? window.obtenerApiKeyGemini(false) : '';
             if (gKey) {
-                const rG = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${gKey}`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        systemInstruction: { parts: [{ text: promptSys }] },
-                        contents: [{ parts: [{ text: `HISTORIAL CRUDO:\n${rawText}` }] }],
-                        generationConfig: { temperature: 0.1, responseMimeType: 'application/json' }
-                    })
+                const rG = await window.llamarGeminiIA({
+                    apiKey: gKey,
+                    systemInstruction: promptSys,
+                    prompt: `HISTORIAL CRUDO:\n${rawText}`,
+                    generationConfig: { temperature: 0.1, responseMimeType: 'application/json' }
                 });
-                if (rG.ok) {
-                    const gJ = await rG.json();
-                    parsed = limpiarJSON(gJ?.candidates?.[0]?.content?.parts?.[0]?.text || '');
-                }
+                parsed = limpiarJSON(rG?.rawText || '');
             }
         }
     } catch (err) {
@@ -31400,6 +31697,9 @@ window.sincronizarPedidoTrackingPublico = async function(docId, ped) {
                 ciudadDestino: ciudadPublicaSegura,
                 ...(progRutaSync ? { progresoRutaLocal: progRutaSync } : {}),
                 ...(progEjSync ? { progresoEjecutivo: progEjSync } : {}),
+                ...(!modNac.pasaPorSucursal && window.construirUbicacionEntregaFinalPublica && Array.isArray(ped.rutaPuntos)
+                    ? { ubicacionEntregaFinal: window.construirUbicacionEntregaFinalPublica(ped.rutaPuntos, ped) }
+                    : {}),
                 historialMovimientos: movsUnificados
             };
 
@@ -31430,6 +31730,9 @@ window.sincronizarPedidoTrackingPublico = async function(docId, ped) {
             const modC = window.resolverModalidadDespachoPedido
                 ? window.resolverModalidadDespachoPedido(ped)
                 : { pasaPorSucursal: Boolean(ped.pasaPorSucursal), modalidadDespacho: ped.modalidadDespacho || 'entrega_directa' };
+            const uefC = (!modC.pasaPorSucursal && window.construirUbicacionEntregaFinalPublica && Array.isArray(ped.rutaPuntos))
+                ? window.construirUbicacionEntregaFinalPublica(ped.rutaPuntos, ped)
+                : undefined;
             const idsRespaldo = new Set([docId, codigoFBP]);
             if (ped.trackingMotorizado && String(ped.trackingMotorizado).trim()) {
                 idsRespaldo.add(String(ped.trackingMotorizado).trim());
@@ -31444,6 +31747,7 @@ window.sincronizarPedidoTrackingPublico = async function(docId, ped) {
                             cliente: clienteSanitizado,
                             pasaPorSucursal: Boolean(modC.pasaPorSucursal),
                             modalidadDespacho: modC.modalidadDespacho,
+                            ...(uefC !== undefined ? { ubicacionEntregaFinal: uefC } : {}),
                             fechaActualizacion: new Date().toISOString()
                         }, { merge: true });
                     }
