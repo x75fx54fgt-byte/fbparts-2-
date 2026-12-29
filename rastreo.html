@@ -316,24 +316,24 @@
                                 <i class="fas fa-truck-moving"></i>
                             </div>
                             <div class="step-label font-oswald text-xs font-bold mt-2 text-gray-800 uppercase">2. En Tránsito</div>
-                            <div class="text-[10px] text-gray-500 hidden sm:block">En camino entre sedes</div>
+                            <div id="step-2-sublabel" class="text-[10px] text-gray-500 hidden sm:block">En camino entre sedes</div>
                         </div>
 
-                        <!-- Paso 3: En Sucursal / Ruta -->
+                        <!-- Paso 3: En Sucursal / Depósito (solo visible si pasaPorSucursal === true) -->
                         <div id="step-3" class="step-node flex flex-col items-center text-center">
                             <div class="step-circle w-10 h-10 rounded-full flex items-center justify-center font-bold text-sm bg-gray-200 text-gray-500 ring-4 ring-white transition-all">
                                 <i class="fas fa-store"></i>
                             </div>
-                            <div class="step-label font-oswald text-xs font-medium mt-2 text-gray-500 uppercase">3. En Sucursal</div>
-                            <div class="text-[10px] text-gray-400 hidden sm:block">Lista para entrega</div>
+                            <div id="step-3-label" class="step-label font-oswald text-xs font-medium mt-2 text-gray-500 uppercase">3. En Sucursal</div>
+                            <div id="step-3-sublabel" class="text-[10px] text-gray-400 hidden sm:block">Lista para entrega</div>
                         </div>
 
-                        <!-- Paso 4: Entregado -->
+                        <!-- Paso 4 (o 3 en entrega directa): Entregado -->
                         <div id="step-4" class="step-node flex flex-col items-center text-center">
                             <div class="step-circle w-10 h-10 rounded-full flex items-center justify-center font-bold text-sm bg-gray-200 text-gray-500 ring-4 ring-white transition-all">
                                 <i class="fas fa-check-double"></i>
                             </div>
-                            <div class="step-label font-oswald text-xs font-medium mt-2 text-gray-500 uppercase">4. Entregado</div>
+                            <div id="step-4-label" class="step-label font-oswald text-xs font-medium mt-2 text-gray-500 uppercase">4. Entregado</div>
                             <div class="text-[10px] text-gray-400 hidden sm:block">Completado</div>
                         </div>
                     </div>
@@ -689,8 +689,59 @@
                 ...docData,
                 paisOrigenInternacional: docData.paisOrigenInternacional || pedidoContexto?.paisOrigenInternacional || '',
                 progresoEjecutivo: docData.progresoEjecutivo || pedidoContexto?.progresoEjecutivo || null,
+                ...(typeof docData.pasaPorSucursal === 'boolean'
+                    ? { pasaPorSucursal: docData.pasaPorSucursal }
+                    : (typeof pedidoContexto?.pasaPorSucursal === 'boolean' ? { pasaPorSucursal: pedidoContexto.pasaPorSucursal } : {})),
+                ...(docData.modalidadDespacho || pedidoContexto?.modalidadDespacho
+                    ? { modalidadDespacho: docData.modalidadDespacho || pedidoContexto.modalidadDespacho }
+                    : {}),
                 historialMovimientos: combinados
             };
+        }
+
+        function resolverPasaPorSucursalRastreo(data = {}, pedidoContexto = null) {
+            if (typeof data?.pasaPorSucursal === 'boolean') return data.pasaPorSucursal;
+            if (typeof pedidoContexto?.pasaPorSucursal === 'boolean') return pedidoContexto.pasaPorSucursal;
+
+            const mod = String(data?.modalidadDespacho || pedidoContexto?.modalidadDespacho || '').trim().toLowerCase();
+            if (mod === 'entrega_directa') return false;
+            if (mod === 'encomienda_agencia' || mod === 'ejecutivo_deposito' || mod === 'internacional') return true;
+
+            const agText = normalizarTextoRastreo(`${data?.courier || ''} ${data?.agencia || ''} ${pedidoContexto?.agenciaEnvio || ''} ${pedidoContexto?.envio || ''}`);
+            const tieneGuiaAgencia = /\b(zoom|tealca|mrw|liberty|domesa|handling|intercargo|rlu)\b/.test(agText);
+            const movs = Array.isArray(data?.historialMovimientos) ? data.historialMovimientos : [];
+            const tieneMovAgenciaOIntl = movs.some(m => {
+                if (!m) return false;
+                if (m.tramo === 'internacional' || m.tramo === 'ejecutivo_interurbano' || m.origenEjecutivo) return true;
+                if (m.tramo === 'nacional' && !m.origenLocalRuta) {
+                    const txtEv = normalizarTextoRastreo(`${m.oficina || ''} ${m.estatus || ''}`);
+                    if (/\b(zoom|tealca|mrw|liberty|domesa|liberty express)\b/.test(txtEv)) return true;
+                }
+                return false;
+            });
+            const tieneEj = Boolean(
+                data?.progresoEjecutivo
+                || pedidoContexto?.progresoEjecutivo
+                || pedidoContexto?.tipoDespacho === 'ejecutivo'
+            );
+            const tieneIntl = Boolean(
+                (Array.isArray(pedidoContexto?.eventosInternacionales || pedidoContexto?.tramoInternacionalEventos) && (pedidoContexto.eventosInternacionales || pedidoContexto.tramoInternacionalEventos).length > 0)
+                || esDocSoloInternacional(data, pedidoContexto)
+            );
+            const tieneLocal = Boolean(
+                (data?.progresoRutaLocal && (data.progresoRutaLocal.activa || Number(data.progresoRutaLocal.totalParadas || 0) >= 1))
+                || (pedidoContexto?.progresoRutaLocal && (pedidoContexto.progresoRutaLocal.activa || Number(pedidoContexto.progresoRutaLocal.totalParadas || 0) >= 1))
+            );
+
+            // Regla de compatibilidad hacia atrás:
+            // Si tiene progresoRutaLocal activo y NO tiene guía nacional (Tealca/Zoom/MRW) ni progresoEjecutivo ni internacional -> 3 pasos directos
+            if (tieneLocal && !tieneGuiaAgencia && !tieneEj && !tieneIntl && !tieneMovAgenciaOIntl) {
+                return false;
+            }
+            if ((agText.includes('motorizado') || agText.includes('delivery')) && !tieneGuiaAgencia && !tieneEj && !tieneIntl && !tieneMovAgenciaOIntl) {
+                return false;
+            }
+            return true;
         }
 
         // Busca una guía individual en tracking_publico y, si aún no está sincronizada, usa los datos del pedido
@@ -728,6 +779,7 @@
                         if (pedidoContexto?.progresoEjecutivo && !fusionado.progresoEjecutivo) {
                             fusionado.progresoEjecutivo = pedidoContexto.progresoEjecutivo;
                         }
+                        fusionado.pasaPorSucursal = resolverPasaPorSucursalRastreo(fusionado, pedidoContexto);
                         return fusionado;
                     }
                 }
@@ -772,6 +824,7 @@
                     progresoEjecutivo: pedidoContexto.progresoEjecutivo || null,
                     historialMovimientos: gItem?.historialMovimientos || []
                 };
+                docVuelo.pasaPorSucursal = resolverPasaPorSucursalRastreo(docVuelo, pedidoContexto);
                 return fusionarTramoInternacionalEnDoc(docVuelo, pedidoContexto);
             }
 
@@ -912,6 +965,9 @@
                                     } else {
                                         const prog = pedDoc.progresoRutaLocal || { completadas: 0, totalParadas: Array.isArray(pedDoc.rutaPuntos) ? pedDoc.rutaPuntos.length : 1, porcentaje: 0, activa: true };
                                         const pct = parseInt(prog.porcentaje || 0, 10) || 0;
+                                        const pasaSucLoc = typeof pedDoc.pasaPorSucursal === 'boolean'
+                                            ? pedDoc.pasaPorSucursal
+                                            : (pedDoc.modalidadDespacho ? pedDoc.modalidadDespacho !== 'entrega_directa' : false);
                                         const movsAnon = [];
                                         const totalP = parseInt(prog.totalParadas || 1, 10) || 1;
                                         const compP = parseInt(prog.completadas || 0, 10) || 0;
@@ -921,12 +977,13 @@
                                                 paso: k,
                                                 tramo: 'nacional',
                                                 origenLocalRuta: true,
+                                                esEntregaLocalDirecta: !pasaSucLoc,
                                                 fecha: pedDoc.fechaRuta || pedDoc.fecha || '',
                                                 hora: '',
                                                 estatus: (k === totalP && pct === 100)
-                                                    ? 'Entrega final / Despacho en encomienda completado (100%)'
-                                                    : `Recolección logística en curso — Parada ${k} de ${totalP} (${pctK}%)`,
-                                                ubicacion: (k === totalP && pct === 100) ? (pedDoc.ciudadDestino || 'Venezuela') : 'Centro Logístico / Ruta Caracas',
+                                                    ? (pasaSucLoc ? 'Entrega final / Despacho en encomienda completado (100%)' : 'Entrega final al cliente completada (100%)')
+                                                    : (pasaSucLoc ? `Recolección logística en curso — Parada ${k} de ${totalP} (${pctK}%)` : `Entrega local en curso — Parada ${k} de ${totalP} (${pctK}%)`),
+                                                ubicacion: (k === totalP && pct === 100) ? (pedDoc.ciudadDestino || 'Venezuela') : (pasaSucLoc ? 'Centro Logístico / Ruta Caracas' : 'Ruta Directa Caracas'),
                                                 oficina: 'Inversiones F&B Parts'
                                             });
                                         }
@@ -941,10 +998,12 @@
                                             courier: 'INVERSIONES F&B PARTS',
                                             destinatario: formatearDestinatarioPublico(pedDoc.cliente, pedDoc.rif || pedDoc.clienteRif || pedDoc.cedulaRif || ''),
                                             cliente: formatearDestinatarioPublico(pedDoc.cliente, pedDoc.rif || pedDoc.clienteRif || pedDoc.cedulaRif || ''),
+                                            pasaPorSucursal: pasaSucLoc,
+                                            modalidadDespacho: pedDoc.modalidadDespacho || (pasaSucLoc ? 'encomienda_agencia' : 'entrega_directa'),
                                             estadoActual: pct === 100 ? 'entregado' : (compP > 0 ? 'en_transito' : 'en_origen'),
                                             estadoTexto: pct === 100
-                                                ? 'Entrega final / Despacho en encomienda completado (100%)'
-                                                : (compP > 0 ? `Recolección logística en curso — ${compP} de ${totalP} etapas completadas (${pct}%)` : 'Despacho programado en ruta logística'),
+                                                ? (pasaSucLoc ? 'Entrega final / Despacho en encomienda completado (100%)' : 'Entrega final al cliente completada (100%)')
+                                                : (compP > 0 ? `Entrega local en curso — ${compP} de ${totalP} etapas completadas (${pct}%)` : 'Despacho programado en ruta logística'),
                                             fechaEmision: pedDoc.fecha || new Date().toLocaleDateString('es-VE'),
                                             fechaActualizacion: new Date().toISOString(),
                                             ciudadDestino: pedDoc.ciudadDestino || 'Venezuela',
@@ -1472,14 +1531,15 @@
             gridBultos.innerHTML = _listaGuiasDespacho.map((item, idx) => {
                 const activo = idx === _indiceGuiaActiva;
                 const est = estadosInferidos[idx]?.estadoFinal || 'en_transito';
+                const pasaSucItem = resolverPasaPorSucursalRastreo(item);
 
                 let pillTexto = 'En Tránsito';
                 let pillClass = 'bg-blue-100 text-blue-800';
                 if (est === 'entregado') {
                     pillTexto = 'Entregado';
                     pillClass = 'bg-emerald-100 text-emerald-800';
-                } else if (est === 'en_sucursal') {
-                    pillTexto = 'En Sucursal';
+                } else if (est === 'en_sucursal' && pasaSucItem) {
+                    pillTexto = (item.modalidadDespacho === 'ejecutivo_deposito' || item.progresoEjecutivo) ? 'En Depósito' : 'En Sucursal';
                     pillClass = 'bg-purple-100 text-purple-800';
                 } else if (est === 'en_origen') {
                     pillTexto = 'Recibido';
@@ -1594,37 +1654,116 @@
                 btnWs.href = `https://wa.me/584120161036?text=Hola%20F%26B%20Parts,%20tengo%20una%20consulta%20sobre%20mi%20despacho%20guia%20${encodeURIComponent(guia)}`;
             }
 
-            const estadoClave = estadoFinal;
-            let pasoActivo = 2;
+            const progLocal = data?.progresoRutaLocal;
+            const totalParLocal = parseInt(progLocal?.totalParadas || 0, 10) || 0;
+            const compParLocal = Math.min(totalParLocal, Math.max(0, parseInt(progLocal?.completadas || 0, 10) || 0));
+            const pctLocalCalc = totalParLocal >= 1
+                ? Math.min(100, Math.max(0, parseInt(progLocal?.porcentaje ?? Math.round((compParLocal / totalParLocal) * 100), 10) || 0))
+                : null;
+            const pasaPorSucursal = resolverPasaPorSucursalRastreo(data);
+            const progEj = data?.progresoEjecutivo;
+
+            let estadoClave = estadoFinal;
+            if (totalParLocal >= 1 && pctLocalCalc === 100) {
+                estadoClave = 'entregado';
+            }
+            if (!pasaPorSucursal && estadoClave === 'en_sucursal') {
+                estadoClave = 'en_transito';
+            }
+
+            let pasoVisualActivo = 2;
             let badgeTexto = 'EN TRÁNSITO';
             let badgeClasses = 'bg-blue-100 text-blue-800 border-blue-200';
             let pctProgreso = '50% COMPLETADO';
             let pctFill = '50%';
 
-            if (estadoClave === 'en_origen') {
-                pasoActivo = 1;
-                badgeTexto = 'RECIBIDO EN AGENCIA';
-                badgeClasses = 'bg-amber-100 text-amber-800 border-amber-200';
-                pctProgreso = '25% COMPLETADO';
-                pctFill = '15%';
-            } else if (estadoClave === 'en_transito') {
-                pasoActivo = 2;
-                badgeTexto = 'EN TRÁNSITO';
-                badgeClasses = 'bg-blue-100 text-blue-800 border-blue-200';
-                pctProgreso = '50% COMPLETADO';
-                pctFill = '50%';
-            } else if (estadoClave === 'en_sucursal') {
-                pasoActivo = 3;
-                badgeTexto = 'EN SUCURSAL DESTINO';
-                badgeClasses = 'bg-purple-100 text-purple-800 border-purple-200';
-                pctProgreso = '75% COMPLETADO';
-                pctFill = '78%';
-            } else if (estadoClave === 'entregado') {
-                pasoActivo = 4;
-                badgeTexto = 'ENTREGADO';
-                badgeClasses = 'bg-emerald-100 text-emerald-800 border-emerald-200';
-                pctProgreso = '100% COMPLETADO';
-                pctFill = 'calc(100% - 4rem)';
+            const step3El = document.getElementById('step-3');
+            const step2SubEl = document.getElementById('step-2-sublabel');
+            const step3LabelEl = document.getElementById('step-3-label');
+            const step3SubEl = document.getElementById('step-3-sublabel');
+            const step4LabelEl = document.getElementById('step-4-label');
+
+            if (!pasaPorSucursal) {
+                // MODO 3 PASOS: Entrega Local Directa (sin "En Sucursal")
+                if (step3El) step3El.classList.add('hidden');
+                if (step2SubEl) step2SubEl.innerText = 'En camino hacia destino';
+                if (step4LabelEl) step4LabelEl.innerText = '3. Entregado';
+
+                if (pctLocalCalc !== null) {
+                    const pctReal = estadoClave === 'entregado' ? 100 : pctLocalCalc;
+                    pctProgreso = `${pctReal}% COMPLETADO`;
+                    if (estadoClave === 'entregado') {
+                        pasoVisualActivo = 3;
+                        badgeTexto = 'ENTREGADO';
+                        badgeClasses = 'bg-emerald-100 text-emerald-800 border-emerald-200';
+                        pctFill = 'calc(100% - 4rem)';
+                    } else if (compParLocal > 0 || estadoClave === 'en_transito') {
+                        pasoVisualActivo = 2;
+                        badgeTexto = 'EN TRÁNSITO';
+                        badgeClasses = 'bg-blue-100 text-blue-800 border-blue-200';
+                        pctFill = pctReal <= 0 ? '14%' : `calc((100% - 4rem) * ${(pctReal / 100).toFixed(2)})`;
+                    } else {
+                        pasoVisualActivo = 1;
+                        badgeTexto = 'RECIBIDO';
+                        badgeClasses = 'bg-amber-100 text-amber-800 border-amber-200';
+                        pctFill = pctReal <= 0 ? '12%' : `calc((100% - 4rem) * ${(pctReal / 100).toFixed(2)})`;
+                    }
+                } else if (estadoClave === 'en_origen') {
+                    pasoVisualActivo = 1;
+                    badgeTexto = 'RECIBIDO';
+                    badgeClasses = 'bg-amber-100 text-amber-800 border-amber-200';
+                    pctProgreso = '33% COMPLETADO';
+                    pctFill = '16%';
+                } else if (estadoClave === 'entregado') {
+                    pasoVisualActivo = 3;
+                    badgeTexto = 'ENTREGADO';
+                    badgeClasses = 'bg-emerald-100 text-emerald-800 border-emerald-200';
+                    pctProgreso = '100% COMPLETADO';
+                    pctFill = 'calc(100% - 4rem)';
+                } else {
+                    pasoVisualActivo = 2;
+                    badgeTexto = 'EN TRÁNSITO';
+                    badgeClasses = 'bg-blue-100 text-blue-800 border-blue-200';
+                    pctProgreso = '67% COMPLETADO';
+                    pctFill = '50%';
+                }
+            } else {
+                // MODO 4 PASOS: Con Agencia Nacional / Depósito F&B Parts / Sucursal
+                if (step3El) step3El.classList.remove('hidden');
+                if (step2SubEl) step2SubEl.innerText = 'En camino entre sedes';
+                if (step3LabelEl) {
+                    step3LabelEl.innerText = (data?.modalidadDespacho === 'ejecutivo_deposito' || progEj) ? '3. En Depósito' : '3. En Sucursal';
+                }
+                if (step3SubEl) {
+                    step3SubEl.innerText = (data?.modalidadDespacho === 'ejecutivo_deposito' || progEj) ? 'Recibido en F&B Parts' : 'Lista para entrega';
+                }
+                if (step4LabelEl) step4LabelEl.innerText = '4. Entregado';
+
+                if (estadoClave === 'en_origen') {
+                    pasoVisualActivo = 1;
+                    badgeTexto = 'RECIBIDO EN AGENCIA';
+                    badgeClasses = 'bg-amber-100 text-amber-800 border-amber-200';
+                    pctProgreso = '25% COMPLETADO';
+                    pctFill = '15%';
+                } else if (estadoClave === 'en_transito') {
+                    pasoVisualActivo = 2;
+                    badgeTexto = 'EN TRÁNSITO';
+                    badgeClasses = 'bg-blue-100 text-blue-800 border-blue-200';
+                    pctProgreso = '50% COMPLETADO';
+                    pctFill = '50%';
+                } else if (estadoClave === 'en_sucursal') {
+                    pasoVisualActivo = 3;
+                    badgeTexto = (data?.modalidadDespacho === 'ejecutivo_deposito' || progEj) ? 'EN DEPÓSITO F&B' : 'EN SUCURSAL DESTINO';
+                    badgeClasses = 'bg-purple-100 text-purple-800 border-purple-200';
+                    pctProgreso = '75% COMPLETADO';
+                    pctFill = '78%';
+                } else if (estadoClave === 'entregado') {
+                    pasoVisualActivo = 4;
+                    badgeTexto = 'ENTREGADO';
+                    badgeClasses = 'bg-emerald-100 text-emerald-800 border-emerald-200';
+                    pctProgreso = '100% COMPLETADO';
+                    pctFill = 'calc(100% - 4rem)';
+                }
             }
 
             document.getElementById('txt-estado-badge').innerText = badgeTexto;
@@ -1636,7 +1775,6 @@
             const boxProgEj = document.getElementById('box-progreso-ejecutivo');
             const txtPctEj = document.getElementById('txt-pct-ejecutivo');
             const barProgEj = document.getElementById('barra-progreso-ejecutivo');
-            const progEj = data?.progresoEjecutivo;
             const etapaEjNum = parseInt(progEj?.etapa || 0, 10) || 0;
             if (boxProgEj && progEj && Number(progEj.totalEtapas || 3) >= 1) {
                 const pctEj = etapaEjNum >= 3 ? 100 : (etapaEjNum === 2 ? 66 : (etapaEjNum === 1 ? 33 : (parseInt(progEj.porcentaje || 0, 10) || 0)));
@@ -1666,11 +1804,8 @@
             const boxProgLocal = document.getElementById('box-progreso-ruta-local');
             const txtProgLocal = document.getElementById('txt-progreso-ruta-local');
             const barProgLocal = document.getElementById('barra-progreso-ruta-local');
-            const progLocal = data?.progresoRutaLocal;
-            const totalParLocal = parseInt(progLocal?.totalParadas || 0, 10) || 0;
-            const compParLocal = Math.min(totalParLocal, Math.max(0, parseInt(progLocal?.completadas || 0, 10) || 0));
             if (boxProgLocal && totalParLocal >= 1) {
-                const pctLocal = Math.min(100, Math.max(0, parseInt(progLocal?.porcentaje ?? Math.round((compParLocal / totalParLocal) * 100), 10) || 0));
+                const pctLocal = pctLocalCalc !== null ? pctLocalCalc : 0;
                 if (txtProgLocal) txtProgLocal.innerText = `Progreso de ruta: ${pctLocal}% (${compParLocal} de ${totalParLocal} etapa${totalParLocal === 1 ? '' : 's'} completada${compParLocal === 1 ? '' : 's'})`;
                 if (barProgLocal) barProgLocal.style.width = `${pctLocal}%`;
                 boxProgLocal.classList.remove('hidden');
@@ -1678,24 +1813,40 @@
                 boxProgLocal.classList.add('hidden');
             }
 
-            for (let i = 1; i <= 4; i++) {
-                const node = document.getElementById(`step-${i}`);
-                if (!node) continue;
+            const nodosStepper = pasaPorSucursal
+                ? [
+                    { id: 'step-1', icon: 'fa-box-open' },
+                    { id: 'step-2', icon: 'fa-truck-moving' },
+                    { id: 'step-3', icon: 'fa-store' },
+                    { id: 'step-4', icon: 'fa-check-double' }
+                ]
+                : [
+                    { id: 'step-1', icon: 'fa-box-open' },
+                    { id: 'step-2', icon: 'fa-truck-moving' },
+                    { id: 'step-4', icon: 'fa-check-double' }
+                ];
+
+            nodosStepper.forEach((cfg, idxPos) => {
+                const pos = idxPos + 1;
+                const node = document.getElementById(cfg.id);
+                if (!node) return;
                 const circle = node.querySelector('.step-circle');
                 const label = node.querySelector('.step-label');
 
-                if (i < pasoActivo) {
+                if (pos < pasoVisualActivo) {
                     circle.className = "step-circle w-10 h-10 rounded-full flex items-center justify-center font-bold text-sm bg-[#385723] text-white shadow-md ring-4 ring-[#eef3f0]";
                     circle.innerHTML = '<i class="fas fa-check"></i>';
                     label.className = "step-label font-oswald text-xs font-bold mt-2 text-[#385723] uppercase";
-                } else if (i === pasoActivo) {
+                } else if (pos === pasoVisualActivo) {
                     circle.className = "step-circle w-10 h-10 rounded-full flex items-center justify-center font-bold text-sm bg-[#385723] text-white shadow-lg ring-4 ring-green-200 animate-pulse";
+                    circle.innerHTML = `<i class="fas ${cfg.icon}"></i>`;
                     label.className = "step-label font-oswald text-xs font-bold mt-2 text-gray-900 uppercase underline decoration-2 decoration-[#385723]";
                 } else {
                     circle.className = "step-circle w-10 h-10 rounded-full flex items-center justify-center font-bold text-sm bg-gray-200 text-gray-400 ring-4 ring-white";
+                    circle.innerHTML = `<i class="fas ${cfg.icon}"></i>`;
                     label.className = "step-label font-oswald text-xs font-medium mt-2 text-gray-400 uppercase";
                 }
-            }
+            });
 
             renderizarTimeline(data.historialMovimientos || [], data);
             renderizarMapaSede(data, estadoFinal, ultimoEvento);
@@ -1708,6 +1859,7 @@
 
             const lista = obtenerMovimientosOrdenadosLimpiados(movimientos, dataDoc);
             const hayMezclaTramos = lista.some(x => x.tramo === 'internacional') && lista.some(x => x.tramo !== 'internacional');
+            const pasaSucursalDoc = resolverPasaPorSucursalRastreo(dataDoc || {});
 
             badgeTotal.innerText = `${lista.length} evento${lista.length === 1 ? '' : 's'}`;
 
@@ -1716,8 +1868,19 @@
                 const esIntl = item.tramo === 'internacional';
                 const esEj = item.tramo === 'ejecutivo_interurbano' || item.origenEjecutivo;
                 const esNac = (item.tramo === 'nacional' || (hayMezclaTramos && !esIntl)) && !esEj;
+                const estNormBadge = normalizarTextoRastreo(item.estatus || '');
+                const oficNormBadge = normalizarTextoRastreo(item.oficina || '');
+                const esOficAgencia = /\b(zoom|tealca|mrw|liberty|domesa|handling|intercargo|rlu)\b/.test(oficNormBadge);
+                const esEventoLocalDirecto = Boolean(
+                    !esIntl && !esEj && (
+                        item.esEntregaLocalDirecta
+                        || (!pasaSucursalDoc && !esOficAgencia)
+                        || (item.origenLocalRuta && !pasaSucursalDoc)
+                        || (/^(recoleccion logistica en curso|entrega local en curso|entrega final al cliente|despacho programado en ruta)/.test(estNormBadge) && !esOficAgencia)
+                    )
+                );
 
-                let iconClass = 'fa-truck';
+                let iconClass = esEventoLocalDirecto ? 'fa-motorcycle' : 'fa-truck';
                 let iconBg = 'bg-blue-100 text-blue-700';
                 const estLower = item.estatus.toLowerCase();
 
@@ -1750,9 +1913,11 @@
                     ? `<span class="bg-sky-100 text-sky-800 border border-sky-200 text-[10px] font-bold px-2 py-0.5 rounded-full">✈️ Importación Internacional</span>`
                     : (esEj
                         ? `<span class="bg-indigo-100 text-indigo-800 border border-indigo-200 text-[10px] font-bold px-2 py-0.5 rounded-full">🚐 Traslado Logístico Central</span>`
-                        : (esNac
-                            ? `<span class="bg-emerald-100 text-emerald-800 border border-emerald-200 text-[10px] font-bold px-2 py-0.5 rounded-full">🚚 Envío Nacional</span>`
-                            : ''));
+                        : (esEventoLocalDirecto
+                            ? `<span class="bg-emerald-100 text-emerald-800 border border-emerald-200 text-[10px] font-bold px-2 py-0.5 rounded-full">🛵 Entrega Local</span>`
+                            : (esNac
+                                ? `<span class="bg-emerald-100 text-emerald-800 border border-emerald-200 text-[10px] font-bold px-2 py-0.5 rounded-full">🚚 Envío Nacional</span>`
+                                : '')));
 
                 const badgeReciente = esMasReciente
                     ? `<span class="bg-[#385723] text-white text-[10px] font-oswald font-bold px-2 py-0.5 rounded-full uppercase tracking-wider shadow-xs">🌟 Última Actualización</span>`
@@ -1767,12 +1932,15 @@
                 const fechaHoraStr = [item.fecha, item.hora].filter(Boolean).join(' • ') || 'Fecha registrada';
                 const agenciaItemRaw = esIntl
                     ? 'Logística Internacional F&B Parts'
-                    : (esEj ? 'Inversiones F&B Parts' : (item.oficina || dataDoc?.agencia || dataDoc?.courier || 'Red Logística Nacional'));
+                    : (esEj ? 'Inversiones F&B Parts' : (item.oficina || dataDoc?.agencia || dataDoc?.courier || (esEventoLocalDirecto ? 'Despacho Directo F&B Parts' : 'Red Logística Nacional')));
                 const agenciaItem = esIntl
                     ? 'Logística Internacional F&B Parts'
-                    : (esEj ? 'Inversiones F&B Parts' : (sanitizarTextoPublico(agenciaItemRaw, { ...ctxSan, esAgencia: true }) || 'Red Logística Nacional'));
+                    : (esEj ? 'Inversiones F&B Parts' : (sanitizarTextoPublico(agenciaItemRaw, { ...ctxSan, esAgencia: true }) || (esEventoLocalDirecto ? 'Despacho Directo F&B Parts' : 'Red Logística Nacional')));
                 const estatusItemLimpio = sanitizarTextoPublico(item.estatus || '', ctxSan) || 'Movimiento logístico registrado';
-                const ubicacionLimpia = sanitizarTextoPublico(item.ubicacion || '', ctxSan);
+                let ubicacionLimpia = sanitizarTextoPublico(item.ubicacion || '', ctxSan);
+                if (!pasaSucursalDoc && /centro\s+log[ií]stico\s*\/\s*ruta\s+caracas/i.test(ubicacionLimpia)) {
+                    ubicacionLimpia = 'Entrega Local Caracas';
+                }
                 const ubicacionStr = [ubicacionLimpia, agenciaItem].filter((v, idx, arr) => v && arr.indexOf(v) === idx).join(' — ');
 
                 container.innerHTML += `

@@ -3,7 +3,7 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
         import { getFirestore, collection, getDocs, getDoc, setDoc, addDoc, doc, updateDoc, deleteDoc, query, where, arrayUnion, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
         import { getStorage, ref as storageRef, uploadBytes, getDownloadURL } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-storage.js";
         import { getMessaging, getToken, onMessage, isSupported } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-messaging.js";
-        import { initContabilidadModule } from "./contabilidad_fiscal.js?v=20261229_v30";
+        import { initContabilidadModule } from "./contabilidad_fiscal.js?v=20261229_v31";
 
         // 🤫 Silenciar banner promocional de Puter.js en consola
         if (typeof puter !== 'undefined') puter.quiet = true;
@@ -2140,12 +2140,12 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
             const tbodyCxP = document.getElementById('cxp-table-body');
             
             tbodyCxC.innerHTML = `<tr><td colspan="4" style="text-align: center;">Buscando deudas a crédito...</td></tr>`;
-            window.facturasDBLocal = {}; 
 
             try {
                 // CXC: Buscar facturas a crédito
                 const snapFac = await getDocs(collection(db, "facturas"));
                 tbodyCxC.innerHTML = '';
+                const nextFacturasCxC = {};
                 let encontradasCxC = 0;
 
                 snapFac.forEach(docSnap => {
@@ -2153,7 +2153,7 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
                     const docId = docSnap.id;
                     const estatus = fac.estatusComercial || '';
                     
-                    window.facturasDBLocal[docId] = fac; 
+                    nextFacturasCxC[docId] = fac; 
 
                     if (estatus.includes('Crédito') && !estatus.includes('Pagado') && estatus !== 'Anulada') {
                         encontradasCxC++;
@@ -2188,6 +2188,7 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
                         `;
                     }
                 });
+                window.facturasDBLocal = nextFacturasCxC;
                 
                 if (encontradasCxC === 0) tbodyCxC.innerHTML = `<tr><td colspan="4" style="text-align: center;">No hay cuentas por cobrar pendientes.</td></tr>`;
 
@@ -2428,6 +2429,19 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
                 ? 'nota_entrega_simple'
                 : 'fiscal';
             const esFiscalPed = tipoEmisionPed === 'fiscal';
+            const pasaSucManualPed = Boolean(document.getElementById('ped-pasa-sucursal')?.checked);
+            const modNuevoPed = window.resolverModalidadDespachoPedido
+                ? window.resolverModalidadDespachoPedido({
+                    envio: envioVal,
+                    tracking: trackingVal,
+                    tipoDespacho: esEjecutivoPed ? 'ejecutivo' : '',
+                    rutaInterurbana: rutaInterurbanaPed,
+                    pasaPorSucursalManual: pasaSucManualPed
+                }, { esEjecutivo: esEjecutivoPed, rutaInterurbana: rutaInterurbanaPed })
+                : {
+                    pasaPorSucursal: Boolean(pasaSucManualPed || esEjecutivoPed || /encomienda|tealca|zoom|mrw|liberty|domesa/i.test(envioVal)),
+                    modalidadDespacho: /encomienda|tealca|zoom|mrw|liberty|domesa/i.test(envioVal) ? 'encomienda_agencia' : (esEjecutivoPed ? 'ejecutivo_deposito' : 'entrega_directa')
+                };
             const nuevoPedido = {
                 numeroPedido: sigNum,
                 ...(codigoFbpNuevo ? { guiaInternaFBP: codigoFbpNuevo, codigoGuiaPublica: codigoFbpNuevo } : {}),
@@ -2445,6 +2459,9 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
                 esFiscal: esFiscalPed,
                 aplicaIva: esFiscalPed,
                 tipoDocumento: esFiscalPed ? 'factura_fiscal' : 'nota_entrega_simple',
+                pasaPorSucursal: modNuevoPed.pasaPorSucursal,
+                pasaPorSucursalManual: pasaSucManualPed,
+                modalidadDespacho: modNuevoPed.modalidadDespacho,
                 motorizado: motorizadoVal,
                 motorizadoId: motObj ? motObj.id : '',
                 zonaTarifaId: zonaIdPed,
@@ -2482,6 +2499,8 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
                 e.target.reset();
                 const selTipoEmPed = document.getElementById('ped-tipo-emision');
                 if (selTipoEmPed) selTipoEmPed.value = 'fiscal';
+                const chkSucPed = document.getElementById('ped-pasa-sucursal');
+                if (chkSucPed) chkSucPed.checked = false;
                 document.getElementById('pedidos-items-container').innerHTML = '';
                 document.getElementById('ped-total-general').innerText = '0.00';
                 window.mostrarOpcionesMotorizadoCreacion();
@@ -2986,7 +3005,7 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
                 || ped.esFiscal === false
                 || ped.tipoDocumento === 'nota_entrega_simple';
             if (typeof window.cambiarModoEmisionFactura === 'function') {
-                window.cambiarModoEmisionFactura(esSinIvaPedido ? 'nota_entrega_simple' : 'fiscal', { skipRecalc: true });
+                window.cambiarModoEmisionFactura(esSinIvaPedido ? 'nota_entrega_simple' : 'fiscal', { skipRecalc: true, resetManual: true });
             }
 
             document.getElementById('fac-cliente').value = ped.cliente;
@@ -3251,8 +3270,8 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
                         || Boolean(ped.progresoEjecutivo && (ped.progresoEjecutivo.activa !== false || Number(ped.progresoEjecutivo.totalEtapas || 0) >= 1))
                         || (Array.isArray(ped.eventosEjecutivos) && ped.eventosEjecutivos.length > 0);
                     const tieneRutaLocalRow = Boolean(
-                        (ped.progresoRutaLocal && (ped.progresoRutaLocal.activa || Number(ped.progresoRutaLocal.totalParadas || 0) >= 2))
-                        || (Array.isArray(ped.rutaPuntos) && ped.rutaPuntos.length >= 2 && ped.rutaId)
+                        (ped.progresoRutaLocal && (ped.progresoRutaLocal.activa || Number(ped.progresoRutaLocal.totalParadas || 0) >= 1))
+                        || (Array.isArray(ped.rutaPuntos) && ped.rutaPuntos.length >= 1 && ped.rutaId)
                     );
                     const ultGuiaValid = ped.ultimaGuiaAsignada && !['pendiente', 's/n', 'n/a', '-', '0', ''].includes(String(ped.ultimaGuiaAsignada).trim().toLowerCase()) && !esTrackingSoloPrivado(ped.ultimaGuiaAsignada, ped.agenciaEnvio || '');
                     const tieneGuiaNacionalReal = guiasNacionalesPed.length > 0 || Boolean(trackingPublicoLimpiar) || Boolean(ultGuiaValid);
@@ -5471,8 +5490,8 @@ REGLAS CRÍTICAS:
                 || Boolean(ped.progresoEjecutivo && (ped.progresoEjecutivo.activa !== false || Number(ped.progresoEjecutivo.totalEtapas || 0) >= 1))
                 || (Array.isArray(ped.eventosEjecutivos) && ped.eventosEjecutivos.length > 0);
             const tieneRutaLocalActiva = Boolean(
-                (ped.progresoRutaLocal && (ped.progresoRutaLocal.activa || Number(ped.progresoRutaLocal.totalParadas || 0) >= 2))
-                || (Array.isArray(ped.rutaPuntos) && ped.rutaPuntos.length >= 2 && ped.rutaId)
+                (ped.progresoRutaLocal && (ped.progresoRutaLocal.activa || Number(ped.progresoRutaLocal.totalParadas || 0) >= 1))
+                || (Array.isArray(ped.rutaPuntos) && ped.rutaPuntos.length >= 1 && ped.rutaId)
             );
 
             if (guias.length === 0) {
@@ -6573,6 +6592,103 @@ REGLAS CRÍTICAS:
         // 🚀 FACTURACIÓN Y COTIZACIONES
         // ==========================================
         window._modoEmisionFactura = window._modoEmisionFactura || 'fiscal';
+        window._facNroManualPorModo = window._facNroManualPorModo || {};
+        window._facUltimosSugeridos = window._facUltimosSugeridos || { fiscal: '00001000', nota_entrega_simple: '00000644N' };
+
+        window.calcularCorrelativosFacturacion = function(facturasMap = window.facturasDBLocal) {
+            let maxFiscal = 0;
+            let maxFiscalLen = 0;
+            let maxSerieN = 643; // Piso mínimo 643 para garantizar continuidad tras #00000643N -> 00000644N
+
+            Object.values(facturasMap || {}).forEach(fac => {
+                if (!fac || typeof fac !== 'object') return;
+                const rawNro = String(fac.nro || fac.numero || '').trim();
+                const rawOrigenN = String(fac.notaEntregaOrigenNro || '').trim();
+
+                // Si una N/E fue convertida después a Factura Fiscal, conservar el tope de la serie N
+                const matchOrigenN = rawOrigenN.match(/^#?0*(\d+)N$/i);
+                if (matchOrigenN) {
+                    const nOrig = parseInt(matchOrigenN[1], 10) || 0;
+                    if (nOrig > maxSerieN) maxSerieN = nOrig;
+                }
+
+                const mN = rawNro.match(/^#?0*(\d+)N$/i);
+                const esNoFiscalDoc = Boolean(
+                    mN
+                    || rawNro.toUpperCase().endsWith('N')
+                    || fac.esFiscal === false
+                    || fac.aplicaIva === false
+                    || fac.tipoDocumento === 'nota_entrega_simple'
+                    || fac.tipoEmision === 'nota_entrega_simple'
+                );
+
+                if (esNoFiscalDoc) {
+                    if (mN) {
+                        const nVal = parseInt(mN[1], 10) || 0;
+                        if (nVal > maxSerieN) maxSerieN = nVal;
+                    } else if (fac.esFiscal === false || fac.tipoDocumento === 'nota_entrega_simple') {
+                        const mDig = rawNro.match(/^#?0*(\d+)N?$/i);
+                        if (mDig) {
+                            const nVal = parseInt(mDig[1], 10) || 0;
+                            if (nVal > maxSerieN && nVal < 10000000) maxSerieN = nVal;
+                        }
+                    }
+                    return;
+                }
+
+                // Secuencia A: Únicamente documentos fiscales reales (sin 'N' final y sin flags no fiscales)
+                const digitsFiscal = rawNro.replace(/\D+/g, '');
+                const nFiscal = parseInt(digitsFiscal, 10) || 0;
+                if (nFiscal > 0) {
+                    if (nFiscal > maxFiscal) maxFiscal = nFiscal;
+                    if (digitsFiscal.length > maxFiscalLen) maxFiscalLen = digitsFiscal.length;
+                }
+            });
+
+            const padLenFiscal = Math.max(8, maxFiscalLen || 8);
+            const nextFiscalNum = maxFiscal > 0 ? (maxFiscal + 1) : 1000;
+            const siguienteFiscal = String(nextFiscalNum).padStart(padLenFiscal, '0');
+            const siguienteNotaEntregaN = String(maxSerieN + 1).padStart(8, '0') + 'N';
+
+            return {
+                maxFiscal,
+                maxSerieN,
+                siguienteFiscal,
+                siguienteNotaEntregaN
+            };
+        };
+
+        window.alEditarNroFacturaManual = function(valor = '') {
+            const modo = window._modoEmisionFactura === 'nota_entrega_simple' ? 'nota_entrega_simple' : 'fiscal';
+            const limpio = String(valor || '').trim();
+            const sugActual = window._facUltimosSugeridos?.[modo] || '';
+            if (!limpio || limpio.toUpperCase() === sugActual.toUpperCase()) {
+                delete window._facNroManualPorModo[modo];
+            } else {
+                window._facNroManualPorModo[modo] = limpio;
+            }
+        };
+
+        window.aplicarCorrelativoSugeridoModo = function(modo = window._modoEmisionFactura, opts = {}) {
+            const modoNorm = (modo === 'nota_entrega_simple' || modo === 'sin_iva' || modo === false)
+                ? 'nota_entrega_simple'
+                : 'fiscal';
+            if (opts.resetManual) {
+                window._facNroManualPorModo = {};
+            }
+            const corr = window.calcularCorrelativosFacturacion(window.facturasDBLocal);
+            window._facUltimosSugeridos = {
+                fiscal: corr.siguienteFiscal,
+                nota_entrega_simple: corr.siguienteNotaEntregaN
+            };
+            const sugModo = modoNorm === 'nota_entrega_simple' ? corr.siguienteNotaEntregaN : corr.siguienteFiscal;
+            const nroInput = document.getElementById('fac-nro');
+            if (nroInput && !opts.keepNro) {
+                const manualVal = !opts.forceAuto ? (window._facNroManualPorModo?.[modoNorm] || '') : '';
+                nroInput.value = manualVal || sugModo;
+            }
+            return corr;
+        };
 
         function esDocumentoFiscalConIva(docObj) {
             if (!docObj || typeof docObj !== 'object') {
@@ -6627,15 +6743,7 @@ REGLAS CRÍTICAS:
                 nroLabel.textContent = esFiscal ? 'Nro. Factura Fiscal' : 'Nro. Nota de Entrega (Sin IVA)';
             }
 
-            const nroInput = document.getElementById('fac-nro');
-            if (nroInput && !opts.keepNro) {
-                const valAct = String(nroInput.value || '').trim();
-                if (!esFiscal && /^\d+$/.test(valAct)) {
-                    nroInput.value = valAct + 'N';
-                } else if (esFiscal && /^\d+N$/i.test(valAct)) {
-                    nroInput.value = valAct.slice(0, -1);
-                }
-            }
+            window.aplicarCorrelativoSugeridoModo(nuevoModo, opts);
 
             const extrasFiscales = document.getElementById('fac-datos-fiscales-extra');
             if (extrasFiscales) {
@@ -8038,8 +8146,9 @@ REGLAS CRÍTICAS:
                     window.imprimirFacturaCarta(objetoFactura, ventanaPDF);
                 }
 
+                window._facNroManualPorModo = {};
                 window.actualizarPreviewFactura();
-                window.cargarHistorialFacturas();
+                await window.cargarHistorialFacturas();
                 if (pedidoOrigenId && typeof window.cargarPedidos === 'function') {
                     window.cargarPedidos();
                 }
@@ -8066,34 +8175,33 @@ REGLAS CRÍTICAS:
             try {
                 const snap = await getDocs(collection(db, "facturas"));
                 tbody.innerHTML = '';
-                
-                let maxNro = 0;
 
                 if(snap.empty) { 
+                    window.facturasDBLocal = {};
                     tbody.innerHTML = `<tr><td colspan="6" style="text-align: center;">No hay facturas guardadas.</td></tr>`;
-                    document.getElementById('fac-nro').value = "1000";
+                    if (window.aplicarCorrelativoSugeridoModo) {
+                        window.aplicarCorrelativoSugeridoModo(window._modoEmisionFactura || 'fiscal');
+                    }
                     window.actualizarPreviewFactura();
                     return; 
                 }
 
+                const nextFacturasMap = {};
                 const facturasArr = [];
                 snap.forEach(docSnap => {
                     const fac = docSnap.data();
                     const docId = docSnap.id;
-                    window.facturasDBLocal[docId] = fac;
-                    const currNro = parseInt(String(fac.nro).replace(/\D/g,'')) || 0;
-                    if (currNro > maxNro) maxNro = currNro;
+                    nextFacturasMap[docId] = fac;
                     facturasArr.push({ fac, docId });
                 });
-                // Orden descendente por número de factura (635, 634, 633...)
+                window.facturasDBLocal = nextFacturasMap;
+                // Orden descendente por número de documento (673, 644N, 643N...)
                 facturasArr.sort((a,b) => {
                     const na = parseInt(String(a.fac.nro).replace(/\D/g,'')) || 0;
                     const nb = parseInt(String(b.fac.nro).replace(/\D/g,'')) || 0;
                     return nb - na;
                 });
                 facturasArr.forEach(({ fac, docId }) => {
-                    const currNro = parseInt(String(fac.nro).replace(/\D/g,'')) || 0;
-                    if (currNro > maxNro) maxNro = currNro;
 
                     const tr = document.createElement('tr');
                     const simbolo = fac.simbolo || '$';
@@ -8213,6 +8321,7 @@ REGLAS CRÍTICAS:
                         if(!confirm("¿Eliminar este documento del historial?")) return;
                         try { 
                             await deleteDoc(doc(db, "facturas", docId)); 
+                            if (window.facturasDBLocal) delete window.facturasDBLocal[docId];
                             if(window.registrarAuditoria) window.registrarAuditoria("ELIMINAR FACTURA", "Se eliminó el documento número: " + fac.nro);
                             window.cargarHistorialFacturas(); window.cargarDashboard(); window.cargarFinanzas(); 
                         } catch (e) { alert("Error al eliminar."); }
@@ -8229,13 +8338,8 @@ REGLAS CRÍTICAS:
                     tbody.appendChild(tr);
                 });
                 
-                const nextNro = maxNro > 0 ? maxNro + 1 : 1000;
-                const nextNroStr = String(nextNro).padStart(4, '0');
-                const nroInput = document.getElementById('fac-nro');
-                if (nroInput) {
-                    nroInput.value = (window._modoEmisionFactura === 'nota_entrega_simple' && !nextNroStr.endsWith('N'))
-                        ? (nextNroStr + 'N')
-                        : nextNroStr;
+                if (window.aplicarCorrelativoSugeridoModo) {
+                    window.aplicarCorrelativoSugeridoModo(window._modoEmisionFactura || 'fiscal');
                 }
                 window.actualizarPreviewFactura();
                 
@@ -14063,15 +14167,10 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
                 return;
             }
 
-            let maxNro = 0;
-            Object.values(window.facturasDBLocal || {}).forEach(f => {
-                const n = parseInt(String(f?.nro || '').replace(/\D/g, ''), 10) || 0;
-                if (n > maxNro) maxNro = n;
-            });
-            const nroSinN = String(fac.nro || '').trim().replace(/N$/i, '');
-            const sugerido = (nroSinN && /^\d+$/.test(nroSinN))
-                ? nroSinN.padStart(4, '0')
-                : String(maxNro > 0 ? maxNro + 1 : 1000).padStart(4, '0');
+            const corrConv = window.calcularCorrelativosFacturacion
+                ? window.calcularCorrelativosFacturacion(window.facturasDBLocal)
+                : { siguienteFiscal: '00001000' };
+            const sugerido = corrConv.siguienteFiscal || '00001000';
 
             const hoy = new Date();
             const hoyISO = `${hoy.getFullYear()}-${String(hoy.getMonth() + 1).padStart(2, '0')}-${String(hoy.getDate()).padStart(2, '0')}`;
@@ -14356,6 +14455,13 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
                 const esSimplePed = !!(ped.tipoEmision === 'nota_entrega_simple' || ped.aplicaIva === false || ped.esFiscal === false || ped.tipoDocumento === 'nota_entrega_simple');
                 selTipoEmEdit.value = esSimplePed ? 'nota_entrega_simple' : 'fiscal';
             }
+            const chkPedEditSuc = document.getElementById('edit-pedido-pasa-sucursal');
+            if (chkPedEditSuc) {
+                const modPedOpen = window.resolverModalidadDespachoPedido
+                    ? window.resolverModalidadDespachoPedido(ped)
+                    : { pasaPorSucursal: Boolean(ped.pasaPorSucursalManual || ped.pasaPorSucursal) };
+                chkPedEditSuc.checked = Boolean(ped.pasaPorSucursalManual || modPedOpen.pasaPorSucursal);
+            }
             
             document.getElementById('edit-pedido-motorizado').value = ped.motorizado || '';
             const motObjEditOpen = window.obtenerMotorizadoPorNombre && ped.motorizado ? window.obtenerMotorizadoPorNombre(ped.motorizado) : null;
@@ -14502,6 +14608,14 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
             const infoCorrEdit = tieneTrackingEdit2 && window.asegurarCorrelativoPedido ? window.asegurarCorrelativoPedido(docId, pedOriginal) : null;
             const tipoEmisionEdit = (document.getElementById('edit-pedido-tipo-emision')?.value === 'nota_entrega_simple') ? 'nota_entrega_simple' : 'fiscal';
             const esFiscalPedEdit = tipoEmisionEdit === 'fiscal';
+            const chkPedEditSuc = document.getElementById('edit-pedido-pasa-sucursal');
+            const pasaSucEditManual = chkPedEditSuc ? Boolean(chkPedEditSuc.checked) : false;
+            const modPedEdit = window.resolverModalidadDespachoPedido
+                ? window.resolverModalidadDespachoPedido(candidatoEdit2, { rutaInterurbana: rutaInterurbanaEdit, pasaPorSucursal: pasaSucEditManual }, { pasaPorSucursalManual: pasaSucEditManual, agencia: envioVal })
+                : {
+                    pasaPorSucursal: Boolean(pasaSucEditManual || esEjecutivoEdit || /\b(tealca|zoom|mrw|domesa|liberty|aerocav|encomienda)\b/i.test(envioVal)),
+                    modalidadDespacho: esEjecutivoEdit ? 'ejecutivo_deposito' : (pasaSucEditManual ? 'encomienda_agencia' : 'entrega_directa')
+                };
             const datosActualizados = {
                 numeroPedido: pedOriginal.numeroPedido || (infoCorrEdit ? infoCorrEdit.numCorrelativo : 1),
                 ...(infoCorrEdit ? { guiaInternaFBP: infoCorrEdit.codigoFBP, codigoGuiaPublica: infoCorrEdit.codigoFBP } : {}),
@@ -14511,6 +14625,9 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
                 tracking: trackingVal,
                 trackingMotorizado: trackingMotVal,
                 estado: document.getElementById('edit-pedido-estado').value,
+                pasaPorSucursal: modPedEdit.pasaPorSucursal,
+                pasaPorSucursalManual: pasaSucEditManual,
+                modalidadDespacho: modPedEdit.modalidadDespacho,
                 tipoEmision: tipoEmisionEdit,
                 esFiscal: esFiscalPedEdit,
                 aplicaIva: esFiscalPedEdit,
@@ -15787,6 +15904,15 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
 
             const monTarGuardar = (document.getElementById('ruta-moneda-tarifa')?.value || 'USD') === 'EUR' ? 'EUR' : 'USD';
             const esEjecutivoRuta = Boolean((window.esChoferEjecutivoObj && window.esChoferEjecutivoObj(motObj)) || (monTarGuardar === 'EUR' && rutaInterurbana));
+            const chkRutaSuc = document.getElementById('ruta-pasa-sucursal');
+            const pasaSucManualRuta = chkRutaSuc ? Boolean(chkRutaSuc.checked) : false;
+            const modRutaFull = window.resolverModalidadDespachoPedido
+                ? window.resolverModalidadDespachoPedido(pedOriginal, { rutaInterurbana, pasaPorSucursal: pasaSucManualRuta }, { pasaPorSucursalManual: pasaSucManualRuta })
+                : {
+                    pasaPorSucursal: Boolean(esEjecutivoRuta || pasaSucManualRuta),
+                    modalidadDespacho: esEjecutivoRuta ? 'ejecutivo_deposito' : (pasaSucManualRuta ? 'encomienda_agencia' : 'entrega_directa'),
+                    pasaPorSucursalManual: pasaSucManualRuta
+                };
             const codigoCorto = String(Date.now()).slice(-5);
             const rutaIdMaster = editRutaId ? editRutaId : `${esEjecutivoRuta ? 'EJE' : 'DSP'}-${codigoCorto}`;
             
@@ -15849,6 +15975,9 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
                         motorizadoId: motObj ? motObj.id : '',
                         zonaTarifaId: zonaTarifaId,
                         zonaNombre: zonaNombre,
+                        pasaPorSucursal: modRutaFull.pasaPorSucursal,
+                        pasaPorSucursalManual: pasaSucManualRuta,
+                        modalidadDespacho: modRutaFull.modalidadDespacho,
                         monedaTarifa,
                         tarifaMotorizado: tarifaFinalMotorizado,
                         tarifaMotorizadoUSD: monedaTarifa === 'USD' ? tarifaFinalMotorizado : 0,
@@ -15896,6 +16025,9 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
                         motorizadoId: motObj ? motObj.id : '',
                         zonaTarifaId,
                         zonaNombre,
+                        pasaPorSucursal: modRutaFull.pasaPorSucursal,
+                        pasaPorSucursalManual: pasaSucManualRuta,
+                        modalidadDespacho: modRutaFull.modalidadDespacho,
                         monedaTarifa,
                         tarifaMotorizado: tarifaFinalMotorizado,
                         tarifaMotorizadoUSD: monedaTarifa === 'USD' ? tarifaFinalMotorizado : 0,
@@ -15931,7 +16063,7 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
                         timestampSalida: nowMs,
                         timestampRuta: nowMs
                     };
-                    if (paradas.length >= 2) {
+                    if (paradas.length >= 1) {
                         const infoCorrRutaWA = window.asegurarCorrelativoPedido ? window.asegurarCorrelativoPedido(pedidoId, pedOriginal) : null;
                         if (infoCorrRutaWA) {
                             datosActualizadosPedido.numeroPedido = infoCorrRutaWA.numCorrelativo;
@@ -15952,10 +16084,16 @@ ESTRUCTURA EXACTA REQUERIDA (Responde solo este JSON):
                     if (window.pedidosDBLocal && window.pedidosDBLocal[pedidoId]) {
                         Object.assign(window.pedidosDBLocal[pedidoId], datosActualizadosPedido);
                     }
-                    if (paradas.length >= 2 && window.sincronizarProgresoRutaTrackingPublico) {
-                        await window.sincronizarProgresoRutaTrackingPublico(pedidoId, paradas, { rutaId: rutaIdMaster, rutaInterurbana });
+                    if (paradas.length >= 1 && window.sincronizarProgresoRutaTrackingPublico) {
+                        await window.sincronizarProgresoRutaTrackingPublico(pedidoId, paradas, {
+                            rutaId: rutaIdMaster,
+                            rutaInterurbana,
+                            pasaPorSucursal: modRutaFull.pasaPorSucursal,
+                            pasaPorSucursalManual: pasaSucManualRuta
+                        });
                     }
                 }
+                if (chkRutaSuc) chkRutaSuc.checked = false;
 
                 const dirExacta = paradas.map(p => p.nota).filter(Boolean).join(' -> ');
                 const waText = window.construirMensajeDespachoWA({
@@ -23737,7 +23875,7 @@ ${historialStr}`;
 
             const pedEsSinIva = !!(ped && (ped.tipoEmision === 'nota_entrega_simple' || ped.aplicaIva === false || ped.esFiscal === false || ped.tipoDocumento === 'nota_entrega_simple'));
             if (typeof window.cambiarModoEmisionFactura === 'function') {
-                window.cambiarModoEmisionFactura(pedEsSinIva ? 'nota_entrega_simple' : 'fiscal', { skipRecalc: true });
+                window.cambiarModoEmisionFactura(pedEsSinIva ? 'nota_entrega_simple' : 'fiscal', { skipRecalc: true, resetManual: true });
             }
 
             const monedaDestino = document.getElementById('ia-fac-moneda-destino')?.value === 'USD' ? 'USD' : 'VES';
@@ -24833,6 +24971,68 @@ window.sincronizarDespachoEjecutivoEnRutas = async function(pedidoId, pedData = 
     }
 };
 
+window.resolverModalidadDespachoPedido = function(ped = {}, rutaMeta = {}, opts = {}) {
+    const p = ped || {};
+    const rm = rutaMeta || {};
+    const manualOpt = typeof opts.pasaPorSucursalManual === 'boolean'
+        ? opts.pasaPorSucursalManual
+        : (typeof rm.pasaPorSucursalManual === 'boolean'
+            ? rm.pasaPorSucursalManual
+            : (typeof p.pasaPorSucursalManual === 'boolean' ? p.pasaPorSucursalManual : undefined));
+
+    const envTxt = `${opts.agencia || ''} ${p.agenciaEnvio || ''} ${p.envio || ''} ${rm.rutaInterurbana || ''} ${p.rutaInterurbana || ''}`.toLowerCase();
+    const tieneIntl = Boolean(
+        opts.tieneIntl
+        || p.trackingInternacionalInterno
+        || (Array.isArray(p.eventosInternacionales) && p.eventosInternacionales.length > 0)
+        || (Array.isArray(p.tramoInternacionalEventos) && p.tramoInternacionalEventos.length > 0)
+    );
+    const motObj = p.motorizado && window.obtenerMotorizadoPorNombre ? window.obtenerMotorizadoPorNombre(p.motorizado) : null;
+    const esEjecutivo = Boolean(
+        p.tipoDespacho === 'ejecutivo'
+        || p.progresoEjecutivo
+        || (Array.isArray(p.eventosEjecutivos) && p.eventosEjecutivos.length > 0)
+        || p.monedaTarifa === 'EUR'
+        || (motObj && window.esChoferEjecutivoObj && window.esChoferEjecutivoObj(motObj))
+        || /\bejecutiv/i.test(envTxt)
+        || (rm.rutaInterurbana || p.rutaInterurbana)
+    );
+
+    const invalidos = new Set(['', '0', '-', 'n/a', 's/n', 'pendiente']);
+    const guiasNacList = Array.isArray(opts.guiasNacionales) ? opts.guiasNacionales : (Array.isArray(p.guiasEnvio) ? p.guiasEnvio.filter(g => g && g.tipoTramo !== 'IMPORTACION') : []);
+    const tieneGuiaNacValida = guiasNacList.some(g => {
+        const num = String(g.numero || '').trim().toLowerCase();
+        const ag = String(g.agencia || '').trim();
+        if (!num || invalidos.has(num) || /^(mot|dsp-|eje-|fbp-)/i.test(num)) return false;
+        if (window._esCourierInternacionalPrivado && window._esCourierInternacionalPrivado(ag)) return false;
+        return true;
+    }) || (() => {
+        const trk = String(p.tracking || '').trim().toLowerCase();
+        if (!trk || invalidos.has(trk) || /^(mot|dsp-|eje-|fbp-|1z)/i.test(trk)) return false;
+        if (window._esCourierInternacionalPrivado && window._esCourierInternacionalPrivado(p.agenciaEnvio || p.envio || '')) return false;
+        return true;
+    })();
+    const tieneAgencia = Boolean(tieneGuiaNacValida || /\b(tealca|zoom|mrw|domesa|liberty|aerocav|encomienda)\b/i.test(envTxt));
+
+    let modalidadDespacho = 'entrega_directa';
+    if (tieneIntl) modalidadDespacho = 'internacional';
+    else if (esEjecutivo) modalidadDespacho = 'ejecutivo_deposito';
+    else if (tieneAgencia) modalidadDespacho = 'encomienda_agencia';
+
+    let pasaPorSucursal = Boolean(tieneIntl || esEjecutivo || tieneAgencia);
+    if (manualOpt === true || rm.pasaPorSucursal === true) {
+        pasaPorSucursal = true;
+    } else if (manualOpt === false && !tieneIntl && !esEjecutivo && !tieneAgencia) {
+        pasaPorSucursal = false;
+    }
+
+    return {
+        pasaPorSucursal,
+        modalidadDespacho,
+        ...(typeof manualOpt === 'boolean' ? { pasaPorSucursalManual: manualOpt } : {})
+    };
+};
+
 window.sincronizarEtapaEjecutivoTrackingPublico = async function(pedidoId, pedOverride = null) {
     if (!pedidoId) return;
     try {
@@ -24920,6 +25120,13 @@ window.sincronizarEtapaEjecutivoTrackingPublico = async function(pedidoId, pedOv
             ? window.sanitizarTextoOrigenEjecutivo(prevDocBase.estadoTexto)
             : infoEtapa.etiqueta;
 
+        const modEj = window.resolverModalidadDespachoPedido
+            ? window.resolverModalidadDespachoPedido(ped, {}, {
+                tieneIntl: evIntlLimpios.length > 0,
+                guiasNacionales: guiaNacDocId ? [{ numero: guiaNacDocId, agencia: prevDocBase?.agencia || 'Encomienda' }] : []
+            })
+            : { pasaPorSucursal: true, modalidadDespacho: 'ejecutivo_deposito' };
+
         const payloadPublico = {
             codigoGuia: guiaNacDocId || codigoFBP,
             guiaInternaFBP: codigoFBP,
@@ -24931,6 +25138,8 @@ window.sincronizarEtapaEjecutivoTrackingPublico = async function(pedidoId, pedOv
             courier: (guiaNacDocId && prevDocBase?.courier) ? prevDocBase.courier : 'INVERSIONES F&B PARTS',
             destinatario: clienteSanitizado,
             cliente: clienteSanitizado,
+            pasaPorSucursal: true,
+            modalidadDespacho: modEj.modalidadDespacho || 'ejecutivo_deposito',
             estadoActual,
             estadoTexto,
             ciudadDestino: 'Venezuela',
@@ -25483,6 +25692,13 @@ window.abrirModalEditarDespachoRuta = async function(rutaId) {
     const selMon = document.getElementById('edit-desp-moneda');
     if (selMon) selMon.value = infoTar.moneda || 'USD';
     if (inTar) inTar.value = (infoTar.monto > 0 ? infoTar.monto : (infoTar.moneda === 'EUR' ? 25 : 6)).toFixed(2);
+    const chkEditSuc = document.getElementById('edit-desp-pasa-sucursal');
+    if (chkEditSuc) {
+        const modEditOpen = window.resolverModalidadDespachoPedido
+            ? window.resolverModalidadDespachoPedido(pedLink || {}, firstP || ruta || {})
+            : { pasaPorSucursal: Boolean(firstP.pasaPorSucursalManual || pedLink?.pasaPorSucursalManual || ruta.pasaPorSucursal) };
+        chkEditSuc.checked = Boolean(firstP.pasaPorSucursalManual || pedLink?.pasaPorSucursalManual || modEditOpen.pasaPorSucursal);
+    }
 
     const ordenados = [...(ruta.puntos || [])].sort((a, b) => (a.orden || 0) - (b.orden || 0));
     const clienteNom = ruta.cliente || pedLink?.cliente || '';
@@ -25904,6 +26120,12 @@ window.guardarEdicionDespachoRuta = async function() {
             }
 
             const sampleBase = Object.values(existingMap)[0] || {};
+            const chkDespSuc = document.getElementById('edit-desp-pasa-sucursal');
+            const pasaSucManualDesp = chkDespSuc ? Boolean(chkDespSuc.checked) : false;
+            const modDespEdit = window.resolverModalidadDespachoPedido
+                ? window.resolverModalidadDespachoPedido(pedOriginal, { ...sampleBase, pasaPorSucursal: pasaSucManualDesp }, { pasaPorSucursalManual: pasaSucManualDesp })
+                : { pasaPorSucursal: pasaSucManualDesp, modalidadDespacho: pasaSucManualDesp ? 'encomienda_agencia' : 'entrega_directa', pasaPorSucursalManual: pasaSucManualDesp };
+
             for (const p of paradasNorm) {
                 const payloadDoc = {
                     rutaId,
@@ -25918,6 +26140,9 @@ window.guardarEdicionDespachoRuta = async function() {
                     totalParadas,
                     chofer,
                     motorizadoId: motObj ? motObj.id : '',
+                    pasaPorSucursal: modDespEdit.pasaPorSucursal,
+                    pasaPorSucursalManual: pasaSucManualDesp,
+                    modalidadDespacho: modDespEdit.modalidadDespacho,
                     monedaTarifa,
                     tarifaMotorizado: tarifaFinal,
                     tarifaMotorizadoUSD: monedaTarifa === 'USD' ? tarifaFinal : 0,
@@ -25978,11 +26203,19 @@ window.guardarEdicionDespachoRuta = async function() {
         }
 
         if (pedidoId) {
+            const chkDespSucPed = document.getElementById('edit-desp-pasa-sucursal');
+            const pasaSucManualPed = chkDespSucPed ? Boolean(chkDespSucPed.checked) : false;
+            const modDespPed = window.resolverModalidadDespachoPedido
+                ? window.resolverModalidadDespachoPedido(pedOriginal, { pasaPorSucursal: pasaSucManualPed }, { pasaPorSucursalManual: pasaSucManualPed })
+                : { pasaPorSucursal: pasaSucManualPed, modalidadDespacho: pasaSucManualPed ? 'encomienda_agencia' : 'entrega_directa', pasaPorSucursalManual: pasaSucManualPed };
             const resumenPrivadoAdmin = paradasNorm.map(p => `${p.rawTipo}: ${p.descripcion || p.ubicacion || 'Parada'}`).join(' -> ');
             const paradasCleanJson = paradasNorm.map(({ idDoc, ...rest }) => rest);
             const updPed = {
                 motorizado: chofer,
                 motorizadoId: motObj ? motObj.id : '',
+                pasaPorSucursal: modDespPed.pasaPorSucursal,
+                pasaPorSucursalManual: pasaSucManualPed,
+                modalidadDespacho: modDespPed.modalidadDespacho,
                 monedaTarifa,
                 tarifaMotorizado: tarifaFinal,
                 tarifaMotorizadoUSD: monedaTarifa === 'USD' ? tarifaFinal : 0,
@@ -26004,7 +26237,11 @@ window.guardarEdicionDespachoRuta = async function() {
             if (window.pedidosDBLocal && window.pedidosDBLocal[pedidoId]) {
                 Object.assign(window.pedidosDBLocal[pedidoId], updPed);
             }
-            await window.sincronizarProgresoRutaTrackingPublico(pedidoId, paradasNorm, { rutaId });
+            await window.sincronizarProgresoRutaTrackingPublico(pedidoId, paradasNorm, {
+                rutaId,
+                pasaPorSucursal: modDespPed.pasaPorSucursal,
+                pasaPorSucursalManual: pasaSucManualPed
+            });
         }
 
         window.cerrarModalEditarDespachoRuta();
@@ -26176,28 +26413,6 @@ window.sincronizarProgresoRutaTrackingPublico = async function(pedidoId, puntos 
             ? (ped.agenciaEnvio || '')
             : '';
 
-        // Construir hitos estrictamente anonimizados para paradas ya completadas
-        const hitosLocales = ordenados.map((p, idx) => {
-            const done = p.estado === 'Completada' || p.completada === true;
-            if (!done) return null;
-            const ordenNum = idx + 1;
-            const pctStep = Math.round((ordenNum / Math.max(1, totalParadas)) * 100);
-            const tipoLow = String(p.rawTipo || p.tipo || '').toLowerCase();
-            const esEntregaFinal = tipoLow.includes('entrega') || (!tipoLow.includes('retiro') && idx === totalParadas - 1);
-            return {
-                paso: ordenNum,
-                tramo: 'nacional',
-                origenLocalRuta: true,
-                fecha: p.completadaFecha || new Date().toLocaleDateString('es-VE'),
-                hora: p.completadaHora || '',
-                estatus: esEntregaFinal
-                    ? 'Entrega final / Despacho en encomienda completado (100%)'
-                    : `Recolección logística en curso — Parada ${ordenNum} de ${totalParadas} (${pctStep}%)`,
-                ubicacion: esEntregaFinal ? ciudadDestLim : 'Centro Logístico / Ruta Caracas',
-                oficina: esEntregaFinal ? (agNac || 'Inversiones F&B Parts') : 'Inversiones F&B Parts'
-            };
-        }).filter(Boolean);
-
         // Eventos internacionales si existen (siempre se preservan intactos y anonimizados)
         const evIntlRaw = Array.isArray(ped.eventosInternacionales) && ped.eventosInternacionales.length > 0
             ? ped.eventosInternacionales
@@ -26220,6 +26435,44 @@ window.sincronizarProgresoRutaTrackingPublico = async function(pedidoId, puntos 
             if (cand && !tokensPrivados.includes(cand.toLowerCase()) && !/^1z/i.test(cand)) guiaNacDocId = cand;
         }
 
+        const modRutaSync = window.resolverModalidadDespachoPedido
+            ? window.resolverModalidadDespachoPedido(ped, rutaMeta, {
+                guiasNacionales: guiaNacDocId ? [{ numero: guiaNacDocId, agencia: agNac || 'Encomienda' }] : [],
+                agencia: agNac,
+                tieneIntl: evIntlLimpios.length > 0,
+                pasaPorSucursalManual: typeof rutaMeta?.pasaPorSucursalManual === 'boolean' ? rutaMeta.pasaPorSucursalManual : undefined
+            })
+            : {
+                pasaPorSucursal: Boolean(guiaNacDocId || evIntlLimpios.length > 0 || rutaMeta?.pasaPorSucursal === true),
+                modalidadDespacho: evIntlLimpios.length > 0 ? 'internacional' : (guiaNacDocId ? 'encomienda_agencia' : 'entrega_directa')
+            };
+        const pasaSuc = Boolean(modRutaSync.pasaPorSucursal);
+
+        // Construir hitos estrictamente anonimizados para paradas ya completadas
+        const hitosLocales = ordenados.map((p, idx) => {
+            const done = p.estado === 'Completada' || p.completada === true;
+            if (!done) return null;
+            const ordenNum = idx + 1;
+            const pctStep = Math.round((ordenNum / Math.max(1, totalParadas)) * 100);
+            const tipoLow = String(p.rawTipo || p.tipo || '').toLowerCase();
+            const esEntregaFinal = tipoLow.includes('entrega') || (!tipoLow.includes('retiro') && idx === totalParadas - 1);
+            return {
+                paso: ordenNum,
+                tramo: 'nacional',
+                origenLocalRuta: true,
+                esEntregaLocalDirecta: !pasaSuc,
+                fecha: p.completadaFecha || new Date().toLocaleDateString('es-VE'),
+                hora: p.completadaHora || '',
+                estatus: esEntregaFinal
+                    ? (pasaSuc ? 'Entrega final / Despacho en encomienda completado (100%)' : 'Entrega final al cliente completada (100%)')
+                    : (pasaSuc
+                        ? `Recolección logística en curso — Parada ${ordenNum} de ${totalParadas} (${pctStep}%)`
+                        : `Entrega local en curso — Parada ${ordenNum} de ${totalParadas} (${pctStep}%)`),
+                ubicacion: esEntregaFinal ? ciudadDestLim : (pasaSuc ? 'Centro Logístico / Ruta Caracas' : 'Ruta Directa Caracas'),
+                oficina: esEntregaFinal ? (pasaSuc ? (agNac || 'Inversiones F&B Parts') : 'Entrega Directa') : 'Inversiones F&B Parts'
+            };
+        }).filter(Boolean);
+
         const targetsSync = new Set([pedidoId]);
         if (codigoFBP) targetsSync.add(codigoFBP);
         if (guiaNacDocId) targetsSync.add(guiaNacDocId);
@@ -26239,7 +26492,7 @@ window.sincronizarProgresoRutaTrackingPublico = async function(pedidoId, puntos 
             if (m.tramo === 'internacional') return true;
             if (m.origenLocalRuta) return false;
             const estM = String(m.estatus || '');
-            if (/^Recolección logística en curso/i.test(estM) || /^Entrega final \/ Despacho en encomienda completado/i.test(estM)) return false;
+            if (/^(?:Recolección logística en curso|Entrega final \/ Despacho en encomienda completado|Entrega local en curso|Entrega final al cliente completada)/i.test(estM)) return false;
             return true;
         });
 
@@ -26256,12 +26509,16 @@ window.sincronizarProgresoRutaTrackingPublico = async function(pedidoId, puntos 
 
         if (entregaFinalHecha && porcentaje === 100) {
             estadoActual = 'entregado';
-            estadoTexto = 'Entrega final / Despacho en encomienda completado (100%)';
+            estadoTexto = pasaSuc
+                ? 'Entrega final / Despacho en encomienda completado (100%)'
+                : 'Entrega final al cliente completada (100%)';
         } else if (completadas > 0) {
-            estadoActual = (estadoActual === 'entregado') ? 'en_transito' : 'en_transito';
-            estadoTexto = `Recolección logística en curso — ${completadas} de ${totalParadas} etapas completadas (${porcentaje}%)`;
+            estadoActual = 'en_transito';
+            estadoTexto = pasaSuc
+                ? `Recolección logística en curso — ${completadas} de ${totalParadas} etapas completadas (${porcentaje}%)`
+                : `Entrega local en curso — ${completadas} de ${totalParadas} paradas completadas (${porcentaje}%)`;
         } else {
-            if (evIntlLimpios.length > 0) {
+            if (evIntlLimpios.length > 0 && pasaSuc) {
                 const lastI = String(evIntlLimpios[evIntlLimpios.length - 1]?.estatus || '').toLowerCase();
                 estadoActual = (lastI.includes('caracas') || lastI.includes('centro logistico') || lastI.includes('centro logístico')) ? 'en_sucursal' : 'en_transito';
             } else {
@@ -26282,6 +26539,8 @@ window.sincronizarProgresoRutaTrackingPublico = async function(pedidoId, puntos 
             destinatario: clienteSanitizado,
             cliente: clienteSanitizado,
             paisOrigenInternacional: ped.paisOrigenInternacional || prevDocBase?.paisOrigenInternacional || '',
+            pasaPorSucursal: pasaSuc,
+            modalidadDespacho: modRutaSync.modalidadDespacho,
             estadoActual,
             estadoTexto,
             fechaEmision: prevDocBase?.fechaEmision || ped.fecha || new Date().toLocaleDateString('es-VE'),
@@ -27208,6 +27467,7 @@ window.abrirModalPegarRutaWA = async function() {
     window._pwaTarifaEditadaManual = false;
     window._pwaUltimoConsejoIA = null;
     if (document.getElementById('pwa-ruta-texto')) document.getElementById('pwa-ruta-texto').value = '';
+    if (document.getElementById('pwa-ruta-pasa-sucursal')) document.getElementById('pwa-ruta-pasa-sucursal').checked = false;
     if (document.getElementById('pwa-ruta-preview-box')) document.getElementById('pwa-ruta-preview-box').style.display = 'none';
     if (document.getElementById('pwa-ruta-lista-edit')) document.getElementById('pwa-ruta-lista-edit').innerHTML = '';
     if (document.getElementById('pwa-consejo-tarifa-banner')) document.getElementById('pwa-consejo-tarifa-banner').style.display = 'none';
@@ -27803,6 +28063,15 @@ window.guardarRutaMultiParadaDesdeWA = async function() {
     const refsTar = window.getTarifasMotorizadosRef ? window.getTarifasMotorizadosRef() : { tarifaBaseLocal: 6, extraParadaCercana: 2.5, extraParadaDistante: 6 };
     const tarifaFinal = tarifaRaw > 0 ? tarifaRaw : (monedaTarifa === 'EUR' ? 25.00 : refsTar.tarifaBaseLocal);
     const motObj = window.obtenerMotorizadoPorNombre ? window.obtenerMotorizadoPorNombre(chofer) : null;
+    const chkPwaSuc = document.getElementById('pwa-ruta-pasa-sucursal');
+    const pasaSucManualWA = chkPwaSuc ? Boolean(chkPwaSuc.checked) : false;
+    const modWA = window.resolverModalidadDespachoPedido
+        ? window.resolverModalidadDespachoPedido(pedOriginal, { pasaPorSucursal: pasaSucManualWA }, { pasaPorSucursalManual: pasaSucManualWA })
+        : {
+            pasaPorSucursal: pasaSucManualWA,
+            modalidadDespacho: pasaSucManualWA ? 'encomienda_agencia' : 'entrega_directa',
+            pasaPorSucursalManual: pasaSucManualWA
+        };
 
     const btn = document.getElementById('btn-guardar-ruta-wa');
     const oldHtml = btn ? btn.innerHTML : '';
@@ -27898,6 +28167,9 @@ window.guardarRutaMultiParadaDesdeWA = async function() {
                 chofer,
                 motorizadoId: motObj ? motObj.id : '',
                 zonaNombre: paradasNorm.length === 1 ? 'Parada Única WA' : `Multi-Parada (${paradasNorm.length})`,
+                pasaPorSucursal: modWA.pasaPorSucursal,
+                pasaPorSucursalManual: pasaSucManualWA,
+                modalidadDespacho: modWA.modalidadDespacho,
                 monedaTarifa,
                 tarifaMotorizado: tarifaFinal,
                 tarifaMotorizadoUSD: monedaTarifa === 'USD' ? tarifaFinal : 0,
@@ -27942,6 +28214,9 @@ window.guardarRutaMultiParadaDesdeWA = async function() {
                 ...(infoCorrImportWA ? { numeroPedido: infoCorrImportWA.numCorrelativo, guiaInternaFBP: infoCorrImportWA.codigoFBP, codigoGuiaPublica: infoCorrImportWA.codigoFBP } : {}),
                 motorizado: chofer,
                 motorizadoId: motObj ? motObj.id : '',
+                pasaPorSucursal: modWA.pasaPorSucursal,
+                pasaPorSucursalManual: pasaSucManualWA,
+                modalidadDespacho: modWA.modalidadDespacho,
                 monedaTarifa,
                 tarifaMotorizado: tarifaFinal,
                 tarifaMotorizadoUSD: monedaTarifa === 'USD' ? tarifaFinal : 0,
@@ -27974,9 +28249,14 @@ window.guardarRutaMultiParadaDesdeWA = async function() {
                 Object.assign(window.pedidosDBLocal[pedidoId], updPed);
             }
             // Envía únicamente etapa genérica y % a tracking_publico (sin Maps, coordenadas, teléfonos ni pago interno)
-            await window.sincronizarProgresoRutaTrackingPublico(pedidoId, paradasNorm, { rutaId: rutaIdMaster });
+            await window.sincronizarProgresoRutaTrackingPublico(pedidoId, paradasNorm, {
+                rutaId: rutaIdMaster,
+                pasaPorSucursal: modWA.pasaPorSucursal,
+                pasaPorSucursalManual: pasaSucManualWA
+            });
         }
 
+        if (chkPwaSuc) chkPwaSuc.checked = false;
         document.getElementById('modal-pegar-ruta-wa').style.display = 'none';
         window._rutaEnfocadaMapaAdmin = rutaIdMaster;
         await window.cargarPuntosRuta();
@@ -28131,6 +28411,7 @@ window.guardarControlHibrido = async function() {
             payload.horaEntrega = new Date().toLocaleTimeString('es-VE', { hour: '2-digit', minute: '2-digit' });
         }
 
+        let pedidoIdSync = (source === 'pedidos' && id) ? id : '';
         if (source === 'pedidos' && id) {
             const pedUpd = { ...payload };
             if (estatus === 'Entregado') {
@@ -28140,16 +28421,80 @@ window.guardarControlHibrido = async function() {
                 pedUpd.estado = 'En camino';
             }
             await updateDoc(doc(db, 'pedidos', id), pedUpd);
+            if (window.pedidosDBLocal && window.pedidosDBLocal[id]) {
+                Object.assign(window.pedidosDBLocal[id], pedUpd);
+            }
         }
 
         const targetRuta = rutaId || (source === 'rutas_puntos' ? id : '');
+        let puntosRutaSnap = [];
         if (targetRuta) {
             const qR = query(collection(db, 'rutas_puntos'), where('rutaId', '==', targetRuta));
             const sR = await getDocs(qR);
             const rUpd = { ...payload };
-            if (estatus === 'Entregado') rUpd.estado = 'Completada';
-            else rUpd.estado = estatus;
+            if (estatus === 'Entregado') {
+                rUpd.estado = 'Completada';
+                rUpd.completada = true;
+            } else {
+                rUpd.estado = estatus;
+            }
+            sR.docs.forEach(d => {
+                const dataD = d.data() || {};
+                if (!pedidoIdSync && dataD.pedidoId) pedidoIdSync = String(dataD.pedidoId).trim();
+                puntosRutaSnap.push({ ...dataD, ...rUpd });
+            });
             await Promise.all(sR.docs.map(d => updateDoc(d.ref, rUpd)));
+        }
+
+        if (pedidoIdSync) {
+            const pedSyncObj = (window.pedidosDBLocal && window.pedidosDBLocal[pedidoIdSync]) || {};
+            if (puntosRutaSnap.length > 0 && pedSyncObj.rutaPuntos && pedSyncObj.rutaPuntos.length > 0) {
+                const updPuntos = pedSyncObj.rutaPuntos.map((pt, idxPt) => {
+                    const mPt = puntosRutaSnap.find(x => Number(x.orden) === Number(pt.orden)) || puntosRutaSnap[idxPt];
+                    return estatus === 'Entregado'
+                        ? { ...pt, estado: 'Completada', completada: true, completadaFecha: pt.completadaFecha || new Date().toLocaleDateString('es-VE') }
+                        : { ...pt, estado: (mPt && mPt.estado) || pt.estado };
+                });
+                const totP = updPuntos.length;
+                const compP = updPuntos.filter(pt => pt.estado === 'Completada' || pt.completada === true).length;
+                const pctP = totP > 0 ? Math.round((compP / totP) * 100) : 0;
+                await updateDoc(doc(db, 'pedidos', pedidoIdSync), {
+                    rutaPuntos: updPuntos,
+                    progresoRutaLocal: { completadas: compP, totalParadas: totP, porcentaje: pctP, activa: true, actualizadoEn: new Date().toISOString() }
+                });
+                if (window.pedidosDBLocal && window.pedidosDBLocal[pedidoIdSync]) {
+                    window.pedidosDBLocal[pedidoIdSync].rutaPuntos = updPuntos;
+                    window.pedidosDBLocal[pedidoIdSync].progresoRutaLocal = { completadas: compP, totalParadas: totP, porcentaje: pctP, activa: true, actualizadoEn: new Date().toISOString() };
+                }
+                if (window.sincronizarProgresoRutaTrackingPublico) {
+                    await window.sincronizarProgresoRutaTrackingPublico(pedidoIdSync, updPuntos, {
+                        rutaId: targetRuta || pedSyncObj.rutaId,
+                        pasaPorSucursal: pedSyncObj.pasaPorSucursal,
+                        pasaPorSucursalManual: pedSyncObj.pasaPorSucursalManual
+                    });
+                }
+            } else {
+                const modHib = window.resolverModalidadDespachoPedido
+                    ? window.resolverModalidadDespachoPedido(pedSyncObj)
+                    : { pasaPorSucursal: Boolean(pedSyncObj.pasaPorSucursal), modalidadDespacho: pedSyncObj.modalidadDespacho || 'entrega_directa' };
+                const idsCand = new Set([pedidoIdSync, pedSyncObj.guiaInternaFBP, pedSyncObj.codigoGuiaPublica, targetRuta || pedSyncObj.trackingMotorizado].filter(Boolean));
+                for (const tId of idsCand) {
+                    try {
+                        const spPub = await getDoc(doc(db, 'tracking_publico', tId));
+                        if (spPub.exists()) {
+                            await setDoc(doc(db, 'tracking_publico', tId), {
+                                estadoActual: estatus === 'Entregado' ? 'entregado' : 'en_transito',
+                                estadoTexto: estatus === 'Entregado'
+                                    ? (modHib.pasaPorSucursal ? 'Entrega final / Despacho completado (100%)' : 'Entrega final al cliente completada (100%)')
+                                    : (modHib.pasaPorSucursal ? 'En tránsito hacia sucursal / destino' : 'Entrega local en curso'),
+                                pasaPorSucursal: Boolean(modHib.pasaPorSucursal),
+                                modalidadDespacho: modHib.modalidadDespacho,
+                                fechaActualizacion: new Date().toISOString()
+                            }, { merge: true });
+                        }
+                    } catch (_) {}
+                }
+            }
         }
 
         document.getElementById('modal-hibrido-carrera').style.display = 'none';
@@ -29660,6 +30005,7 @@ window.unificarEventosInternacionalNacional = function(eventosIntl = [], eventos
         paso: ev.paso || (i + 1),
         tramo: ev.tramo || 'nacional',
         ...(ev.origenLocalRuta ? { origenLocalRuta: true } : {}),
+        ...(ev.esEntregaLocalDirecta ? { esEntregaLocalDirecta: true } : {}),
         ...(ev.origenEjecutivo ? { origenEjecutivo: true } : {}),
         fecha: String(ev.fecha || '').trim(),
         hora: String(ev.hora || '').trim(),
@@ -29835,6 +30181,9 @@ window.sincronizarPedidoTrackingPublico = async function(docId, ped) {
 
         // CASO A: Solo Tramo Internacional (aún sin guía nacional en Venezuela)
         if (guiasNacionales.length === 0 && eventosIntl.length > 0) {
+            const modIntl = window.resolverModalidadDespachoPedido
+                ? window.resolverModalidadDespachoPedido(ped, {}, { tieneIntl: true })
+                : { pasaPorSucursal: true, modalidadDespacho: 'internacional' };
             const enCentroLogistico = estLow.includes('casillero') || estLow.includes('sucursal') || lastIntlTxt.includes('centro logistico') || lastIntlTxt.includes('centro logístico') || lastIntlTxt.includes('listo para despacho') || lastIntlTxt.includes('caracas');
             const estadoActual = ped.etapaEjecutivo === 'recibido_fbparts' ? 'en_sucursal' : (enCentroLogistico ? 'en_sucursal' : 'en_transito');
             const estadoTexto = ped.progresoEjecutivo?.etiqueta || (enCentroLogistico
@@ -29854,6 +30203,8 @@ window.sincronizarPedidoTrackingPublico = async function(docId, ped) {
                 destinatario: clienteSanitizado,
                 cliente: clienteSanitizado,
                 paisOrigenInternacional: paisOrigen,
+                pasaPorSucursal: Boolean(modIntl.pasaPorSucursal),
+                modalidadDespacho: modIntl.modalidadDespacho,
                 estadoActual,
                 estadoTexto,
                 ciudadDestino: 'Venezuela',
@@ -29914,7 +30265,7 @@ window.sincronizarPedidoTrackingPublico = async function(docId, ped) {
             }
 
             const movsLocalesPrev = (prevDoc && Array.isArray(prevDoc.historialMovimientos))
-                ? prevDoc.historialMovimientos.filter(m => m && (m.origenLocalRuta || /^Recolección logística en curso/i.test(String(m.estatus || ''))))
+                ? prevDoc.historialMovimientos.filter(m => m && (m.origenLocalRuta || /^(?:Recolección logística en curso|Entrega local en curso|Entrega final al cliente completada|Entrega final \/ Despacho en encomienda completado)/i.test(String(m.estatus || ''))))
                 : [];
             const movsNacCombinados = [...movsExistentesNac];
             movsLocalesPrev.forEach(ml => {
@@ -29939,6 +30290,10 @@ window.sincronizarPedidoTrackingPublico = async function(docId, ped) {
                 ? (window.sanitizarTextoOrigenEjecutivo(ped.ciudadDestino || prevDoc?.ciudadDestino || 'Venezuela') || 'Venezuela')
                 : (ped.rutasMotorizado ? ped.rutasMotorizado.toUpperCase() : (prevDoc?.ciudadDestino || 'Venezuela'));
 
+            const modNac = window.resolverModalidadDespachoPedido
+                ? window.resolverModalidadDespachoPedido(ped, {}, { guiasNacionales: [gObj], agencia: gObj.agencia, tieneIntl: eventosIntl.length > 0 })
+                : { pasaPorSucursal: true, modalidadDespacho: 'encomienda_agencia' };
+
             const payloadNac = {
                 codigoGuia: gObj.numero,
                 guiaInternaFBP: codigoFBP,
@@ -29951,6 +30306,8 @@ window.sincronizarPedidoTrackingPublico = async function(docId, ped) {
                 destinatario: clienteSanitizado,
                 cliente: clienteSanitizado,
                 paisOrigenInternacional: paisOrigen,
+                pasaPorSucursal: Boolean(modNac.pasaPorSucursal),
+                modalidadDespacho: modNac.modalidadDespacho,
                 estadoActual: estadoClaveSync,
                 estadoTexto: estadoTextoPrev || (estadoClaveSync === 'entregado' ? 'Entregado al cliente (Confirmado por F&B Parts)' : `Despacho nacional en tránsito vía ${gObj.agencia}`),
                 fechaEmision: prevDoc?.fechaEmision || ped.fechaGuia || ped.fecha || new Date().toLocaleDateString('es-VE'),
@@ -29969,8 +30326,25 @@ window.sincronizarPedidoTrackingPublico = async function(docId, ped) {
             }
         }
 
+        // CASO B2: Ruta local activa sin guías de encomienda ni tramo internacional/ejecutivo
+        const esEjecutivoPed = ped.tipoDespacho === 'ejecutivo' || Boolean(ped.progresoEjecutivo) || eventosEjecutivo.length > 0;
+        if (guiasNacionales.length === 0 && eventosIntl.length === 0 && !esEjecutivoPed
+            && (ped.progresoRutaLocal || (Array.isArray(ped.rutaPuntos) && ped.rutaPuntos.length >= 1 && ped.rutaId))) {
+            if (window.sincronizarProgresoRutaTrackingPublico) {
+                await window.sincronizarProgresoRutaTrackingPublico(docId, ped.rutaPuntos || [], {
+                    rutaId: ped.rutaId,
+                    pasaPorSucursal: ped.pasaPorSucursal,
+                    pasaPorSucursalManual: ped.pasaPorSucursalManual
+                });
+            }
+            return;
+        }
+
         // CASO C: Sin guía nacional nueva, actualizar destinatario solo si el pedido tiene tracking público activo
         if (guiasNacionales.length === 0 && window.tieneTrackingPublicoActivo && window.tieneTrackingPublicoActivo(ped)) {
+            const modC = window.resolverModalidadDespachoPedido
+                ? window.resolverModalidadDespachoPedido(ped)
+                : { pasaPorSucursal: Boolean(ped.pasaPorSucursal), modalidadDespacho: ped.modalidadDespacho || 'entrega_directa' };
             const idsRespaldo = new Set([docId, codigoFBP]);
             if (ped.trackingMotorizado && String(ped.trackingMotorizado).trim()) {
                 idsRespaldo.add(String(ped.trackingMotorizado).trim());
@@ -29983,6 +30357,8 @@ window.sincronizarPedidoTrackingPublico = async function(docId, ped) {
                         await setDoc(doc(db, 'tracking_publico', targetPubId), {
                             destinatario: clienteSanitizado,
                             cliente: clienteSanitizado,
+                            pasaPorSucursal: Boolean(modC.pasaPorSucursal),
+                            modalidadDespacho: modC.modalidadDespacho,
                             fechaActualizacion: new Date().toISOString()
                         }, { merge: true });
                     }

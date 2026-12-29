@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
     <script>
-        window.FB_PWA_VERSION = '2026.12.29-v30';
+        window.FB_PWA_VERSION = '2026.12.29-v31';
         window._pwaErroresLog = window._pwaErroresLog || [];
         window.registrarErrorPWA = function(tipo, mensaje, archivo, linea) {
             try {
@@ -182,8 +182,8 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js" crossorigin="anonymous"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js" crossorigin="anonymous"></script>
 
-    <link rel="stylesheet" href="styles.css?v=20261229_v30">
-    <link rel="stylesheet" href="styles-mobile-admin.css?v=20261229_v30">
+    <link rel="stylesheet" href="styles.css?v=20261229_v31">
+    <link rel="stylesheet" href="styles-mobile-admin.css?v=20261229_v31">
 
     <style>
 
@@ -1499,7 +1499,7 @@
                     </button>
                 </div>
                 <div id="sidebar-pwa-version-box" class="text-center text-[10px] text-gray-400 font-mono">
-                    PWA v<span id="sidebar-pwa-version">2026.12.29-v30</span>
+                    PWA v<span id="sidebar-pwa-version">2026.12.29-v31</span>
                 </div>
             </div>
         </aside>
@@ -2218,6 +2218,12 @@
                                     <option value="nota_entrega_simple">📦 Sin Factura Fiscal (Nota de Entrega sin IVA)</option>
                                 </select>
                             </div>
+                            <div class="form-group" style="margin-top:-6px; margin-bottom:10px;">
+                                <label style="display:inline-flex; align-items:center; gap:7px; cursor:pointer; font-size:12px; font-weight:600; color:#334155; background:#f8fafc; padding:6px 10px; border-radius:6px; border:1px solid #cbd5e1;">
+                                    <input type="checkbox" id="ped-pasa-sucursal" style="accent-color:#385723;">
+                                    <span>🏢 Pasa por sucursal / agencia <span style="font-weight:400; color:#64748b;">(solo si requiere paso por depósito o agencia en rastreo)</span></span>
+                                </label>
+                            </div>
                             <div class="form-group">
                                 <label for="ped-observaciones">Observaciones / Notas de la Orden</label>
                                 <input type="text" id="ped-observaciones" placeholder="Ej: Departamento, Solicitante, Urgente...">
@@ -2837,7 +2843,7 @@
                         <div style="display: grid; grid-template-columns: 1fr 2fr; gap: 15px;">
                             <div class="form-group">
                                 <label id="fac-nro-label" for="fac-nro">Nro. Factura Fiscal</label>
-                                <input type="text" id="fac-nro" style="font-weight: bold; color: #385723;" required oninput="actualizarPreviewFactura()">
+                                <input type="text" id="fac-nro" style="font-weight: bold; color: #385723;" required oninput="if(window.alEditarNroFacturaManual) window.alEditarNroFacturaManual(this.value); actualizarPreviewFactura()">
                             </div>
                             <div class="form-group">
                                 <label for="fac-cliente">Nombre del Cliente</label>
@@ -3757,6 +3763,9 @@
                                 </label>
                                 <input type="number" step="0.01" min="0" id="ruta-monto-flete" placeholder="Est. ($)" style="display:none; width:90px; padding:4px 6px; border:1px solid #ef4444; border-radius:4px; font-size:12px;">
                             </div>
+                            <label style="display:inline-flex; align-items:center; gap:6px; cursor:pointer; font-weight:700; color:#334155;">
+                                <input type="checkbox" id="ruta-pasa-sucursal" style="accent-color:#385723;"> 🏢 Pasa por sucursal / agencia (mostrar paso intermedio en rastreo)
+                            </label>
                         </div>
                         <div id="alerta-flete-ruta" style="display:none; margin-bottom:10px; background:#fef2f2; border:2px solid #ef4444; color:#991b1b; padding:8px 10px; border-radius:6px; font-size:11.5px; font-weight:800;">
                             🚨 PAGAR FLETE EN ORIGEN - NO COBRO A DESTINO
@@ -5401,6 +5410,12 @@
                     <option value="nota_entrega_simple">📦 Sin Factura Fiscal (Nota de Entrega sin IVA)</option>
                 </select>
             </div>
+            <div class="form-group" style="margin-top:-6px; margin-bottom:10px;">
+                <label style="display:inline-flex; align-items:center; gap:7px; cursor:pointer; font-size:12px; font-weight:600; color:#334155; background:#f8fafc; padding:6px 10px; border-radius:6px; border:1px solid #cbd5e1;">
+                    <input type="checkbox" id="edit-pedido-pasa-sucursal" style="accent-color:#385723;">
+                    <span>🏢 Pasa por sucursal / agencia <span style="font-weight:400; color:#64748b;">(solo si requiere paso por depósito o agencia en rastreo)</span></span>
+                </label>
+            </div>
 
             <div class="form-group">
                 <label>Estado del Pedido</label>
@@ -5878,6 +5893,13 @@
             <div id="pwa-consejo-tarifa-banner" class="pwa-consejo-banner" style="display:none; margin-bottom:10px;"></div>
 
             <div style="margin-bottom:10px;">
+                <label style="display:inline-flex; align-items:center; gap:7px; cursor:pointer; font-size:11.5px; font-weight:700; color:#334155; background:#f8fafc; padding:6px 10px; border-radius:7px; border:1px solid #cbd5e1;">
+                    <input type="checkbox" id="pwa-ruta-pasa-sucursal" style="accent-color:#0f766e;">
+                    <span>🏢 Pasa por sucursal / agencia <span style="font-weight:500; color:#64748b;">(por defecto entrega local directa = 3 pasos en rastreo)</span></span>
+                </label>
+            </div>
+
+            <div style="margin-bottom:10px;">
                 <label style="font-size:11px; font-weight:bold; color:#334155;" for="pwa-ruta-texto">Mensaje de WhatsApp con las ubicaciones *</label>
                 <textarea id="pwa-ruta-texto" rows="5" placeholder="Pega aquí el mensaje de WhatsApp (link de Maps + piezas + estado de pago + teléfono)..." style="width:100%; padding:10px; border:1.5px solid #99f6e4; border-radius:8px; font-size:14px; box-sizing:border-box;"></textarea>
             </div>
@@ -5961,6 +5983,13 @@
                     <button type="button" onclick="window.ajustarTarifaEdicionRuta(6)" class="btn-tarifa-var-chip">+6.00</button>
                 </div>
                 <div id="edit-desp-consejo-ref" style="display:none; margin-top:8px;"></div>
+            </div>
+
+            <div style="margin-bottom:12px;">
+                <label style="display:inline-flex; align-items:center; gap:7px; cursor:pointer; font-size:11.5px; font-weight:700; color:#334155; background:#f8fafc; padding:6px 10px; border-radius:7px; border:1px solid #cbd5e1;">
+                    <input type="checkbox" id="edit-desp-pasa-sucursal" style="accent-color:#0284c7;">
+                    <span>🏢 Pasa por sucursal / agencia <span style="font-weight:500; color:#64748b;">(por defecto entrega directa = 3 pasos en rastreo)</span></span>
+                </label>
             </div>
 
             <div id="edit-desp-paradas-section" style="background:#f8fafc; border:1px solid #cbd5e1; border-radius:10px; padding:10px; margin-bottom:14px;">
@@ -7585,7 +7614,7 @@
             }
         }, 8000);
     </script>
-    <script type="module" src="admin_logic.js?v=20261229_v30"></script>
+    <script type="module" src="admin_logic.js?v=20261229_v31"></script>
 
 
     <!-- MODAL AUDITORIA INTERNA -->
@@ -8526,7 +8555,7 @@
             </button>
         </div>
         <div style="text-align: center; font-size: 10px; color: #94a3b8; padding: 4px 12px calc(6px + env(safe-area-inset-bottom, 0px)) 12px; font-family: monospace; background: #fafafa;">
-            F&B Parts Admin PWA v2026.12.29-v30
+            F&B Parts Admin PWA v2026.12.29-v31
         </div>
     </div>
 
