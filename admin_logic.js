@@ -3,7 +3,7 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
         import { getFirestore, collection, getDocs, getDoc, setDoc, addDoc, doc, updateDoc, deleteDoc, query, where, arrayUnion, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
         import { getStorage, ref as storageRef, uploadBytes, getDownloadURL } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-storage.js";
         import { getMessaging, getToken, onMessage, isSupported } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-messaging.js";
-        import { initContabilidadModule } from "./contabilidad_fiscal.js?v=20261229_v36";
+        import { initContabilidadModule } from "./contabilidad_fiscal.js?v=20261230_v37";
 
         // 🤫 Silenciar banner promocional de Puter.js en consola
         if (typeof puter !== 'undefined') puter.quiet = true;
@@ -3359,6 +3359,7 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
                     const esRetiroLocal = ped.envio && ped.envio.toLowerCase().includes('retiro');
                     if (tieneGuiaAsignada) {
                         btnGuiaAccion = `
+                            <button type="button" onclick="window.abrirModalActualizarGuiaMovil('${docId}')" style="background:#0f766e; color:white; border:none; padding:8px 10px; border-radius:4px; cursor:pointer; font-size:11.5px; font-weight:700; display:inline-flex; align-items:center; gap:4px; white-space:nowrap;" title="📲 Actualizar Rastreo Público desde iPhone/Móvil (Texto o Foto)">📲 Actualizar Guía (Texto / Foto)</button>
                             <button type="button" onclick="window.copiarMensajeGuiaPedido('${docId}')" style="background:#25D366; color:white; border:none; padding:8px 12px; border-radius:4px; cursor:pointer;" title="📲 Copiar Mensaje de Guía para WhatsApp"><i class="fab fa-whatsapp"></i></button>
                             <button type="button" onclick="window.copiarLinkRastreoPedido('${docId}', this)" style="background:#385723; color:white; border:none; padding:8px 12px; border-radius:4px; cursor:pointer;" title="🔗 Copiar Link de Rastreo F&B Parts"><i class="fas fa-link"></i></button>
                         `;
@@ -32229,6 +32230,502 @@ window.guardarSoloTramoInternacional = async function(triggerEl = null) {
         window._avisarTramoIntl('error', 'Error al guardar', 'No se pudo guardar el tramo internacional: ' + (e?.message || e));
     } finally {
         if (btn) { btn.disabled = false; btn.innerHTML = oldTxt; }
+    }
+};
+
+// =========================================================================
+// 📲 ACTUALIZADOR MÓVIL DE GUÍA NACIONAL (TEXTO / CAPTURA DE PANTALLA)
+// =========================================================================
+window._updGuiaMovilState = {
+    docId: null,
+    ped: null,
+    guias: [],
+    fotoBase64: '',
+    fotoMimeType: '',
+    fotoNombre: '',
+    resultadoIA: null
+};
+
+window._obtenerUrlRastreoAgenciaMovil = function(agencia = '', numeroGuia = '') {
+    const ag = String(agencia || '').toLowerCase();
+    const num = encodeURIComponent(String(numeroGuia || '').trim());
+    if (ag.includes('zoom')) return 'https://zoom.red/rastreo-de-envios/';
+    if (ag.includes('tealca')) return 'https://www.tealca.com/';
+    if (ag.includes('mrw')) return 'https://mrwve.com/';
+    if (ag.includes('domesa')) return 'https://www.domesa.com.ve/';
+    if (ag.includes('liberty')) return 'https://www.libertyexpress.com/';
+    if (ag.includes('aerocav')) return 'https://www.aerocav.com/';
+    return `https://www.google.com/search?q=rastreo+${encodeURIComponent(agencia || 'encomienda')}+${num}`;
+};
+
+window._extraerGuiasNacionalesPedidoMovil = function(ped = {}) {
+    const tokensPriv = String(ped.trackingInternacionalInterno || '').trim().toLowerCase().split(/[\s,;/]+/).filter(t => t.length >= 4);
+    const esPriv = (numTxt, agTxt) => {
+        const nLow = String(numTxt || '').trim().toLowerCase();
+        if (window._esCourierInternacionalPrivado && window._esCourierInternacionalPrivado(agTxt)) return true;
+        if (nLow && (tokensPriv.includes(nLow) || /^1z/i.test(nLow))) return true;
+        return false;
+    };
+
+    const out = [];
+    const vistos = new Set();
+    const pushGuia = (numero, agencia) => {
+        const num = String(numero || '').trim();
+        if (!num || ['pendiente', 's/n', 'n/a', '-', '0'].includes(num.toLowerCase())) return;
+        const ag = String(agencia || ped.agenciaEnvio || 'Encomienda Nacional').trim();
+        if (esPriv(num, ag)) return;
+        const key = num.toLowerCase();
+        if (!vistos.has(key)) {
+            vistos.add(key);
+            out.push({ numero: num, agencia: ag });
+        }
+    };
+
+    if (Array.isArray(ped.guiasEnvio)) {
+        ped.guiasEnvio.forEach(g => {
+            if (g && g.tipoTramo !== 'IMPORTACION') {
+                pushGuia(g.numero, g.agencia);
+            }
+        });
+    }
+    if (ped.ultimaGuiaAsignada) pushGuia(ped.ultimaGuiaAsignada, ped.agenciaEnvio);
+    if (ped.tracking) {
+        String(ped.tracking).split(/[,;/]+/).forEach(tok => pushGuia(tok, ped.agenciaEnvio));
+    }
+    return out;
+};
+
+window._renderFotoPreviewGuiaMovil = function() {
+    const prevWrap = document.getElementById('upd-guia-foto-preview');
+    const st = window._updGuiaMovilState;
+    if (!prevWrap) return;
+    if (!st.fotoBase64) {
+        prevWrap.style.display = 'none';
+        prevWrap.innerHTML = '';
+        return;
+    }
+    const src = `data:${st.fotoMimeType || 'image/jpeg'};base64,${st.fotoBase64}`;
+    prevWrap.style.display = 'flex';
+    prevWrap.innerHTML = `
+        <img src="${src}" alt="Captura de rastreo" style="width:64px; height:64px; object-fit:cover; border-radius:8px; border:1px solid #cbd5e1; flex-shrink:0;">
+        <div style="flex:1; min-width:0;">
+            <div style="font-size:12.5px; font-weight:700; color:#0f172a; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">📷 ${SecuritySanitizer.escapeHtml(st.fotoNombre || 'Captura adjunta')}</div>
+            <div style="font-size:11px; color:#166534;">Lista para analizar con IA</div>
+        </div>
+        <button type="button" onclick="window.limpiarFotoGuiaMovil()" style="background:#fee2e2; color:#b91c1c; border:none; padding:8px 12px; border-radius:8px; font-size:12px; font-weight:700; cursor:pointer;">Quitar</button>
+    `;
+};
+
+window.limpiarFotoGuiaMovil = function() {
+    window._updGuiaMovilState.fotoBase64 = '';
+    window._updGuiaMovilState.fotoMimeType = '';
+    window._updGuiaMovilState.fotoNombre = '';
+    const inp = document.getElementById('upd-guia-foto-input');
+    if (inp) inp.value = '';
+    window._renderFotoPreviewGuiaMovil();
+};
+
+window._cargarArchivoImagenGuiaMovil = function(file) {
+    if (!file) return;
+    if (!String(file.type || '').startsWith('image/')) {
+        alert('Por favor selecciona o pega una imagen válida (PNG, JPG, WEBP).');
+        return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+        const dataUrl = String(reader.result || '');
+        const idxComma = dataUrl.indexOf(',');
+        if (idxComma === -1) return;
+        window._updGuiaMovilState.fotoBase64 = dataUrl.slice(idxComma + 1);
+        window._updGuiaMovilState.fotoMimeType = file.type || 'image/jpeg';
+        window._updGuiaMovilState.fotoNombre = file.name || `captura_${Date.now()}.png`;
+        window._renderFotoPreviewGuiaMovil();
+    };
+    reader.readAsDataURL(file);
+};
+
+window.alSeleccionarFotoGuiaMovil = function(inputEl) {
+    const file = inputEl?.files?.[0];
+    if (file) window._cargarArchivoImagenGuiaMovil(file);
+};
+
+window.cerrarModalActualizarGuiaMovil = function() {
+    const modal = document.getElementById('modal-actualizar-guia-movil');
+    if (modal) modal.style.display = 'none';
+};
+
+window.abrirModalActualizarGuiaMovil = async function(docId) {
+    const modal = document.getElementById('modal-actualizar-guia-movil');
+    if (!modal) return;
+
+    let ped = (window.pedidosDBLocal && window.pedidosDBLocal[docId])
+        || (Array.isArray(window._pedidosTodosCache) ? window._pedidosTodosCache.find(p => p.id === docId) : null);
+    if (!ped) {
+        try {
+            const snap = await getDoc(doc(db, 'pedidos', docId));
+            if (snap.exists()) ped = { id: snap.id, ...snap.data() };
+        } catch (_) {}
+    }
+    if (!ped) {
+        alert('No se encontró la información del pedido.');
+        return;
+    }
+
+    const guias = window._extraerGuiasNacionalesPedidoMovil(ped);
+    if (guias.length === 0) {
+        alert('Este pedido no tiene una guía nacional asignada todavía.');
+        return;
+    }
+
+    window._updGuiaMovilState = {
+        docId,
+        ped,
+        guias,
+        fotoBase64: '',
+        fotoMimeType: '',
+        fotoNombre: '',
+        resultadoIA: null
+    };
+
+    const elCli = document.getElementById('upd-guia-cliente');
+    const elSel = document.getElementById('upd-guia-numero-select');
+    const elAg = document.getElementById('upd-guia-agencia');
+    const elLink = document.getElementById('upd-guia-web-link');
+    const elTxt = document.getElementById('upd-guia-texto');
+    const elFoto = document.getElementById('upd-guia-foto-input');
+    const elPrevBox = document.getElementById('upd-guia-preview-box');
+
+    if (elCli) elCli.textContent = ped.cliente || 'Cliente';
+    if (elSel) {
+        elSel.innerHTML = guias.map((g, i) =>
+            `<option value="${SecuritySanitizer.escapeHtml(g.numero)}" data-agencia="${SecuritySanitizer.escapeHtml(g.agencia)}" ${i === 0 ? 'selected' : ''}>${SecuritySanitizer.escapeHtml(g.numero)} (${SecuritySanitizer.escapeHtml(g.agencia)})</option>`
+        ).join('');
+        elSel.onchange = () => {
+            const opt = elSel.options[elSel.selectedIndex];
+            const agAct = opt?.getAttribute('data-agencia') || guias[0].agencia;
+            const numAct = elSel.value || guias[0].numero;
+            if (elAg) elAg.textContent = agAct;
+            if (elLink) elLink.href = window._obtenerUrlRastreoAgenciaMovil(agAct, numAct);
+        };
+    }
+    if (elAg) elAg.textContent = guias[0].agencia;
+    if (elLink) elLink.href = window._obtenerUrlRastreoAgenciaMovil(guias[0].agencia, guias[0].numero);
+    if (elTxt) elTxt.value = '';
+    if (elFoto) elFoto.value = '';
+    if (elPrevBox) {
+        elPrevBox.style.display = 'none';
+        elPrevBox.innerHTML = '';
+    }
+    window._renderFotoPreviewGuiaMovil();
+
+    if (!modal.dataset.pasteBound) {
+        modal.dataset.pasteBound = '1';
+        modal.addEventListener('paste', (ev) => {
+            const items = ev.clipboardData?.items;
+            if (!items) return;
+            for (const item of items) {
+                if (item.type && item.type.startsWith('image/')) {
+                    const file = item.getAsFile();
+                    if (file) {
+                        ev.preventDefault();
+                        window._cargarArchivoImagenGuiaMovil(file);
+                        break;
+                    }
+                }
+            }
+        });
+    }
+
+    modal.style.display = 'flex';
+};
+
+window._parsearJsonGuiaMovilIA = function(rawText = '') {
+    let txt = String(rawText || '').trim();
+    const fence = txt.match(/```(?:json)?\s*([\s\S]*?)```/i);
+    if (fence && fence[1]) txt = fence[1].trim();
+    const firstBrace = txt.indexOf('{');
+    const lastBrace = txt.lastIndexOf('}');
+    if (firstBrace !== -1 && lastBrace > firstBrace) {
+        txt = txt.slice(firstBrace, lastBrace + 1);
+    }
+    const parsed = JSON.parse(txt);
+    const estRaw = String(parsed.estadoSugerido || '').trim();
+    let estadoSugerido = 'Despachado';
+    if (/entregad/i.test(estRaw)) estadoSugerido = 'Entregado';
+    else if (/sucursal|oficina\s+destino|taquilla|retiro|disponible/i.test(estRaw)) estadoSugerido = 'En Sucursal';
+
+    const movs = Array.isArray(parsed.movimientos) ? parsed.movimientos : [];
+    const movimientosLimpios = movs
+        .filter(m => m && (m.estatus || m.ubicacion || m.fecha))
+        .map(m => ({
+            fecha: String(m.fecha || '').trim() || new Date().toISOString().slice(0, 10),
+            hora: String(m.hora || '').trim(),
+            estatus: String(m.estatus || 'Actualización de traslado').trim(),
+            ubicacion: String(m.ubicacion || parsed.ubicacionActual || 'Venezuela').trim(),
+            agencia: String(m.agencia || '').trim()
+        }));
+
+    return {
+        estadoSugerido,
+        ubicacionActual: String(parsed.ubicacionActual || movimientosLimpios[0]?.ubicacion || 'Venezuela').trim(),
+        movimientos: movimientosLimpios
+    };
+};
+
+window.analizarYActualizarGuiaMovil = async function() {
+    const st = window._updGuiaMovilState;
+    if (!st.docId || !st.ped) return;
+
+    const texto = String(document.getElementById('upd-guia-texto')?.value || '').trim();
+    if (!texto && !st.fotoBase64) {
+        alert('Pega el texto del rastreo o adjunta/pega una captura de pantalla.');
+        return;
+    }
+
+    const sel = document.getElementById('upd-guia-numero-select');
+    const opt = sel?.options?.[sel.selectedIndex];
+    const numeroGuia = sel?.value || st.guias[0]?.numero || '';
+    const agencia = opt?.getAttribute('data-agencia') || st.guias[0]?.agencia || 'Encomienda Nacional';
+
+    const btn = document.getElementById('btn-analizar-actualizar-guia');
+    const oldHtml = btn ? btn.innerHTML : '';
+    if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Analizando rastreo con IA...';
+    }
+
+    try {
+        const hoyISO = new Date().toISOString().slice(0, 10);
+        const systemInstruction = `Eres un extractor experto de historiales de rastreo de encomiendas en Venezuela (Zoom, Tealca, MRW, Domesa, Liberty Express).
+Devuelve ÚNICAMENTE un objeto JSON válido (sin texto adicional ni markdown) con esta estructura exacta:
+{
+  "estadoSugerido": "Despachado | En Sucursal | Entregado",
+  "ubicacionActual": "Ciudad / oficina actual más reciente",
+  "movimientos": [
+    { "fecha": "YYYY-MM-DD", "hora": "HH:mm", "estatus": "Descripción clara del hito", "ubicacion": "Ciudad / Agencia", "agencia": "${agencia}" }
+  ]
+}
+REGLAS:
+1. Ordena "movimientos" del MÁS RECIENTE al más antiguo.
+2. Convierte fechas (ej. 30/12/2026) a formato "YYYY-MM-DD" (año por defecto ${hoyISO.slice(0, 4)} si falta) y horas a "HH:mm" (24h, o vacío "" si no aparece).
+3. Usa "En Sucursal" cuando el último evento indique llegada a oficina/tienda destino, disponible para retiro o taquilla. Usa "Entregado" solo si ya fue entregado/retirado por el cliente. En cualquier otro caso en tránsito u origen, usa "Despachado".
+4. Nunca inventes movimientos que no estén en el texto o imagen.`;
+
+        const prompt = `Analiza el rastreo de la guía ${numeroGuia} (${agencia}) para el cliente ${st.ped.cliente || ''}.${texto ? `\n\nTEXTO COPIADO:\n${texto}` : '\n\nAnaliza la captura de pantalla adjunta.'}`;
+        const adjuntos = st.fotoBase64 ? [{
+            base64: st.fotoBase64,
+            mimeType: st.fotoMimeType || 'image/jpeg',
+            name: st.fotoNombre || 'captura_rastreo.png'
+        }] : [];
+
+        const res = await window.llamarGeminiIA({
+            systemInstruction,
+            prompt,
+            adjuntos,
+            pedirSiFalta: true,
+            generationConfig: { temperature: 0.1 }
+        });
+
+        const parsed = window._parsearJsonGuiaMovilIA(res.rawText);
+        if (!parsed.movimientos || parsed.movimientos.length === 0) {
+            throw new Error('La IA no detectó movimientos válidos en el texto o captura suministrada.');
+        }
+
+        st.resultadoIA = {
+            ...parsed,
+            numeroGuia,
+            agencia,
+            modelo: res.model || 'ia'
+        };
+
+        const prevBox = document.getElementById('upd-guia-preview-box');
+        if (prevBox) {
+            const badgeColor = parsed.estadoSugerido === 'Entregado'
+                ? 'background:#dcfce7; color:#166534; border:1px solid #86efac;'
+                : (parsed.estadoSugerido === 'En Sucursal'
+                    ? 'background:#fef3c7; color:#92400e; border:1px solid #fde68a;'
+                    : 'background:#e0f2fe; color:#0369a1; border:1px solid #bae6fd;');
+
+            const rowsHtml = parsed.movimientos.map(m => `
+                <div style="padding:8px 10px; border-bottom:1px solid #e2e8f0; font-size:13px;">
+                    <div style="display:flex; justify-content:space-between; gap:8px; font-weight:700; color:#0f172a;">
+                        <span>${SecuritySanitizer.escapeHtml(m.estatus)}</span>
+                        <span style="font-size:11.5px; color:#64748b; white-space:nowrap;">${SecuritySanitizer.escapeHtml(m.fecha)}${m.hora ? ' ' + SecuritySanitizer.escapeHtml(m.hora) : ''}</span>
+                    </div>
+                    <div style="font-size:12px; color:#475569; margin-top:2px;">📍 ${SecuritySanitizer.escapeHtml(m.ubicacion)} • ${SecuritySanitizer.escapeHtml(m.agencia || agencia)}</div>
+                </div>
+            `).join('');
+
+            prevBox.style.display = 'block';
+            prevBox.innerHTML = `
+                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
+                    <span style="font-size:13px; font-weight:800; color:#0f172a;">Vista Previa (${parsed.movimientos.length} movimiento${parsed.movimientos.length !== 1 ? 's' : ''})</span>
+                    <span style="${badgeColor} padding:3px 10px; border-radius:999px; font-size:12px; font-weight:800;">${SecuritySanitizer.escapeHtml(parsed.estadoSugerido)}</span>
+                </div>
+                <div style="font-size:12.5px; color:#334155; margin-bottom:8px;">📍 Ubicación actual: <strong>${SecuritySanitizer.escapeHtml(parsed.ubicacionActual)}</strong></div>
+                <div style="background:#ffffff; border:1px solid #cbd5e1; border-radius:8px; max-height:220px; overflow-y:auto; margin-bottom:12px;">
+                    ${rowsHtml}
+                </div>
+                <button type="button" id="btn-confirmar-guardar-guia-movil" onclick="window.confirmarGuardarGuiaMovil()" style="width:100%; min-height:46px; background:#16a34a; color:#ffffff; border:none; border-radius:10px; font-size:15px; font-weight:800; cursor:pointer; display:flex; align-items:center; justify-content:center; gap:8px; box-shadow:0 4px 12px rgba(22,163,74,0.25);">
+                    ✅ Confirmar y Guardar en Rastreo
+                </button>
+            `;
+            prevBox.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
+    } catch (err) {
+        console.error('[Actualizar Guía Móvil]', err);
+        alert(err?.userMessage || err?.message || 'No se pudo analizar el rastreo con IA.');
+    } finally {
+        if (btn) {
+            btn.disabled = false;
+            btn.innerHTML = oldHtml || '🔍 Analizar y Actualizar Rastreo';
+        }
+    }
+};
+
+window.confirmarGuardarGuiaMovil = async function() {
+    const st = window._updGuiaMovilState;
+    const resIA = st?.resultadoIA;
+    if (!st?.docId || !st?.ped || !resIA) return;
+
+    const btn = document.getElementById('btn-confirmar-guardar-guia-movil');
+    const oldHtml = btn ? btn.innerHTML : '';
+    if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Guardando en rastreo...';
+    }
+
+    try {
+        const docId = st.docId;
+        const ped = st.ped;
+        const numeroGuia = resIA.numeroGuia;
+        const agencia = resIA.agencia;
+        const nowIso = new Date().toISOString();
+
+        let prevDoc = null;
+        try {
+            const spGuia = await getDoc(doc(db, 'tracking_publico', numeroGuia));
+            if (spGuia.exists()) {
+                prevDoc = spGuia.data();
+            } else {
+                const spPed = await getDoc(doc(db, 'tracking_publico', docId));
+                if (spPed.exists()) prevDoc = spPed.data();
+            }
+        } catch (_) {}
+
+        const prevMovs = Array.isArray(prevDoc?.historialMovimientos) ? prevDoc.historialMovimientos : [];
+        const prevIntl = prevMovs.filter(m => m && m.tramo === 'internacional');
+        const prevEj = prevMovs.filter(m => m && (m.tramo === 'ejecutivo_interurbano' || m.origenEjecutivo));
+        const prevNac = prevMovs.filter(m => m && m.tramo !== 'internacional' && m.tramo !== 'ejecutivo_interurbano' && !m.origenEjecutivo);
+
+        const normKey = (m) => {
+            const f = String(m?.fecha || '').trim().toUpperCase();
+            const e = String(m?.estatus || '').trim().toUpperCase().replace(/\s+/g, ' ');
+            return `${f}|${e}`;
+        };
+
+        const nuevosNac = resIA.movimientos.map((m, idx) => ({
+            paso: idx + 1,
+            tramo: 'nacional',
+            fecha: String(m.fecha || '').trim(),
+            hora: String(m.hora || '').trim(),
+            estatus: String(m.estatus || 'Actualización de despacho').trim(),
+            ubicacion: String(m.ubicacion || resIA.ubicacionActual || 'Venezuela').trim(),
+            oficina: String(m.agencia || agencia || 'Encomienda Nacional').trim()
+        }));
+
+        const vistos = new Set();
+        const nacFusionados = [];
+        [...nuevosNac, ...prevNac].forEach(m => {
+            const k = normKey(m);
+            if (!vistos.has(k)) {
+                vistos.add(k);
+                nacFusionados.push(m);
+            }
+        });
+
+        const movsUnificados = window.unificarEventosInternacionalNacional
+            ? window.unificarEventosInternacionalNacional(prevIntl, nacFusionados, agencia, prevEj)
+            : [...nacFusionados, ...prevEj, ...prevIntl];
+
+        let estadoActual = prevDoc?.estadoActual || 'en_transito';
+        if (resIA.estadoSugerido === 'Entregado') {
+            estadoActual = 'entregado';
+        } else if (resIA.estadoSugerido === 'En Sucursal') {
+            if (estadoActual !== 'entregado') estadoActual = 'en_sucursal';
+        } else if (estadoActual !== 'entregado' && estadoActual !== 'en_sucursal') {
+            estadoActual = 'en_transito';
+        }
+
+        const ultimoMov = nuevosNac[0] || {};
+        const estadoTexto = `${ultimoMov.estatus || resIA.estadoSugerido}${ultimoMov.ubicacion ? ` — ${ultimoMov.ubicacion}` : ''}`;
+        const infoCorr = window.asegurarCorrelativoPedido ? window.asegurarCorrelativoPedido(docId, ped, ped.numeroPedido || 1) : { codigoFBP: `FBP-${String(ped.numeroPedido || 1).padStart(6, '0')}` };
+        const codigoFBP = ped.guiaInternaFBP || ped.codigoGuiaPublica || infoCorr.codigoFBP;
+
+        const payloadTracking = {
+            codigoGuia: numeroGuia,
+            guiaInternaFBP: codigoFBP,
+            codigoGuiaPublica: codigoFBP,
+            pedidoId: docId,
+            agencia,
+            courier: String(agencia || 'ENCOMIENDA').toUpperCase(),
+            pasaPorSucursal: prevDoc?.pasaPorSucursal !== undefined ? Boolean(prevDoc.pasaPorSucursal) : true,
+            estadoActual,
+            estadoTexto,
+            ciudadDestino: resIA.ubicacionActual || prevDoc?.ciudadDestino || 'Venezuela',
+            ultimaActualizacion: nowIso,
+            fechaActualizacion: nowIso,
+            historialMovimientos: movsUnificados
+        };
+
+        await setDoc(doc(db, 'tracking_publico', numeroGuia), payloadTracking, { merge: true });
+        if (st.guias[0]?.numero === numeroGuia) {
+            await setDoc(doc(db, 'tracking_publico', docId), payloadTracking, { merge: true });
+            if (codigoFBP) {
+                await setDoc(doc(db, 'tracking_publico', codigoFBP), payloadTracking, { merge: true });
+            }
+        }
+
+        const updPedido = {
+            ultimaActualizacionGuia: nowIso,
+            fechaActualizacionGuia: nowIso
+        };
+        if (resIA.estadoSugerido === 'Entregado' || resIA.estadoSugerido === 'En Sucursal') {
+            updPedido.estado = resIA.estadoSugerido;
+        }
+
+        await updateDoc(doc(db, 'pedidos', docId), updPedido);
+        if (window.pedidosDBLocal && window.pedidosDBLocal[docId]) {
+            Object.assign(window.pedidosDBLocal[docId], updPedido);
+        }
+        if (Array.isArray(window._pedidosTodosCache)) {
+            const idxC = window._pedidosTodosCache.findIndex(p => p.id === docId);
+            if (idxC !== -1) Object.assign(window._pedidosTodosCache[idxC], updPedido);
+        }
+
+        if (typeof window.cargarPedidos === 'function') {
+            window.cargarPedidos();
+        }
+        window.cerrarModalActualizarGuiaMovil();
+
+        if (typeof Swal !== 'undefined') {
+            Swal.fire({
+                icon: 'success',
+                title: '📲 Rastreo Actualizado',
+                html: `Se guardaron <b>${nuevosNac.length}</b> movimiento(s) para la guía <b>${SecuritySanitizer.escapeHtml(numeroGuia)}</b>.<br>Estatus público: <b>${SecuritySanitizer.escapeHtml(resIA.estadoSugerido)}</b>.`,
+                confirmButtonColor: '#0f766e'
+            });
+        } else {
+            alert(`Rastreo actualizado (${resIA.estadoSugerido}) para guía ${numeroGuia}.`);
+        }
+    } catch (err) {
+        console.error('[Guardar Guía Móvil]', err);
+        alert('Error guardando rastreo en Firestore: ' + (err?.message || err));
+    } finally {
+        if (btn) {
+            btn.disabled = false;
+            btn.innerHTML = oldHtml || '✅ Confirmar y Guardar en Rastreo';
+        }
     }
 };
 

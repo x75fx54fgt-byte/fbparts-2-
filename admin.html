@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
     <script>
-        window.FB_PWA_VERSION = '2026.12.29-v36';
+        window.FB_PWA_VERSION = '2026.12.30-v37';
         window._pwaErroresLog = window._pwaErroresLog || [];
         window.registrarErrorPWA = function(tipo, mensaje, archivo, linea) {
             try {
@@ -182,8 +182,8 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js" crossorigin="anonymous"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js" crossorigin="anonymous"></script>
 
-    <link rel="stylesheet" href="styles.css?v=20261229_v36">
-    <link rel="stylesheet" href="styles-mobile-admin.css?v=20261229_v36">
+    <link rel="stylesheet" href="styles.css?v=20261230_v37">
+    <link rel="stylesheet" href="styles-mobile-admin.css?v=20261230_v37">
 
     <style>
 
@@ -1499,7 +1499,7 @@
                     </button>
                 </div>
                 <div id="sidebar-pwa-version-box" class="text-center text-[10px] text-gray-400 font-mono">
-                    PWA v<span id="sidebar-pwa-version">2026.12.29-v36</span>
+                    PWA v<span id="sidebar-pwa-version">2026.12.30-v37</span>
                 </div>
             </div>
         </aside>
@@ -7686,7 +7686,7 @@
             }
         }, 8000);
     </script>
-    <script type="module" src="admin_logic.js?v=20261229_v36"></script>
+    <script type="module" src="admin_logic.js?v=20261230_v37"></script>
 
 
     <!-- MODAL AUDITORIA INTERNA -->
@@ -7718,6 +7718,47 @@
                         </table>
                     </div>
                 </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODAL MÓVIL: ACTUALIZAR GUÍA NACIONAL (TEXTO / CAPTURA DE PANTALLA) -->
+    <div id="modal-actualizar-guia-movil" style="display: none; position: fixed; inset: 0; background: rgba(15, 23, 42, 0.72); z-index: 99995; justify-content: center; align-items: center; padding: 12px; box-sizing: border-box;">
+        <div style="background: #ffffff; border-radius: 14px; width: 100%; max-width: 560px; max-height: 92dvh; display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 20px 40px rgba(0,0,0,0.28);">
+            <div style="background: #0f766e; color: #ffffff; padding: 14px 16px; display: flex; justify-content: space-between; align-items: center; flex-shrink: 0;">
+                <h3 style="margin: 0; font-family: 'Oswald', sans-serif; font-size: 19px; letter-spacing: 0.3px;">📲 Actualizar Rastreo (Texto / Foto)</h3>
+                <button type="button" onclick="window.cerrarModalActualizarGuiaMovil()" style="background: rgba(255,255,255,0.18); border: none; color: #ffffff; width: 34px; height: 34px; border-radius: 8px; font-size: 22px; line-height: 1; cursor: pointer;">&times;</button>
+            </div>
+            <div style="padding: 14px 16px; overflow-y: auto; -webkit-overflow-scrolling: touch; display: flex; flex-direction: column; gap: 12px; background: #f8fafc;">
+                <div style="background: #ffffff; border: 1px solid #cbd5e1; border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 8px;">
+                    <div style="font-size: 13px; color: #475569;">Cliente: <strong id="upd-guia-cliente" style="color: #0f172a;">—</strong></div>
+                    <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between;">
+                        <div style="flex: 1; min-width: 180px;">
+                            <label for="upd-guia-numero-select" style="display: block; font-size: 11.5px; font-weight: 700; color: #475569; margin-bottom: 4px;">Guía (<span id="upd-guia-agencia">—</span>)</label>
+                            <select id="upd-guia-numero-select" style="width: 100%; font-size: 16px; padding: 10px 12px; border: 1px solid #cbd5e1; border-radius: 8px; background: #f8fafc; color: #0f172a; font-weight: 700;"></select>
+                        </div>
+                        <a id="upd-guia-web-link" href="https://zoom.red/rastreo-de-envios/" target="_blank" rel="noopener noreferrer" style="min-height: 44px; padding: 10px 14px; background: #1d4ed8; color: #ffffff; border-radius: 8px; font-size: 13.5px; font-weight: 700; text-decoration: none; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;">
+                            🌐 Abrir Web Agencia
+                        </a>
+                    </div>
+                </div>
+
+                <div style="background: #ffffff; border: 1px solid #cbd5e1; border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 8px;">
+                    <label for="upd-guia-texto" style="font-size: 13px; font-weight: 800; color: #0f172a;">1. Pega el texto copiado del rastreo (opcional si subes foto)</label>
+                    <textarea id="upd-guia-texto" rows="5" placeholder="Pega aquí el historial copiado de la web de Zoom, Tealca o MRW..." style="width: 100%; box-sizing: border-box; font-size: 16px; line-height: 1.4; padding: 12px; border: 1px solid #cbd5e1; border-radius: 8px; background: #ffffff; color: #0f172a; resize: vertical;"></textarea>
+                </div>
+
+                <div style="background: #ffffff; border: 1px solid #cbd5e1; border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 8px;">
+                    <label for="upd-guia-foto-input" style="font-size: 13px; font-weight: 800; color: #0f172a;">2. O sube / pega una captura de pantalla (iPhone / Portapapeles)</label>
+                    <input type="file" id="upd-guia-foto-input" accept="image/*" onchange="window.alSeleccionarFotoGuiaMovil(this)" style="width: 100%; font-size: 16px; padding: 10px; border: 1px dashed #94a3b8; border-radius: 8px; background: #f8fafc; color: #334155;">
+                    <div id="upd-guia-foto-preview" style="display: none; align-items: center; gap: 10px; background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 8px; padding: 8px;"></div>
+                </div>
+
+                <button type="button" id="btn-analizar-actualizar-guia" onclick="window.analizarYActualizarGuiaMovil()" style="width: 100%; min-height: 48px; background: #0f766e; color: #ffffff; border: none; border-radius: 10px; font-size: 15.5px; font-weight: 800; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 8px; box-shadow: 0 4px 12px rgba(15, 118, 110, 0.25);">
+                    🔍 Analizar y Actualizar Rastreo
+                </button>
+
+                <div id="upd-guia-preview-box" style="display: none; background: #f0fdf4; border: 1.5px solid #86efac; border-radius: 10px; padding: 12px;"></div>
             </div>
         </div>
     </div>
@@ -8627,7 +8668,7 @@
             </button>
         </div>
         <div style="text-align: center; font-size: 10px; color: #94a3b8; padding: 4px 12px calc(6px + env(safe-area-inset-bottom, 0px)) 12px; font-family: monospace; background: #fafafa;">
-            F&B Parts Admin PWA v2026.12.29-v36
+            F&B Parts Admin PWA v2026.12.30-v37
         </div>
     </div>
 
