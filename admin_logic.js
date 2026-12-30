@@ -3,7 +3,7 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
         import { getFirestore, collection, getDocs, getDoc, setDoc, addDoc, doc, updateDoc, deleteDoc, query, where, arrayUnion, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
         import { getStorage, ref as storageRef, uploadBytes, getDownloadURL } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-storage.js";
         import { getMessaging, getToken, onMessage, isSupported } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-messaging.js";
-        import { initContabilidadModule } from "./contabilidad_fiscal.js?v=20261230_v37";
+        import { initContabilidadModule } from "./contabilidad_fiscal.js?v=20261230_v38";
 
         // 🤫 Silenciar banner promocional de Puter.js en consola
         if (typeof puter !== 'undefined') puter.quiet = true;
@@ -1741,9 +1741,6 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
 
             if(id === 'dashboard') { 
                 window.cargarDashboard(); 
-                if (window.renderizarGrafico3DPlotly) {
-                    setTimeout(() => window.renderizarGrafico3DPlotly(), 100);
-                }
             }
             if(id === 'finanzas') { window.cargarFinanzas(); }
             if(id === 'pedidos') { window._pedidosTodosCache = null; if(document.getElementById('pedidos-mes-filtro')) document.getElementById('pedidos-mes-filtro').innerHTML = ''; window.cargarPedidos(); }
@@ -2008,97 +2005,439 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
                     await window.calcularGananciaNetaDashboard(tasaVivaBCV, tasaVivaEUR);
                 }
 
-                // 🧊 RENDERIZADO DEL GRÁFICO 3D (PLOTLY 3D SURFACE)
-                if (window.renderizarGrafico3DPlotly) {
-                    window.renderizarGrafico3DPlotly();
-                }
+                // 📊 RENDERIZADO EJECUTIVO: RENTABILIDAD REAL POR CATEGORÍA
+                await window.cargarYRenderizarRentabilidadCategorias({
+                    prodSnap,
+                    facSnap,
+                    tasaVivaBCV,
+                    tasaVivaEUR
+                });
             } catch (error) { console.error("Error cargando Dashboard:", error); }
         };
 
         // =========================================================================
-        // 📊 MÓDULO VISUALIZACIÓN DE DATOS 2D (PLOTLY.JS - HEATMAP 100% SVG)
+        // 📊 MÓDULO EJECUTIVO: RENTABILIDAD REAL POR CATEGORÍA (MÓVIL-FIRST)
         // =========================================================================
-        window.renderizarGraficoHeatmapPlotly = function() {
-            const container = document.getElementById('grafico-heatmap-rentabilidad') || document.getElementById('grafico-rentabilidad-3d');
-            if (!container) return;
+        window._rentabilidadCatPeriodo = window._rentabilidadCatPeriodo || 'mes_actual';
+        window._rentabilidadCatExpandida = null;
+        window._rentabilidadCatRegistros = [];
 
-            if (typeof Plotly === 'undefined') {
-                console.warn('Plotly.js aún no está disponible. Reintentando...');
-                setTimeout(window.renderizarGraficoHeatmapPlotly, 200);
+        window._clasificarCategoriaRepuesto = function(nombreTxt = '', catMapa = {}, prodIndex = {}) {
+            const norm = String(nombreTxt || '').trim().toUpperCase();
+            if (norm && prodIndex[norm]) return prodIndex[norm];
+
+            const words = norm.split(/\s+/).filter(w => w.length >= 4);
+            if (words.length > 0) {
+                for (const [k, info] of Object.entries(prodIndex)) {
+                    if (k.includes(norm) || (norm.length >= 8 && norm.includes(k))) return info;
+                }
+            }
+
+            const low = norm.toLowerCase();
+            let catNombre = 'Otros Repuestos';
+            if (/\b(freno|pastilla|disco|caliper|banda|zapata|bomba\s+de\s+freno|hidrovac)\b/i.test(low)) catNombre = 'Frenos';
+            else if (/\b(amortiguador|meseta|mu[ñn]on|buje|espiral|terminal|rotula|suspensi[oó]n|tijera|barra\s+estabilizadora)\b/i.test(low)) catNombre = 'Suspensión';
+            else if (/\b(buj[ií]a|bobina|alternador|arranque|sensor|fusible|bater[ií]a|el[eé]ctric|faro|bombillo|relay|cable|electroventilador)\b/i.test(low)) catNombre = 'Eléctrico';
+            else if (/\b(parachoque|cap[oó]|puerta|guardafango|espejo|parrilla|carrocer[ií]a|vidrio|manilla|farol|stop|guardapolvo|bisagra)\b/i.test(low)) catNombre = 'Carrocería';
+            else if (/\b(pist[oó]n|empacadura|correa|bomba|radiador|termostato|motor|filtro|aceite|cig[uü]e[ñn]al|v[aá]lvula|anillo|concha|inyector|kit\s+de\s+tiempo)\b/i.test(low)) catNombre = 'Motor';
+            else if (/\b(croche|embrague|caja|transmisi[oó]n|tripoide|punta\s+de\s+eje|card[aá]n|rolinera|rodamiento)\b/i.test(low)) catNombre = 'Transmisión';
+
+            return { categoria: catNombre, costo: 0 };
+        };
+
+        window.cargarYRenderizarRentabilidadCategorias = async function({ prodSnap, facSnap, tasaVivaBCV = 42, tasaVivaEUR = 1.08 } = {}) {
+            try {
+                const [catSnap, revSnap] = await Promise.all([
+                    getDocs(collection(db, "categorias")).catch(() => ({ forEach: () => {} })),
+                    getDocs(collection(db, "reventas_gastos")).catch(() => ({ forEach: () => {} }))
+                ]);
+
+                const catMapa = { ...(window.mapaCategorias || {}) };
+                catSnap.forEach(d => {
+                    const c = d.data() || {};
+                    const key = String(c.id || d.id || '').trim();
+                    if (key && c.nombre) catMapa[key] = c.nombre;
+                });
+
+                const prodIndex = {};
+                const pSnap = prodSnap || await getDocs(collection(db, "productos")).catch(() => ({ forEach: () => {} }));
+                pSnap.forEach(d => {
+                    const p = d.data() || {};
+                    const rawCat = String(p.categoria || '').trim();
+                    const catNombre = catMapa[rawCat] || (rawCat ? rawCat.charAt(0).toUpperCase() + rawCat.slice(1).replace(/-/g, ' ') : 'Otros Repuestos');
+                    const costo = parseFloat(p.costo || p.costoUSD || 0) || 0;
+                    const info = { categoria: catNombre, costo };
+                    if (p.nombre) prodIndex[String(p.nombre).trim().toUpperCase()] = info;
+                    if (p.numero_parte) prodIndex[String(p.numero_parte).trim().toUpperCase()] = info;
+                });
+
+                const registros = [];
+                const pedidosConReventa = new Set();
+
+                // 1. Reventas reales (gananciaNetaUSD exacta)
+                revSnap.forEach(d => {
+                    const rev = d.data() || {};
+                    const dt = window.parseFechaSegura(rev.fecha || rev.timestamp);
+                    if (!dt) return;
+                    const ventaUSD = parseFloat(rev.ventaUSD) || 0;
+                    const gananciaNetaUSD = parseFloat(rev.gananciaNetaUSD) || 0;
+                    if (ventaUSD <= 0 && gananciaNetaUSD === 0) return;
+                    if (rev.pedidoId) pedidosConReventa.add(String(rev.pedidoId));
+                    if (rev.facturaId) pedidosConReventa.add(String(rev.facturaId));
+
+                    const catDirecta = rev.categoria ? (catMapa[rev.categoria] || rev.categoria) : null;
+                    const infoCat = catDirecta
+                        ? { categoria: catDirecta }
+                        : window._clasificarCategoriaRepuesto(rev.descripcion || '', catMapa, prodIndex);
+
+                    registros.push({
+                        year: dt.getFullYear(),
+                        month: dt.getMonth() + 1,
+                        categoria: infoCat.categoria,
+                        ventaUSD,
+                        gananciaUSD: gananciaNetaUSD,
+                        unidades: parseFloat(rev.cantidad) || 1,
+                        orderId: rev.pedidoId || d.id
+                    });
+                });
+
+                // 2. Facturas reales (ventas e ítems por categoría)
+                const fSnap = facSnap || await getDocs(collection(db, "facturas")).catch(() => ({ forEach: () => {} }));
+                fSnap.forEach(docSnap => {
+                    const fac = docSnap.data() || {};
+                    if (fac.estatusComercial === 'Anulada') return;
+                    if (pedidosConReventa.has(docSnap.id) || (fac.pedidoId && pedidosConReventa.has(String(fac.pedidoId)))) return;
+
+                    const dt = window.parseFechaSegura(fac.fecha || fac.timestamp);
+                    if (!dt) return;
+
+                    const totalFacNominal = parseFloat(fac.total) || 0;
+                    const monedaDoc = fac.moneda || 'USD';
+                    let tasaH = parseFloat(fac.tasa);
+                    if (!tasaH || tasaH <= 1) {
+                        if (monedaDoc === 'VES') tasaH = tasaVivaBCV;
+                        else if (monedaDoc === 'EUR') tasaH = tasaVivaEUR;
+                        else tasaH = 1;
+                    }
+                    const toUSD = (val) => {
+                        const n = parseFloat(val) || 0;
+                        if (monedaDoc === 'VES') return n / tasaH;
+                        if (monedaDoc === 'EUR') return (tasaH < 10) ? n * tasaH : n * 1.08;
+                        return n;
+                    };
+
+                    const totalFacUSD = toUSD(totalFacNominal);
+                    const items = Array.isArray(fac.items) && fac.items.length > 0
+                        ? fac.items
+                        : (Array.isArray(fac.productos) && fac.productos.length > 0 ? fac.productos : null);
+
+                    if (items) {
+                        let sumaItemsNominal = 0;
+                        items.forEach(it => {
+                            const cant = parseFloat(it.cantidad || 1) || 1;
+                            const pUnit = parseFloat(it.precio || it.precioUnitario || it.monto || 0) || 0;
+                            sumaItemsNominal += (parseFloat(it.subtotal) || (pUnit * cant));
+                        });
+                        const factorNorm = (sumaItemsNominal > 0 && totalFacNominal > 0) ? (totalFacNominal / sumaItemsNominal) : 1;
+
+                        items.forEach(it => {
+                            const cant = parseFloat(it.cantidad || 1) || 1;
+                            const pUnit = parseFloat(it.precio || it.precioUnitario || it.monto || 0) || 0;
+                            const itemNom = (parseFloat(it.subtotal) || (pUnit * cant)) * factorNorm;
+                            const ventaUSD = toUSD(itemNom);
+                            if (ventaUSD <= 0) return;
+
+                            const rawItCat = String(it.categoria || '').trim();
+                            const infoProd = window._clasificarCategoriaRepuesto(it.nombre || it.descripcion || '', catMapa, prodIndex);
+                            const catFinal = rawItCat ? (catMapa[rawItCat] || rawItCat) : infoProd.categoria;
+                            const costoUnit = parseFloat(it.costo || it.costoUSD || infoProd.costo || 0) || 0;
+                            const gananciaUSD = costoUnit > 0 ? Math.max(0, ventaUSD - (costoUnit * cant)) : (ventaUSD * 0.25);
+
+                            registros.push({
+                                year: dt.getFullYear(),
+                                month: dt.getMonth() + 1,
+                                categoria: catFinal,
+                                ventaUSD,
+                                gananciaUSD,
+                                unidades: cant,
+                                orderId: docSnap.id
+                            });
+                        });
+                    } else if (totalFacUSD > 0) {
+                        const catFac = fac.categoria ? (catMapa[fac.categoria] || fac.categoria) : 'Otros Repuestos';
+                        registros.push({
+                            year: dt.getFullYear(),
+                            month: dt.getMonth() + 1,
+                            categoria: catFac,
+                            ventaUSD: totalFacUSD,
+                            gananciaUSD: totalFacUSD * 0.25,
+                            unidades: 1,
+                            orderId: docSnap.id
+                        });
+                    }
+                });
+
+                window._rentabilidadCatRegistros = registros;
+                window.renderizarRentabilidadCategorias(window._rentabilidadCatPeriodo || 'mes_actual');
+            } catch (err) {
+                console.warn('Error cargando rentabilidad por categoría:', err);
+            }
+        };
+
+        window.cambiarPeriodoRentabilidad = function(periodo) {
+            window._rentabilidadCatPeriodo = periodo || 'mes_actual';
+            window._rentabilidadCatExpandida = null;
+            window.renderizarRentabilidadCategorias(window._rentabilidadCatPeriodo);
+        };
+
+        window.toggleDetalleMesesCategoria = function(catKey) {
+            window._rentabilidadCatExpandida = (window._rentabilidadCatExpandida === catKey) ? null : catKey;
+            window.renderizarRentabilidadCategorias(window._rentabilidadCatPeriodo || 'mes_actual');
+        };
+
+        window.renderizarRentabilidadCategorias = function(periodo = 'mes_actual') {
+            const listaEl = document.getElementById('rentabilidad-categorias-lista');
+            const diagEl = document.getElementById('rentabilidad-diagnostico-rapido');
+            if (!listaEl) return;
+
+            // Actualizar estilo de botones del selector de período
+            const selWrap = document.getElementById('rentabilidad-periodo-selector');
+            if (selWrap) {
+                selWrap.querySelectorAll('button[data-periodo]').forEach(btn => {
+                    const activo = btn.getAttribute('data-periodo') === periodo;
+                    btn.style.background = activo ? '#385723' : '#ffffff';
+                    btn.style.color = activo ? '#ffffff' : '#334155';
+                    btn.style.borderColor = activo ? '#385723' : '#cbd5e1';
+                });
+            }
+
+            const now = new Date();
+            const curY = now.getFullYear();
+            const curM = now.getMonth() + 1;
+            const ymKey = (y, m) => y * 100 + m;
+            const shiftMonth = (y, m, delta) => {
+                const d = new Date(y, m - 1 + delta, 1);
+                return { y: d.getFullYear(), m: d.getMonth() + 1 };
+            };
+
+            const actualSet = new Set();
+            const prevSet = new Set();
+            if (periodo === 'mes_anterior') {
+                const p1 = shiftMonth(curY, curM, -1);
+                const p2 = shiftMonth(curY, curM, -2);
+                actualSet.add(ymKey(p1.y, p1.m));
+                prevSet.add(ymKey(p2.y, p2.m));
+            } else if (periodo === 'ultimos_3') {
+                for (let i = 0; i < 3; i++) {
+                    const a = shiftMonth(curY, curM, -i);
+                    const b = shiftMonth(curY, curM, -3 - i);
+                    actualSet.add(ymKey(a.y, a.m));
+                    prevSet.add(ymKey(b.y, b.m));
+                }
+            } else if (periodo === 'anio') {
+                for (let m = 1; m <= curM; m++) {
+                    actualSet.add(ymKey(curY, m));
+                    prevSet.add(ymKey(curY - 1, m));
+                }
+            } else {
+                actualSet.add(ymKey(curY, curM));
+                const prev = shiftMonth(curY, curM, -1);
+                prevSet.add(ymKey(prev.y, prev.m));
+            }
+
+            // Últimos 6 meses para desglose táctil
+            const mesesNombresCortos = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
+            const ultimos6Meses = [];
+            for (let i = 5; i >= 0; i--) {
+                const d = shiftMonth(curY, curM, -i);
+                ultimos6Meses.push({
+                    key: ymKey(d.y, d.m),
+                    label: `${mesesNombresCortos[d.m - 1]} ${String(d.y).slice(-2)}`
+                });
+            }
+
+            const registros = Array.isArray(window._rentabilidadCatRegistros) ? window._rentabilidadCatRegistros : [];
+            const mapaCats = new Map();
+
+            const ensureCat = (nombre) => {
+                if (!mapaCats.has(nombre)) {
+                    mapaCats.set(nombre, {
+                        nombre,
+                        ganancia: 0,
+                        ventas: 0,
+                        unidades: 0,
+                        pedidosSet: new Set(),
+                        prevGanancia: 0,
+                        prevVentas: 0,
+                        meses: new Map(ultimos6Meses.map(m => [m.key, { ganancia: 0, ventas: 0 }]))
+                    });
+                }
+                return mapaCats.get(nombre);
+            };
+
+            registros.forEach(r => {
+                const kYM = ymKey(r.year, r.month);
+                const c = ensureCat(r.categoria || 'Otros Repuestos');
+                if (actualSet.has(kYM)) {
+                    c.ganancia += r.gananciaUSD;
+                    c.ventas += r.ventaUSD;
+                    c.unidades += r.unidades;
+                    if (r.orderId) c.pedidosSet.add(r.orderId);
+                } else if (prevSet.has(kYM)) {
+                    c.prevGanancia += r.gananciaUSD;
+                    c.prevVentas += r.ventaUSD;
+                }
+                if (c.meses.has(kYM)) {
+                    const mObj = c.meses.get(kYM);
+                    mObj.ganancia += r.gananciaUSD;
+                    mObj.ventas += r.ventaUSD;
+                }
+            });
+
+            const ranking = Array.from(mapaCats.values())
+                .filter(c => c.ventas > 0 || c.ganancia > 0)
+                .map(c => {
+                    const margenPct = c.ventas > 0 ? (c.ganancia / c.ventas) * 100 : 0;
+                    let variacionPct = null;
+                    if (c.prevGanancia > 0) {
+                        variacionPct = ((c.ganancia - c.prevGanancia) / c.prevGanancia) * 100;
+                    } else if (c.ganancia > 0 && c.prevGanancia === 0) {
+                        variacionPct = 100;
+                    }
+                    return {
+                        ...c,
+                        pedidos: c.pedidosSet.size,
+                        margenPct,
+                        variacionPct
+                    };
+                })
+                .sort((a, b) => b.ganancia - a.ganancia);
+
+            if (ranking.length === 0) {
+                listaEl.innerHTML = `<div style="text-align:center; padding:26px 16px; background:#f8fafc; border:1px dashed #cbd5e1; border-radius:10px; color:#64748b; font-size:13px;">No hay ventas o reventas registradas en el período seleccionado.</div>`;
+                if (diagEl) diagEl.innerHTML = '';
                 return;
             }
 
-            // Datos estructurados: Matriz 2D 5x5 perfecta (Eje Z)
-            var z_data = [
-              [250, 400, 800, 1200, 900],   // Fila 0: Motor
-              [300, 500, 750, 1400, 1100],  // Fila 1: Suspensión
-              [600, 900, 1500, 2100, 1800], // Fila 2: Frenos
-              [800, 1200, 2200, 3000, 2500],// Fila 3: Carrocería
-              [500, 700, 1100, 1600, 1300]  // Fila 4: Eléctrico
-            ];
+            const maxGanancia = Math.max(1, ranking[0].ganancia);
+            const escHtml = (t) => (typeof SecuritySanitizer !== 'undefined' && SecuritySanitizer.escapeHtml)
+                ? SecuritySanitizer.escapeHtml(t)
+                : String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-            var x_data = ['Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre'];
-            var y_data = ['Motor', 'Suspensión', 'Frenos', 'Carrocería', 'Eléctrico'];
+            listaEl.innerHTML = ranking.map((cat, idx) => {
+                const esLider = idx === 0;
+                const margenBajo = cat.margenPct < 15 && cat.ventas > 0;
+                const enBaja = cat.variacionPct !== null && cat.variacionPct < -20;
 
-            var data = [{
-              z: z_data,
-              x: x_data,
-              y: y_data,
-              type: 'heatmap',
-              hoverongaps: false,
-              colorscale: [
-                [0.0, '#ffffff'],
-                [0.2, '#eef3f0'],
-                [0.5, '#5e8877'],
-                [1.0, '#385723']
-              ],
-              showscale: true,
-              colorbar: {
-                title: {
-                  text: 'Ganancia ($)',
-                  font: { family: 'Arial, sans-serif', size: 12, color: '#333333' }
-                },
-                tickfont: { family: 'Arial, sans-serif', size: 11, color: '#333333' },
-                len: 0.9,
-                thickness: 16
-              }
-            }];
+                let badgeHtml = '';
+                if (esLider) {
+                    badgeHtml = `<span style="background:#dcfce7; color:#166534; border:1px solid #86efac; padding:2px 8px; border-radius:999px; font-size:11px; font-weight:800;">⭐ Estrella</span>`;
+                } else if (enBaja) {
+                    badgeHtml = `<span style="background:#fee2e2; color:#b91c1c; border:1px solid #fecaca; padding:2px 8px; border-radius:999px; font-size:11px; font-weight:800;">📉 En baja</span>`;
+                } else if (margenBajo) {
+                    badgeHtml = `<span style="background:#fef3c7; color:#92400e; border:1px solid #fde68a; padding:2px 8px; border-radius:999px; font-size:11px; font-weight:800;">⚠️ Margen bajo</span>`;
+                }
 
-            var layout = {
-              title: false,
-              autosize: true,
-              margin: { t: 30, r: 30, b: 60, l: 80 },
-              paper_bgcolor: 'rgba(0,0,0,0)',
-              plot_bgcolor: 'rgba(0,0,0,0)',
-              font: { family: 'Arial, sans-serif', color: '#333333' },
-              xaxis: {
-                title: { text: 'Meses', font: { family: 'Arial, sans-serif', size: 13, color: '#333333' } },
-                tickfont: { family: 'Arial, sans-serif', size: 11, color: '#333333' }
-              },
-              yaxis: {
-                title: { text: 'Categoría', font: { family: 'Arial, sans-serif', size: 13, color: '#333333' } },
-                tickfont: { family: 'Arial, sans-serif', size: 11, color: '#333333' }
-              }
-            };
+                let varHtml = `<span style="color:#64748b; font-size:12px; font-weight:700;">— Sin base previa</span>`;
+                if (cat.variacionPct !== null) {
+                    const pos = cat.variacionPct >= 0;
+                    const arrow = pos ? '▲' : '▼';
+                    const sign = pos ? '+' : '';
+                    const color = pos ? '#15803d' : '#b91c1c';
+                    const bg = pos ? '#f0fdf4' : '#fef2f2';
+                    varHtml = `<span style="background:${bg}; color:${color}; padding:2px 7px; border-radius:6px; font-size:12px; font-weight:800;">${arrow} ${sign}${cat.variacionPct.toFixed(0)}%</span>`;
+                }
 
-            var config = {
-              responsive: true,
-              displayModeBar: true,
-              displaylogo: false
-            };
+                const pctBarra = Math.min(100, Math.max(4, (cat.ganancia / maxGanancia) * 100));
+                const catKey = encodeURIComponent(cat.nombre);
+                const expandido = window._rentabilidadCatExpandida === catKey;
 
-            Plotly.newPlot(container, data, layout, config);
-        };
+                const mesesRows = ultimos6Meses.map(m => {
+                    const dM = cat.meses.get(m.key) || { ganancia: 0, ventas: 0 };
+                    const mPct = dM.ventas > 0 ? (dM.ganancia / dM.ventas) * 100 : 0;
+                    return `
+                        <div style="display:flex; justify-content:space-between; align-items:center; padding:6px 8px; border-bottom:1px solid #e2e8f0; font-size:12.5px;">
+                            <span style="font-weight:700; color:#334155;">${escHtml(m.label)}</span>
+                            <span style="color:#475569;">Ventas: $${dM.ventas.toFixed(2)}</span>
+                            <span style="font-weight:800; color:#2c441b;">$${dM.ganancia.toFixed(2)} <span style="font-size:11px; color:${mPct < 15 && dM.ventas > 0 ? '#b45309' : '#15803d'};">(${mPct.toFixed(1)}%)</span></span>
+                        </div>
+                    `;
+                }).join('');
 
-        // Alias retrocompatible
-        window.renderizarGrafico3DPlotly = window.renderizarGraficoHeatmapPlotly;
+                return `
+                    <div onclick="window.toggleDetalleMesesCategoria('${catKey}')" style="background:#ffffff; border:1.5px solid ${esLider ? '#86efac' : '#e2e8f0'}; border-left:4px solid ${esLider ? '#385723' : (enBaja ? '#dc2626' : (margenBajo ? '#d97706' : '#5e8877'))}; border-radius:12px; padding:12px 14px; cursor:pointer; transition:box-shadow 0.15s;">
+                        <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:8px;">
+                            <div style="display:flex; align-items:center; flex-wrap:wrap; gap:8px; min-width:0;">
+                                <span style="background:#eef3f0; color:#2c441b; width:24px; height:24px; border-radius:999px; display:inline-flex; align-items:center; justify-content:center; font-size:12px; font-weight:800;">${idx + 1}</span>
+                                <span style="font-size:15px; font-weight:800; color:#0f172a;">${escHtml(cat.nombre)}</span>
+                                ${badgeHtml}
+                            </div>
+                            <div style="text-align:right;">
+                                <div style="font-size:20px; font-weight:800; color:#2c441b; line-height:1.1;">$${cat.ganancia.toFixed(2)}</div>
+                                <div style="font-size:11px; color:#64748b; font-weight:600;">Ganancia Neta USD</div>
+                            </div>
+                        </div>
 
-        window.addEventListener('resize', () => {
-            const el = document.getElementById('grafico-heatmap-rentabilidad') || document.getElementById('grafico-rentabilidad-3d');
-            if (el && typeof Plotly !== 'undefined') {
-                Plotly.Plots.resize(el);
+                        <div style="margin:8px 0; height:8px; background:#f1f5f9; border-radius:999px; overflow:hidden;">
+                            <div style="width:${pctBarra.toFixed(1)}%; height:100%; background:linear-gradient(90deg, #5e8877, #385723); border-radius:999px;"></div>
+                        </div>
+
+                        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; font-size:12.5px; color:#475569;">
+                            <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:center;">
+                                <span>Facturación: <strong style="color:#0f172a;">$${cat.ventas.toFixed(2)}</strong></span>
+                                <span>Margen: <strong style="color:${margenBajo ? '#b45309' : '#166534'};">${cat.margenPct.toFixed(1)}%</strong></span>
+                                <span>${cat.pedidos} ped. • ${Math.round(cat.unidades)} und.</span>
+                            </div>
+                            <div style="display:flex; align-items:center; gap:8px;">
+                                ${varHtml}
+                                <span style="font-size:11px; color:#64748b; font-weight:700;">${expandido ? '▲ Ocultar' : '▼ 6 meses'}</span>
+                            </div>
+                        </div>
+
+                        ${expandido ? `
+                            <div onclick="event.stopPropagation()" style="margin-top:10px; padding-top:8px; border-top:1px dashed #cbd5e1; background:#f8fafc; border-radius:8px; padding:8px;">
+                                <div style="font-size:11.5px; font-weight:800; color:#2c441b; margin-bottom:4px; text-transform:uppercase;">Desglose últimos 6 meses — ${escHtml(cat.nombre)}</div>
+                                ${mesesRows}
+                            </div>
+                        ` : ''}
+                    </div>
+                `;
+            }).join('');
+
+            if (diagEl) {
+                const topRentable = ranking[0];
+                const altoVolumenMenorMargen = [...ranking].sort((a, b) => {
+                    const scoreA = a.ventas / Math.max(1, a.margenPct);
+                    const scoreB = b.ventas / Math.max(1, b.margenPct);
+                    return scoreB - scoreA;
+                })[0];
+                const mayorCrecimiento = [...ranking]
+                    .filter(c => c.variacionPct !== null)
+                    .sort((a, b) => b.variacionPct - a.variacionPct)[0] || ranking[0];
+
+                diagEl.innerHTML = `
+                    <div style="background:#f4f8f5; border:1.5px solid #c3e6cb; border-radius:12px; padding:12px 14px;">
+                        <div style="font-size:13px; font-weight:800; color:#2c441b; margin-bottom:8px; display:flex; align-items:center; gap:6px;">
+                            <i class="fas fa-bolt" style="color:#385723;"></i> Diagnóstico Rápido
+                        </div>
+                        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(210px, 1fr)); gap:8px; font-size:12.5px;">
+                            <div style="background:#ffffff; border:1px solid #dcfce7; border-radius:8px; padding:10px;">
+                                <div style="font-weight:800; color:#166534; margin-bottom:2px;">⭐ Prioridad de Inventario</div>
+                                <div style="color:#334155;"><strong>${escHtml(topRentable.nombre)}</strong> lidera con <strong>$${topRentable.ganancia.toFixed(2)}</strong> netos (${topRentable.margenPct.toFixed(1)}% margen).</div>
+                            </div>
+                            <div style="background:#ffffff; border:1px solid #fde68a; border-radius:8px; padding:10px;">
+                                <div style="font-weight:800; color:#92400e; margin-bottom:2px;">⚠️ Revisar Costos / Precios</div>
+                                <div style="color:#334155;"><strong>${escHtml(altoVolumenMenorMargen.nombre)}</strong> mueve <strong>$${altoVolumenMenorMargen.ventas.toFixed(2)}</strong> con margen de <strong>${altoVolumenMenorMargen.margenPct.toFixed(1)}%</strong>.</div>
+                            </div>
+                            <div style="background:#ffffff; border:1px solid #bae6fd; border-radius:8px; padding:10px;">
+                                <div style="font-weight:800; color:#0369a1; margin-bottom:2px;">🚀 Mayor Crecimiento</div>
+                                <div style="color:#334155;"><strong>${escHtml(mayorCrecimiento.nombre)}</strong> ${mayorCrecimiento.variacionPct !== null ? `varió <strong>${mayorCrecimiento.variacionPct >= 0 ? '+' : ''}${mayorCrecimiento.variacionPct.toFixed(0)}%</strong> vs período anterior.` : 'encabeza el dinamismo del período.'}</div>
+                            </div>
+                        </div>
+                    </div>
+                `;
             }
-        });
+        };
 
         // ==========================================
         // 🚀 MÓDULO CXC Y CXP (MULTIMONEDA)
