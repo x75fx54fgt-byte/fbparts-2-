@@ -3,7 +3,7 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
         import { getFirestore, collection, getDocs, getDoc, setDoc, addDoc, doc, updateDoc, deleteDoc, query, where, arrayUnion, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
         import { getStorage, ref as storageRef, uploadBytes, getDownloadURL } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-storage.js";
         import { getMessaging, getToken, onMessage, isSupported } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-messaging.js";
-        import { initContabilidadModule } from "./contabilidad_fiscal.js?v=20261230_v40";
+        import { initContabilidadModule } from "./contabilidad_fiscal.js?v=20261230_v41";
 
         // 🤫 Silenciar banner promocional de Puter.js en consola
         if (typeof puter !== 'undefined') puter.quiet = true;
@@ -32696,6 +32696,32 @@ window.alCambiarAgenciaGuiaMovil = function(nuevaAgencia) {
     const elLink = document.getElementById('upd-guia-web-link');
     if (elLink) elLink.href = window._obtenerUrlRastreoAgenciaMovil(agLimpia, target.numero);
     window._renderSelectorGuiasTabsMovil();
+};
+
+window.alAbrirWebAgenciaMovil = function() {
+    const st = window._updGuiaMovilState || {};
+    const guiaActiva = String(st.guiaActiva || st.guias?.[0]?.numero || '').trim();
+    const selAg = document.getElementById('upd-guia-agencia-select');
+    const agencia = String(selAg?.value || 'Zoom').trim();
+    if (!guiaActiva) return;
+
+    try {
+        if (navigator?.clipboard?.writeText) {
+            navigator.clipboard.writeText(guiaActiva).catch(() => {});
+        } else if (typeof window.copiarTextoSeguro === 'function') {
+            window.copiarTextoSeguro(guiaActiva);
+        }
+    } catch (_) {}
+
+    const aviso = document.getElementById('upd-guia-copiado-aviso');
+    if (aviso) {
+        aviso.textContent = `✅ Guía copiada (${guiaActiva}) — pégala en ${agencia}`;
+        aviso.style.display = 'block';
+        clearTimeout(window._updGuiaCopiadoTimer);
+        window._updGuiaCopiadoTimer = setTimeout(() => {
+            aviso.style.display = 'none';
+        }, 4000);
+    }
 };
 
 window._renderFotoPreviewGuiaMovil = function() {
