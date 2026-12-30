@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
     <script>
-        window.FB_PWA_VERSION = '2026.12.30-v41';
+        window.FB_PWA_VERSION = '2026.12.30-v42';
         window._pwaErroresLog = window._pwaErroresLog || [];
         window.registrarErrorPWA = function(tipo, mensaje, archivo, linea) {
             try {
@@ -179,8 +179,8 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js" crossorigin="anonymous"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js" crossorigin="anonymous"></script>
 
-    <link rel="stylesheet" href="styles.css?v=20261230_v41">
-    <link rel="stylesheet" href="styles-mobile-admin.css?v=20261230_v41">
+    <link rel="stylesheet" href="styles.css?v=20261230_v42">
+    <link rel="stylesheet" href="styles-mobile-admin.css?v=20261230_v42">
 
     <style>
 
@@ -1496,7 +1496,7 @@
                     </button>
                 </div>
                 <div id="sidebar-pwa-version-box" class="text-center text-[10px] text-gray-400 font-mono">
-                    PWA v<span id="sidebar-pwa-version">2026.12.30-v41</span>
+                    PWA v<span id="sidebar-pwa-version">2026.12.30-v42</span>
                 </div>
             </div>
         </aside>
@@ -7608,7 +7608,7 @@
             }
         }, 8000);
     </script>
-    <script type="module" src="admin_logic.js?v=20261230_v41"></script>
+    <script type="module" src="admin_logic.js?v=20261230_v42"></script>
 
 
     <!-- MODAL AUDITORIA INTERNA -->
@@ -7657,7 +7657,8 @@
                         <span style="font-size: 12.5px; color: #475569; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0;">Cliente: <strong id="upd-guia-cliente" style="color: #0f172a;">—</strong></span>
                         <span id="upd-guia-resumen-count" style="font-size: 11px; font-weight: 700; color: #0f766e; background: #f0fdfa; border: 1px solid #99f6e4; padding: 2px 7px; border-radius: 999px; white-space: nowrap; flex-shrink: 0;"></span>
                     </div>
-                    <div id="upd-guia-tabs-wrap" style="overflow-x: auto; max-width: 100%; min-width: 0; display: flex; gap: 6px; -webkit-overflow-scrolling: touch; padding-bottom: 2px;"></div>
+                    <div id="upd-guia-tabs-wrap" style="display: flex; flex-wrap: wrap; gap: 6px; max-width: 100%; min-width: 0;"></div>
+                    <div id="upd-guia-aviso-malformada" style="display: none; font-size: 11.5px; font-weight: 700; color: #92400e; background: #fffbeb; border: 1px solid #fde68a; border-radius: 6px; padding: 6px 8px;"></div>
                     <div style="display: flex; gap: 8px; align-items: center; max-width: 100%; min-width: 0;">
                         <select id="upd-guia-agencia-select" onchange="window.alCambiarAgenciaGuiaMovil(this.value)" aria-label="Agencia de rastreo" style="flex: 1; min-width: 0; font-size: 16px; padding: 9px 10px; border: 1px solid #cbd5e1; border-radius: 8px; background: #f8fafc; color: #0f172a; font-weight: 700; box-sizing: border-box;">
                             <option value="Zoom">Zoom</option>
@@ -7667,7 +7668,7 @@
                             <option value="Liberty Express">Liberty Express</option>
                             <option value="Otra">Otra</option>
                         </select>
-                        <a id="upd-guia-web-link" href="https://zoom.red/rastreo-de-envios/" target="_blank" rel="noopener noreferrer" onclick="window.alAbrirWebAgenciaMovil()" style="min-height: 42px; padding: 9px 13px; background: #1d4ed8; color: #ffffff; border-radius: 8px; font-size: 13px; font-weight: 700; text-decoration: none; display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; flex-shrink: 0; box-sizing: border-box;">
+                        <a id="upd-guia-web-link" href="https://zoom.red/" target="_blank" rel="noopener noreferrer" onclick="window.alAbrirWebAgenciaMovil()" style="min-height: 42px; padding: 9px 13px; background: #1d4ed8; color: #ffffff; border-radius: 8px; font-size: 13px; font-weight: 700; text-decoration: none; display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; flex-shrink: 0; box-sizing: border-box;">
                             🌐 Abrir Web
                         </a>
                     </div>
@@ -8605,7 +8606,7 @@
             </button>
         </div>
         <div style="text-align: center; font-size: 10px; color: #94a3b8; padding: 4px 12px calc(6px + env(safe-area-inset-bottom, 0px)) 12px; font-family: monospace; background: #fafafa;">
-            F&B Parts Admin PWA v2026.12.30-v41
+            F&B Parts Admin PWA v2026.12.30-v42
         </div>
     </div>
 

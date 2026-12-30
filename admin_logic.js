@@ -3,7 +3,7 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
         import { getFirestore, collection, getDocs, getDoc, setDoc, addDoc, doc, updateDoc, deleteDoc, query, where, arrayUnion, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
         import { getStorage, ref as storageRef, uploadBytes, getDownloadURL } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-storage.js";
         import { getMessaging, getToken, onMessage, isSupported } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-messaging.js";
-        import { initContabilidadModule } from "./contabilidad_fiscal.js?v=20261230_v41";
+        import { initContabilidadModule } from "./contabilidad_fiscal.js?v=20261230_v42";
 
         // 🤫 Silenciar banner promocional de Puter.js en consola
         if (typeof puter !== 'undefined') puter.quiet = true;
@@ -32597,7 +32597,7 @@ window._normalizarAgenciaSelectMovil = function(agencia = '') {
 window._obtenerUrlRastreoAgenciaMovil = function(agencia = '', numeroGuia = '') {
     const ag = String(agencia || '').toLowerCase();
     const num = encodeURIComponent(String(numeroGuia || '').trim());
-    if (ag.includes('zoom')) return 'https://zoom.red/rastreo-de-envios/';
+    if (ag.includes('zoom')) return 'https://zoom.red/';
     if (ag.includes('tealca')) return 'https://www.tealca.com/';
     if (ag.includes('mrw')) return 'https://mrwve.com/';
     if (ag.includes('domesa')) return 'https://www.domesa.com.ve/';
@@ -32606,8 +32606,15 @@ window._obtenerUrlRastreoAgenciaMovil = function(agencia = '', numeroGuia = '') 
     return `https://www.google.com/search?q=rastreo+${encodeURIComponent(agencia || 'encomienda')}+${num}`;
 };
 
-window._extraerGuiasNacionalesPedidoMovil = function(ped = {}) {
-    const tokensPriv = String(ped.trackingInternacionalInterno || '').trim().toLowerCase().split(/[\s,;/\n\r]+/).filter(t => t.length >= 4);
+window._limpiarTokenGuiaMovil = function(raw = '') {
+    return String(raw || '')
+        .trim()
+        .replace(/^(?:gu[ií]a(?:\s+nacional)?|tracking|nro\.?|n[uú]mero|#)\s*[:\-]?\s*/i, '')
+        .trim();
+};
+
+window._extraerGuiasNacionalesPedidoMovil = function(ped = {}, opts = {}) {
+    const tokensPriv = String(ped.trackingInternacionalInterno || '').trim().toLowerCase().split(/[\s,;/|\n\r]+/).filter(t => t.length >= 4);
     const esPriv = (numTxt, agTxt) => {
         const nLow = String(numTxt || '').trim().toLowerCase();
         if (window._esCourierInternacionalPrivado && window._esCourierInternacionalPrivado(agTxt)) return true;
@@ -32617,12 +32624,19 @@ window._extraerGuiasNacionalesPedidoMovil = function(ped = {}) {
 
     const out = [];
     const vistos = new Set();
-    const pushGuia = (numero, agencia) => {
-        const num = String(numero || '').trim();
-        if (!num || ['pendiente', 's/n', 'n/a', '-', '0'].includes(num.toLowerCase())) return;
-        const ag = String(agencia || ped.agenciaEnvio || 'Zoom').trim();
+    const advertencias = [];
+    const pushGuia = (numeroRaw, agenciaRaw) => {
+        const num = window._limpiarTokenGuiaMovil(numeroRaw);
+        const low = num.toLowerCase();
+        if (!num || ['pendiente', 's/n', 'n/a', '-', '0', 'null', 'undefined'].includes(low)) {
+            if (String(numeroRaw || '').trim() || Array.isArray(ped.guiasEnvio)) {
+                advertencias.push(String(numeroRaw || '').trim() || '(vacía)');
+            }
+            return;
+        }
+        const ag = String(agenciaRaw || ped.agenciaEnvio || 'Otra').trim() || 'Otra';
         if (esPriv(num, ag)) return;
-        const key = num.toLowerCase();
+        const key = low;
         if (!vistos.has(key)) {
             vistos.add(key);
             out.push({
@@ -32635,18 +32649,29 @@ window._extraerGuiasNacionalesPedidoMovil = function(ped = {}) {
         }
     };
 
+    const splitTokens = (val) => String(val ?? '').split(/[,;/|\n\r]+/);
+
     if (Array.isArray(ped.guiasEnvio)) {
         ped.guiasEnvio.forEach(g => {
             if (g && g.tipoTramo !== 'IMPORTACION') {
-                String(g.numero || '').split(/[,;/\n\r]+/).forEach(tok => pushGuia(tok, g.agencia));
+                const rawVal = g.numero ?? g.codigo ?? '';
+                if (!String(rawVal).trim()) {
+                    advertencias.push('(guía vacía en guiasEnvio)');
+                } else {
+                    splitTokens(rawVal).forEach(tok => pushGuia(tok, g.agencia));
+                }
             }
         });
     }
     if (ped.ultimaGuiaAsignada) {
-        String(ped.ultimaGuiaAsignada).split(/[,;/\n\r]+/).forEach(tok => pushGuia(tok, ped.agenciaEnvio));
+        splitTokens(ped.ultimaGuiaAsignada).forEach(tok => pushGuia(tok, ped.agenciaEnvio));
     }
     if (ped.tracking) {
-        String(ped.tracking).split(/[,;/\n\r]+/).forEach(tok => pushGuia(tok, ped.agenciaEnvio));
+        splitTokens(ped.tracking).forEach(tok => pushGuia(tok, ped.agenciaEnvio));
+    }
+
+    if (opts.conDiagnostico) {
+        return { guias: out, advertencias };
     }
     return out;
 };
@@ -32655,21 +32680,34 @@ window._renderSelectorGuiasTabsMovil = function() {
     const st = window._updGuiaMovilState;
     const tabsWrap = document.getElementById('upd-guia-tabs-wrap');
     const elCount = document.getElementById('upd-guia-resumen-count');
-    const guias = Array.isArray(st.guias) ? st.guias : [];
+    const elAviso = document.getElementById('upd-guia-aviso-malformada');
+    const guias = (Array.isArray(st.guias) ? st.guias : []).filter(g => g && String(g.numero || '').trim());
 
-    if (elCount) {
-        elCount.textContent = `${guias.length} guía${guias.length !== 1 ? 's' : ''}`;
-    }
+    const tabsHtmlArr = guias.map(g => {
+        const activa = g.numero === st.guiaActiva;
+        const agShort = window._normalizarAgenciaSelectMovil(g.agencia);
+        return `<button type="button" onclick="window.seleccionarGuiaActivaMovil('${SecuritySanitizer.escapeHtml(g.numero)}')" style="padding:6px 10px; border-radius:8px; font-size:12px; font-weight:700; cursor:pointer; white-space:nowrap; border:1.5px solid ${activa ? '#0f766e' : '#cbd5e1'}; background:${activa ? '#0f766e' : '#f8fafc'}; color:${activa ? '#ffffff' : '#334155'}; display:inline-flex; align-items:center; gap:5px; max-width:100%;">
+            <span>${SecuritySanitizer.escapeHtml(g.numero)}</span>
+            <span style="font-size:11px; opacity:0.85;">· ${SecuritySanitizer.escapeHtml(agShort)} · ${g.cantidadMovs || 0}</span>
+        </button>`;
+    });
 
     if (tabsWrap) {
-        tabsWrap.innerHTML = guias.map(g => {
-            const activa = g.numero === st.guiaActiva;
-            const agShort = window._normalizarAgenciaSelectMovil(g.agencia);
-            return `<button type="button" onclick="window.seleccionarGuiaActivaMovil('${SecuritySanitizer.escapeHtml(g.numero)}')" style="padding:7px 11px; border-radius:8px; font-size:12.5px; font-weight:700; cursor:pointer; white-space:nowrap; flex-shrink:0; border:1.5px solid ${activa ? '#0f766e' : '#cbd5e1'}; background:${activa ? '#0f766e' : '#f8fafc'}; color:${activa ? '#ffffff' : '#334155'}; display:inline-flex; align-items:center; gap:5px;">
-                <span>${SecuritySanitizer.escapeHtml(g.numero)}</span>
-                <span style="font-size:11px; opacity:0.85;">· ${SecuritySanitizer.escapeHtml(agShort)} · ${g.cantidadMovs || 0}</span>
-            </button>`;
-        }).join('');
+        tabsWrap.innerHTML = tabsHtmlArr.join('');
+    }
+    if (elCount) {
+        const totalRenderizadas = tabsHtmlArr.length;
+        elCount.textContent = `${totalRenderizadas} guía${totalRenderizadas !== 1 ? 's' : ''}`;
+    }
+    if (elAviso) {
+        const advs = Array.isArray(st.advertencias) ? st.advertencias : [];
+        if (advs.length > 0) {
+            elAviso.style.display = 'block';
+            elAviso.textContent = `⚠️ Se detectó ${advs.length} entrada(s) de guía vacía o malformada en Firestore (${advs.slice(0, 2).join(', ')}).`;
+        } else {
+            elAviso.style.display = 'none';
+            elAviso.textContent = '';
+        }
     }
 };
 
@@ -32829,7 +32867,7 @@ window.abrirModalActualizarGuiaMovil = async function(docId) {
         return;
     }
 
-    const guias = window._extraerGuiasNacionalesPedidoMovil(ped);
+    const { guias, advertencias } = window._extraerGuiasNacionalesPedidoMovil(ped, { conDiagnostico: true });
     if (guias.length === 0) {
         alert('Este pedido no tiene una guía nacional asignada todavía.');
         return;
@@ -32855,6 +32893,7 @@ window.abrirModalActualizarGuiaMovil = async function(docId) {
         docId,
         ped,
         guias,
+        advertencias,
         guiaActiva: guias[0].numero,
         fotos: [],
         resultadosIA: []
