@@ -3,7 +3,7 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
         import { getFirestore, collection, getDocs, getDoc, setDoc, addDoc, doc, updateDoc, deleteDoc, query, where, arrayUnion, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
         import { getStorage, ref as storageRef, uploadBytes, getDownloadURL } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-storage.js";
         import { getMessaging, getToken, onMessage, isSupported } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-messaging.js";
-        import { initContabilidadModule } from "./contabilidad_fiscal.js?v=20261230_v38";
+        import { initContabilidadModule } from "./contabilidad_fiscal.js?v=20261230_v39";
 
         // 🤫 Silenciar banner promocional de Puter.js en consola
         if (typeof puter !== 'undefined') puter.quiet = true;
@@ -32579,10 +32579,21 @@ window._updGuiaMovilState = {
     docId: null,
     ped: null,
     guias: [],
+    guiaActiva: '',
     fotoBase64: '',
     fotoMimeType: '',
     fotoNombre: '',
     resultadoIA: null
+};
+
+window._normalizarAgenciaSelectMovil = function(agencia = '') {
+    const low = String(agencia || '').toLowerCase();
+    if (low.includes('zoom')) return 'Zoom';
+    if (low.includes('tealca')) return 'Tealca';
+    if (low.includes('mrw')) return 'MRW';
+    if (low.includes('domesa')) return 'Domesa';
+    if (low.includes('liberty')) return 'Liberty Express';
+    return 'Otra';
 };
 
 window._obtenerUrlRastreoAgenciaMovil = function(agencia = '', numeroGuia = '') {
@@ -32598,7 +32609,7 @@ window._obtenerUrlRastreoAgenciaMovil = function(agencia = '', numeroGuia = '') 
 };
 
 window._extraerGuiasNacionalesPedidoMovil = function(ped = {}) {
-    const tokensPriv = String(ped.trackingInternacionalInterno || '').trim().toLowerCase().split(/[\s,;/]+/).filter(t => t.length >= 4);
+    const tokensPriv = String(ped.trackingInternacionalInterno || '').trim().toLowerCase().split(/[\s,;/\n\r]+/).filter(t => t.length >= 4);
     const esPriv = (numTxt, agTxt) => {
         const nLow = String(numTxt || '').trim().toLowerCase();
         if (window._esCourierInternacionalPrivado && window._esCourierInternacionalPrivado(agTxt)) return true;
@@ -32611,27 +32622,103 @@ window._extraerGuiasNacionalesPedidoMovil = function(ped = {}) {
     const pushGuia = (numero, agencia) => {
         const num = String(numero || '').trim();
         if (!num || ['pendiente', 's/n', 'n/a', '-', '0'].includes(num.toLowerCase())) return;
-        const ag = String(agencia || ped.agenciaEnvio || 'Encomienda Nacional').trim();
+        const ag = String(agencia || ped.agenciaEnvio || 'Zoom').trim();
         if (esPriv(num, ag)) return;
         const key = num.toLowerCase();
         if (!vistos.has(key)) {
             vistos.add(key);
-            out.push({ numero: num, agencia: ag });
+            out.push({
+                numero: num,
+                agencia: ag,
+                tieneHistorial: false,
+                cantidadMovs: 0,
+                estadoActual: ''
+            });
         }
     };
 
     if (Array.isArray(ped.guiasEnvio)) {
         ped.guiasEnvio.forEach(g => {
             if (g && g.tipoTramo !== 'IMPORTACION') {
-                pushGuia(g.numero, g.agencia);
+                String(g.numero || '').split(/[,;/\n\r]+/).forEach(tok => pushGuia(tok, g.agencia));
             }
         });
     }
-    if (ped.ultimaGuiaAsignada) pushGuia(ped.ultimaGuiaAsignada, ped.agenciaEnvio);
+    if (ped.ultimaGuiaAsignada) {
+        String(ped.ultimaGuiaAsignada).split(/[,;/\n\r]+/).forEach(tok => pushGuia(tok, ped.agenciaEnvio));
+    }
     if (ped.tracking) {
-        String(ped.tracking).split(/[,;/]+/).forEach(tok => pushGuia(tok, ped.agenciaEnvio));
+        String(ped.tracking).split(/[,;/\n\r]+/).forEach(tok => pushGuia(tok, ped.agenciaEnvio));
     }
     return out;
+};
+
+window._renderSelectorGuiasChipsMovil = function() {
+    const st = window._updGuiaMovilState;
+    const chipsWrap = document.getElementById('upd-guia-chips-wrap');
+    const elSel = document.getElementById('upd-guia-numero-select');
+    const guias = Array.isArray(st.guias) ? st.guias : [];
+
+    if (elSel) {
+        elSel.innerHTML = guias.map(g => {
+            const histTxt = g.tieneHistorial ? `✅ ${g.cantidadMovs}` : '🕒 Sin historial';
+            const selAttr = g.numero === st.guiaActiva ? 'selected' : '';
+            return `<option value="${SecuritySanitizer.escapeHtml(g.numero)}" data-agencia="${SecuritySanitizer.escapeHtml(g.agencia)}" ${selAttr}>${SecuritySanitizer.escapeHtml(g.numero)} (${SecuritySanitizer.escapeHtml(g.agencia)} • ${histTxt})</option>`;
+        }).join('');
+        elSel.value = st.guiaActiva || guias[0]?.numero || '';
+    }
+
+    if (chipsWrap) {
+        if (guias.length > 1) {
+            chipsWrap.style.display = 'flex';
+            chipsWrap.innerHTML = guias.map(g => {
+                const activa = g.numero === st.guiaActiva;
+                const badgeHist = g.tieneHistorial ? `✅ ${g.cantidadMovs}` : '🕒';
+                return `<button type="button" onclick="window.seleccionarGuiaActivaMovil('${SecuritySanitizer.escapeHtml(g.numero)}')" style="padding:7px 11px; border-radius:999px; font-size:12.5px; font-weight:700; cursor:pointer; border:1.5px solid ${activa ? '#0f766e' : '#cbd5e1'}; background:${activa ? '#0f766e' : '#f8fafc'}; color:${activa ? '#ffffff' : '#334155'}; display:inline-flex; align-items:center; gap:5px;">
+                    <span>${SecuritySanitizer.escapeHtml(g.numero)}</span>
+                    <span style="font-size:10.5px; opacity:0.9;">(${SecuritySanitizer.escapeHtml(g.agencia)} ${badgeHist})</span>
+                </button>`;
+            }).join('');
+        } else {
+            chipsWrap.style.display = 'none';
+            chipsWrap.innerHTML = '';
+        }
+    }
+};
+
+window.seleccionarGuiaActivaMovil = function(numeroGuia) {
+    const st = window._updGuiaMovilState;
+    const target = (st.guias || []).find(g => g.numero === numeroGuia) || st.guias[0];
+    if (!target) return;
+    st.guiaActiva = target.numero;
+    st.resultadoIA = null;
+
+    const elAg = document.getElementById('upd-guia-agencia');
+    const elAgSel = document.getElementById('upd-guia-agencia-select');
+    const elLink = document.getElementById('upd-guia-web-link');
+    const elPrevBox = document.getElementById('upd-guia-preview-box');
+
+    if (elAg) elAg.textContent = target.agencia;
+    if (elAgSel) elAgSel.value = window._normalizarAgenciaSelectMovil(target.agencia);
+    if (elLink) elLink.href = window._obtenerUrlRastreoAgenciaMovil(target.agencia, target.numero);
+    if (elPrevBox) {
+        elPrevBox.style.display = 'none';
+        elPrevBox.innerHTML = '';
+    }
+    window._renderSelectorGuiasChipsMovil();
+};
+
+window.alCambiarAgenciaGuiaMovil = function(nuevaAgencia) {
+    const st = window._updGuiaMovilState;
+    const target = (st.guias || []).find(g => g.numero === st.guiaActiva) || st.guias[0];
+    if (!target) return;
+    const agLimpia = String(nuevaAgencia || 'Otra').trim();
+    target.agencia = agLimpia;
+    const elAg = document.getElementById('upd-guia-agencia');
+    const elLink = document.getElementById('upd-guia-web-link');
+    if (elAg) elAg.textContent = agLimpia;
+    if (elLink) elLink.href = window._obtenerUrlRastreoAgenciaMovil(agLimpia, target.numero);
+    window._renderSelectorGuiasChipsMovil();
 };
 
 window._renderFotoPreviewGuiaMovil = function() {
@@ -32716,10 +32803,28 @@ window.abrirModalActualizarGuiaMovil = async function(docId) {
         return;
     }
 
+    // Consultar estado/historial guardado de cada guía en tracking_publico
+    await Promise.all(guias.map(async (g) => {
+        try {
+            const snapG = await getDoc(doc(db, 'tracking_publico', g.numero));
+            if (snapG.exists()) {
+                const dg = snapG.data() || {};
+                const movsNac = Array.isArray(dg.historialMovimientos)
+                    ? dg.historialMovimientos.filter(m => m && m.tramo !== 'internacional' && m.tramo !== 'ejecutivo_interurbano')
+                    : [];
+                g.tieneHistorial = movsNac.length > 0;
+                g.cantidadMovs = movsNac.length;
+                g.estadoActual = dg.estadoActual || '';
+                if (dg.agencia) g.agencia = dg.agencia;
+            }
+        } catch (_) {}
+    }));
+
     window._updGuiaMovilState = {
         docId,
         ped,
         guias,
+        guiaActiva: guias[0].numero,
         fotoBase64: '',
         fotoMimeType: '',
         fotoNombre: '',
@@ -32727,35 +32832,14 @@ window.abrirModalActualizarGuiaMovil = async function(docId) {
     };
 
     const elCli = document.getElementById('upd-guia-cliente');
-    const elSel = document.getElementById('upd-guia-numero-select');
-    const elAg = document.getElementById('upd-guia-agencia');
-    const elLink = document.getElementById('upd-guia-web-link');
     const elTxt = document.getElementById('upd-guia-texto');
     const elFoto = document.getElementById('upd-guia-foto-input');
-    const elPrevBox = document.getElementById('upd-guia-preview-box');
 
     if (elCli) elCli.textContent = ped.cliente || 'Cliente';
-    if (elSel) {
-        elSel.innerHTML = guias.map((g, i) =>
-            `<option value="${SecuritySanitizer.escapeHtml(g.numero)}" data-agencia="${SecuritySanitizer.escapeHtml(g.agencia)}" ${i === 0 ? 'selected' : ''}>${SecuritySanitizer.escapeHtml(g.numero)} (${SecuritySanitizer.escapeHtml(g.agencia)})</option>`
-        ).join('');
-        elSel.onchange = () => {
-            const opt = elSel.options[elSel.selectedIndex];
-            const agAct = opt?.getAttribute('data-agencia') || guias[0].agencia;
-            const numAct = elSel.value || guias[0].numero;
-            if (elAg) elAg.textContent = agAct;
-            if (elLink) elLink.href = window._obtenerUrlRastreoAgenciaMovil(agAct, numAct);
-        };
-    }
-    if (elAg) elAg.textContent = guias[0].agencia;
-    if (elLink) elLink.href = window._obtenerUrlRastreoAgenciaMovil(guias[0].agencia, guias[0].numero);
     if (elTxt) elTxt.value = '';
     if (elFoto) elFoto.value = '';
-    if (elPrevBox) {
-        elPrevBox.style.display = 'none';
-        elPrevBox.innerHTML = '';
-    }
     window._renderFotoPreviewGuiaMovil();
+    window.seleccionarGuiaActivaMovil(guias[0].numero);
 
     if (!modal.dataset.pasteBound) {
         modal.dataset.pasteBound = '1';
@@ -32822,9 +32906,10 @@ window.analizarYActualizarGuiaMovil = async function() {
     }
 
     const sel = document.getElementById('upd-guia-numero-select');
-    const opt = sel?.options?.[sel.selectedIndex];
-    const numeroGuia = sel?.value || st.guias[0]?.numero || '';
-    const agencia = opt?.getAttribute('data-agencia') || st.guias[0]?.agencia || 'Encomienda Nacional';
+    const selAg = document.getElementById('upd-guia-agencia-select');
+    const numeroGuia = st.guiaActiva || sel?.value || st.guias[0]?.numero || '';
+    const guiaObj = (st.guias || []).find(g => g.numero === numeroGuia) || st.guias[0];
+    const agencia = (selAg && selAg.value) ? selAg.value : (guiaObj?.agencia || 'Encomienda Nacional');
 
     const btn = document.getElementById('btn-analizar-actualizar-guia');
     const oldHtml = btn ? btn.innerHTML : '';
@@ -32898,7 +32983,7 @@ REGLAS:
             prevBox.style.display = 'block';
             prevBox.innerHTML = `
                 <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
-                    <span style="font-size:13px; font-weight:800; color:#0f172a;">Vista Previa (${parsed.movimientos.length} movimiento${parsed.movimientos.length !== 1 ? 's' : ''})</span>
+                    <span style="font-size:13px; font-weight:800; color:#0f172a;">Guía ${SecuritySanitizer.escapeHtml(numeroGuia)} (${parsed.movimientos.length} mov.)</span>
                     <span style="${badgeColor} padding:3px 10px; border-radius:999px; font-size:12px; font-weight:800;">${SecuritySanitizer.escapeHtml(parsed.estadoSugerido)}</span>
                 </div>
                 <div style="font-size:12.5px; color:#334155; margin-bottom:8px;">📍 Ubicación actual: <strong>${SecuritySanitizer.escapeHtml(parsed.ubicacionActual)}</strong></div>
@@ -32906,7 +32991,7 @@ REGLAS:
                     ${rowsHtml}
                 </div>
                 <button type="button" id="btn-confirmar-guardar-guia-movil" onclick="window.confirmarGuardarGuiaMovil()" style="width:100%; min-height:46px; background:#16a34a; color:#ffffff; border:none; border-radius:10px; font-size:15px; font-weight:800; cursor:pointer; display:flex; align-items:center; justify-content:center; gap:8px; box-shadow:0 4px 12px rgba(22,163,74,0.25);">
-                    ✅ Confirmar y Guardar en Rastreo
+                    ✅ Confirmar y Guardar en Guía ${SecuritySanitizer.escapeHtml(numeroGuia)}
                 </button>
             `;
             prevBox.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
@@ -32941,18 +33026,14 @@ window.confirmarGuardarGuiaMovil = async function() {
         const agencia = resIA.agencia;
         const nowIso = new Date().toISOString();
 
-        let prevDoc = null;
+        // Leer ÚNICAMENTE el documento de la guía seleccionada para no mezclar historiales de otras guías
+        let prevDocGuia = null;
         try {
             const spGuia = await getDoc(doc(db, 'tracking_publico', numeroGuia));
-            if (spGuia.exists()) {
-                prevDoc = spGuia.data();
-            } else {
-                const spPed = await getDoc(doc(db, 'tracking_publico', docId));
-                if (spPed.exists()) prevDoc = spPed.data();
-            }
+            if (spGuia.exists()) prevDocGuia = spGuia.data();
         } catch (_) {}
 
-        const prevMovs = Array.isArray(prevDoc?.historialMovimientos) ? prevDoc.historialMovimientos : [];
+        const prevMovs = Array.isArray(prevDocGuia?.historialMovimientos) ? prevDocGuia.historialMovimientos : [];
         const prevIntl = prevMovs.filter(m => m && m.tramo === 'internacional');
         const prevEj = prevMovs.filter(m => m && (m.tramo === 'ejecutivo_interurbano' || m.origenEjecutivo));
         const prevNac = prevMovs.filter(m => m && m.tramo !== 'internacional' && m.tramo !== 'ejecutivo_interurbano' && !m.origenEjecutivo);
@@ -32966,6 +33047,7 @@ window.confirmarGuardarGuiaMovil = async function() {
         const nuevosNac = resIA.movimientos.map((m, idx) => ({
             paso: idx + 1,
             tramo: 'nacional',
+            guia: numeroGuia,
             fecha: String(m.fecha || '').trim(),
             hora: String(m.hora || '').trim(),
             estatus: String(m.estatus || 'Actualización de despacho').trim(),
@@ -32983,54 +33065,151 @@ window.confirmarGuardarGuiaMovil = async function() {
             }
         });
 
-        const movsUnificados = window.unificarEventosInternacionalNacional
+        const movsUnificadosGuia = window.unificarEventosInternacionalNacional
             ? window.unificarEventosInternacionalNacional(prevIntl, nacFusionados, agencia, prevEj)
             : [...nacFusionados, ...prevEj, ...prevIntl];
 
-        let estadoActual = prevDoc?.estadoActual || 'en_transito';
+        let estadoActualGuia = prevDocGuia?.estadoActual || 'en_transito';
         if (resIA.estadoSugerido === 'Entregado') {
-            estadoActual = 'entregado';
+            estadoActualGuia = 'entregado';
         } else if (resIA.estadoSugerido === 'En Sucursal') {
-            if (estadoActual !== 'entregado') estadoActual = 'en_sucursal';
-        } else if (estadoActual !== 'entregado' && estadoActual !== 'en_sucursal') {
-            estadoActual = 'en_transito';
+            if (estadoActualGuia !== 'entregado') estadoActualGuia = 'en_sucursal';
+        } else if (estadoActualGuia !== 'entregado' && estadoActualGuia !== 'en_sucursal') {
+            estadoActualGuia = 'en_transito';
         }
 
         const ultimoMov = nuevosNac[0] || {};
-        const estadoTexto = `${ultimoMov.estatus || resIA.estadoSugerido}${ultimoMov.ubicacion ? ` — ${ultimoMov.ubicacion}` : ''}`;
+        const estadoTextoGuia = `${ultimoMov.estatus || resIA.estadoSugerido}${ultimoMov.ubicacion ? ` — ${ultimoMov.ubicacion}` : ''}`;
         const infoCorr = window.asegurarCorrelativoPedido ? window.asegurarCorrelativoPedido(docId, ped, ped.numeroPedido || 1) : { codigoFBP: `FBP-${String(ped.numeroPedido || 1).padStart(6, '0')}` };
         const codigoFBP = ped.guiaInternaFBP || ped.codigoGuiaPublica || infoCorr.codigoFBP;
 
-        const payloadTracking = {
+        const payloadGuia = {
             codigoGuia: numeroGuia,
             guiaInternaFBP: codigoFBP,
             codigoGuiaPublica: codigoFBP,
             pedidoId: docId,
             agencia,
             courier: String(agencia || 'ENCOMIENDA').toUpperCase(),
-            pasaPorSucursal: prevDoc?.pasaPorSucursal !== undefined ? Boolean(prevDoc.pasaPorSucursal) : true,
-            estadoActual,
-            estadoTexto,
-            ciudadDestino: resIA.ubicacionActual || prevDoc?.ciudadDestino || 'Venezuela',
+            pasaPorSucursal: prevDocGuia?.pasaPorSucursal !== undefined ? Boolean(prevDocGuia.pasaPorSucursal) : true,
+            estadoActual: estadoActualGuia,
+            estadoTexto: estadoTextoGuia,
+            ciudadDestino: resIA.ubicacionActual || prevDocGuia?.ciudadDestino || 'Venezuela',
             ultimaActualizacion: nowIso,
             fechaActualizacion: nowIso,
-            historialMovimientos: movsUnificados
+            historialMovimientos: movsUnificadosGuia
         };
 
-        await setDoc(doc(db, 'tracking_publico', numeroGuia), payloadTracking, { merge: true });
-        if (st.guias[0]?.numero === numeroGuia) {
-            await setDoc(doc(db, 'tracking_publico', docId), payloadTracking, { merge: true });
-            if (codigoFBP) {
-                await setDoc(doc(db, 'tracking_publico', codigoFBP), payloadTracking, { merge: true });
-            }
+        // 1. Guardar documento aislado de la guía seleccionada
+        await setDoc(doc(db, 'tracking_publico', numeroGuia), payloadGuia, { merge: true });
+
+        // Actualizar estado en memoria de las guías del pedido
+        const guiaMem = (st.guias || []).find(g => g.numero === numeroGuia);
+        if (guiaMem) {
+            guiaMem.agencia = agencia;
+            guiaMem.estadoActual = estadoActualGuia;
+            guiaMem.tieneHistorial = true;
+            guiaMem.cantidadMovs = nacFusionados.length;
         }
 
+        // 2. Actualizar documento padre (docId y codigoFBP) con guiasDetalle[numeroGuia] e historial consolidado
+        let prevParent = null;
+        try {
+            const spParent = await getDoc(doc(db, 'tracking_publico', docId));
+            if (spParent.exists()) prevParent = spParent.data();
+        } catch (_) {}
+
+        const guiasDetalle = { ...(prevParent?.guiasDetalle || {}) };
+        guiasDetalle[numeroGuia] = {
+            codigoGuia: numeroGuia,
+            agencia,
+            estadoActual: estadoActualGuia,
+            estadoTexto: estadoTextoGuia,
+            ciudadDestino: payloadGuia.ciudadDestino,
+            ultimaActualizacion: nowIso,
+            historialMovimientos: nacFusionados
+        };
+
+        // Consolidar historial de todas las guías del mapa guiasDetalle + eventos internacionales/ejecutivos del padre
+        const parentMovs = Array.isArray(prevParent?.historialMovimientos) ? prevParent.historialMovimientos : [];
+        const parentIntl = parentMovs.filter(m => m && m.tramo === 'internacional');
+        const parentEj = parentMovs.filter(m => m && (m.tramo === 'ejecutivo_interurbano' || m.origenEjecutivo));
+        const allNacDetalle = Object.entries(guiasDetalle).flatMap(([gNum, gd]) =>
+            (Array.isArray(gd?.historialMovimientos) ? gd.historialMovimientos : []).map(m => ({ ...m, guia: m.guia || gNum }))
+        );
+        const vistosCons = new Set();
+        const nacConsolidados = [];
+        allNacDetalle.forEach(m => {
+            const k = `${String(m.guia || '')}|${normKey(m)}`;
+            if (!vistosCons.has(k)) {
+                vistosCons.add(k);
+                nacConsolidados.push(m);
+            }
+        });
+        const movsConsolidados = window.unificarEventosInternacionalNacional
+            ? window.unificarEventosInternacionalNacional(parentIntl.length ? parentIntl : prevIntl, nacConsolidados, agencia, parentEj.length ? parentEj : prevEj)
+            : [...nacConsolidados, ...parentEj, ...parentIntl];
+
+        // Calcular estado agregado entre todas las guías del pedido
+        const totalGuias = st.guias.length;
+        const entregadasCount = st.guias.filter(g => (g.estadoActual === 'entregado') || (guiasDetalle[g.numero]?.estadoActual === 'entregado')).length;
+        const enSucursalCount = st.guias.filter(g => (g.estadoActual === 'en_sucursal') || (guiasDetalle[g.numero]?.estadoActual === 'en_sucursal')).length;
+
+        let estadoAgregadoTracking = estadoActualGuia;
+        if (totalGuias > 1) {
+            if (entregadasCount === totalGuias) estadoAgregadoTracking = 'entregado';
+            else if (enSucursalCount > 0 || entregadasCount > 0) estadoAgregadoTracking = 'en_sucursal';
+            else estadoAgregadoTracking = 'en_transito';
+        }
+
+        const parentPayload = {
+            ...(prevParent || {}),
+            codigoGuia: totalGuias > 1 ? (codigoFBP || numeroGuia) : numeroGuia,
+            guiaInternaFBP: codigoFBP,
+            codigoGuiaPublica: codigoFBP,
+            pedidoId: docId,
+            agencia: totalGuias > 1 ? (ped.agenciaEnvio || agencia) : agencia,
+            pasaPorSucursal: prevParent?.pasaPorSucursal !== undefined ? Boolean(prevParent.pasaPorSucursal) : true,
+            estadoActual: estadoAgregadoTracking,
+            estadoTexto: totalGuias > 1 && entregadasCount > 0 && entregadasCount < totalGuias
+                ? `${entregadasCount}/${totalGuias} guías entregadas • ${estadoTextoGuia}`
+                : estadoTextoGuia,
+            ultimaActualizacion: nowIso,
+            fechaActualizacion: nowIso,
+            guiasDetalle,
+            historialMovimientos: movsConsolidados
+        };
+
+        await setDoc(doc(db, 'tracking_publico', docId), parentPayload, { merge: true });
+        if (codigoFBP && codigoFBP !== numeroGuia) {
+            await setDoc(doc(db, 'tracking_publico', codigoFBP), parentPayload, { merge: true });
+        }
+
+        // 3. Sincronizar estado general del pedido en `pedidos`
         const updPedido = {
             ultimaActualizacionGuia: nowIso,
             fechaActualizacionGuia: nowIso
         };
-        if (resIA.estadoSugerido === 'Entregado' || resIA.estadoSugerido === 'En Sucursal') {
-            updPedido.estado = resIA.estadoSugerido;
+        if (Array.isArray(ped.guiasEnvio)) {
+            updPedido.guiasEnvio = ped.guiasEnvio.map(g => {
+                if (String(g.numero || '').trim() === numeroGuia) {
+                    return { ...g, agencia, estadoActual: estadoActualGuia, ultimaRevision: nowIso };
+                }
+                return g;
+            });
+        }
+
+        if (totalGuias <= 1) {
+            if (resIA.estadoSugerido === 'Entregado' || resIA.estadoSugerido === 'En Sucursal') {
+                updPedido.estado = resIA.estadoSugerido;
+            }
+        } else {
+            if (entregadasCount === totalGuias) {
+                updPedido.estado = 'Entregado';
+            } else if (entregadasCount > 0) {
+                updPedido.estado = `${entregadasCount}/${totalGuias} entregadas`;
+            } else if (enSucursalCount > 0) {
+                updPedido.estado = 'En Sucursal';
+            }
         }
 
         await updateDoc(doc(db, 'pedidos', docId), updPedido);
@@ -33051,7 +33230,7 @@ window.confirmarGuardarGuiaMovil = async function() {
             Swal.fire({
                 icon: 'success',
                 title: '📲 Rastreo Actualizado',
-                html: `Se guardaron <b>${nuevosNac.length}</b> movimiento(s) para la guía <b>${SecuritySanitizer.escapeHtml(numeroGuia)}</b>.<br>Estatus público: <b>${SecuritySanitizer.escapeHtml(resIA.estadoSugerido)}</b>.`,
+                html: `Guía <b>${SecuritySanitizer.escapeHtml(numeroGuia)}</b> (${SecuritySanitizer.escapeHtml(agencia)}): <b>${nuevosNac.length}</b> movimiento(s) guardado(s).<br>Estado de guía: <b>${SecuritySanitizer.escapeHtml(resIA.estadoSugerido)}</b>${totalGuias > 1 ? `<br>Pedido (${totalGuias} guías): <b>${SecuritySanitizer.escapeHtml(updPedido.estado || ped.estado || 'Despachado')}</b>` : ''}`,
                 confirmButtonColor: '#0f766e'
             });
         } else {
