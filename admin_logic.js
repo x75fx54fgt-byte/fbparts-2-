@@ -3,7 +3,7 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
         import { getFirestore, collection, getDocs, getDoc, setDoc, addDoc, doc, updateDoc, deleteDoc, query, where, arrayUnion, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
         import { getStorage, ref as storageRef, uploadBytes, getDownloadURL } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-storage.js";
         import { getMessaging, getToken, onMessage, isSupported } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-messaging.js";
-        import { initContabilidadModule } from "./contabilidad_fiscal.js?v=20261230_v42";
+        import { initContabilidadModule } from "./contabilidad_fiscal.js?v=20261230_v43";
 
         // 🤫 Silenciar banner promocional de Puter.js en consola
         if (typeof puter !== 'undefined') puter.quiet = true;
@@ -5686,13 +5686,13 @@ REGLAS CRÍTICAS:
         /**
          * Genera el texto formal del mensaje de despacho (soporta 1 bulto o multi-bulto)
          */
-        window.generarTextoMensajeGuia = function(ped) {
+        window.generarTextoMensajeGuia = function(ped, explicitDocId = '') {
             if (!ped) return '';
             const cliente = ped.cliente || 'Estimado cliente';
             const fecha = ped.fechaGuia || ped.fecha || new Date().toLocaleDateString('es-VE');
             const destino = ped.rutasMotorizado || 'Dirección acordada';
-            const docId = ped.id || window._guiaPedidoSeleccionadoId || '';
-            const infoLink = docId ? window.obtenerInfoLinkRastreo(docId, ped) : null;
+            const docId = String(explicitDocId || ped.id || ped.pedidoId || '').trim();
+            const infoLink = window.obtenerInfoLinkRastreo(docId, ped);
             const tokensPriv = String(ped.trackingInternacionalInterno || '').toLowerCase().split(/[\s,;/]+/).filter(t => t.length >= 4);
             const esPrivMsg = (n, a) => {
                 const nL = String(n || '').trim().toLowerCase();
@@ -5803,7 +5803,8 @@ REGLAS CRÍTICAS:
         };
 
         window.obtenerInfoLinkRastreo = function(docId, pedOverride = null) {
-            const ped = pedOverride || (window.pedidosDBLocal ? window.pedidosDBLocal[docId] : null);
+            const idEstricto = String(docId || pedOverride?.id || pedOverride?.pedidoId || '').trim();
+            const ped = pedOverride || (idEstricto && window.pedidosDBLocal ? window.pedidosDBLocal[idEstricto] : null);
             if (!ped) return null;
 
             const guias = window.obtenerGuiasNacionalesValidasPedido(ped);
@@ -5823,9 +5824,10 @@ REGLAS CRÍTICAS:
                 || (Array.isArray(ped.rutaPuntos) && ped.rutaPuntos.length >= 1 && ped.rutaId)
             );
 
+            const idFinal = idEstricto || String(ped.id || ped.pedidoId || '').trim();
+
             if (guias.length === 0) {
                 if (evIntlPed.length > 0 || tieneEjecutivoActivo || tieneRutaLocalActiva) {
-                    const idFinal = docId || ped.id || '';
                     if (idFinal) {
                         return {
                             url: `https://www.fybparts.com/rastreo.html?pedido=${encodeURIComponent(idFinal)}`,
@@ -5842,7 +5844,6 @@ REGLAS CRÍTICAS:
             }
 
             const tieneTramoIntl = evIntlPed.length > 0;
-            const idFinal = docId || ped.id || '';
 
             if (guias.length === 1 && !tieneTramoIntl && !tieneEjecutivoActivo && !tieneRutaLocalActiva) {
                 return {
@@ -5911,12 +5912,13 @@ REGLAS CRÍTICAS:
          * Copia el mensaje formal con guía al portapapeles
          */
         window.copiarMensajeGuiaPedido = async function(docId, overridePed = null) {
-            const ped = overridePed || (window.pedidosDBLocal ? window.pedidosDBLocal[docId] : null);
+            const idEstricto = String(docId || overridePed?.id || overridePed?.pedidoId || '').trim();
+            const ped = overridePed || (idEstricto && window.pedidosDBLocal ? window.pedidosDBLocal[idEstricto] : null);
             if (!ped) {
                 alert("Pedido no encontrado.");
                 return;
             }
-            const texto = window.generarTextoMensajeGuia(ped);
+            const texto = window.generarTextoMensajeGuia(ped, idEstricto);
             try {
                 await window.copiarTextoSeguro(texto);
                 if (typeof Swal !== 'undefined') {
@@ -32896,7 +32898,8 @@ window.abrirModalActualizarGuiaMovil = async function(docId) {
         advertencias,
         guiaActiva: guias[0].numero,
         fotos: [],
-        resultadosIA: []
+        resultadosIA: [],
+        estadoModal: 'entrada'
     };
 
     const elCli = document.getElementById('upd-guia-cliente');
@@ -32908,9 +32911,9 @@ window.abrirModalActualizarGuiaMovil = async function(docId) {
     if (elTxt) elTxt.value = '';
     if (elFoto) elFoto.value = '';
     if (elPrevBox) {
-        elPrevBox.style.display = 'none';
         elPrevBox.innerHTML = '';
     }
+    window._setEstadoModalGuiaMovil('entrada');
     window._renderFotoPreviewGuiaMovil();
     window.seleccionarGuiaActivaMovil(guias[0].numero);
 
@@ -33015,6 +33018,18 @@ window.reasignarResultadoGuiaMovil = function(idx, nuevaGuia) {
     if (gRef?.agencia) st.resultadosIA[idx].agenciaDetectada = gRef.agencia;
 };
 
+window._setEstadoModalGuiaMovil = function(estado = 'entrada') {
+    const st = window._updGuiaMovilState;
+    if (st) st.estadoModal = estado === 'revision' ? 'revision' : 'entrada';
+    const elEntrada = document.getElementById('upd-guia-estado-entrada');
+    const elRevision = document.getElementById('upd-guia-estado-revision');
+    const elFooter = document.getElementById('upd-guia-revision-footer');
+    const esRevision = estado === 'revision';
+    if (elEntrada) elEntrada.style.display = esRevision ? 'none' : 'flex';
+    if (elRevision) elRevision.style.display = esRevision ? 'flex' : 'none';
+    if (elFooter) elFooter.style.display = esRevision ? 'block' : 'none';
+};
+
 window._renderPreviewResultadosGuiaMovil = function() {
     const st = window._updGuiaMovilState;
     const prevBox = document.getElementById('upd-guia-preview-box');
@@ -33022,8 +33037,8 @@ window._renderPreviewResultadosGuiaMovil = function() {
     if (!prevBox) return;
 
     if (resultados.length === 0) {
-        prevBox.style.display = 'none';
         prevBox.innerHTML = '';
+        window._setEstadoModalGuiaMovil('entrada');
         return;
     }
 
@@ -33038,38 +33053,47 @@ window._renderPreviewResultadosGuiaMovil = function() {
             `<option value="${SecuritySanitizer.escapeHtml(g.numero)}" ${g.numero === r.guiaObjetivo ? 'selected' : ''}>Guía ${SecuritySanitizer.escapeHtml(g.numero)}</option>`
         ).join('');
 
-        const rowsHtml = r.movimientos.slice(0, 5).map(m => `
-            <div style="padding:6px 8px; border-bottom:1px solid #e2e8f0; font-size:12.5px;">
-                <div style="display:flex; justify-content:space-between; gap:6px; font-weight:700; color:#0f172a;">
-                    <span>${SecuritySanitizer.escapeHtml(m.estatus)}</span>
-                    <span style="font-size:11px; color:#64748b; white-space:nowrap;">${SecuritySanitizer.escapeHtml(m.fecha)}${m.hora ? ' ' + SecuritySanitizer.escapeHtml(m.hora) : ''}</span>
+        const rowsHtml = r.movimientos.map(m => `
+            <div style="padding:8px 10px; border-bottom:1px solid #e2e8f0; font-size:12.5px; box-sizing:border-box;">
+                <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px; font-weight:700; color:#0f172a;">
+                    <span style="word-break:break-word;">${SecuritySanitizer.escapeHtml(m.estatus)}</span>
+                    <span style="font-size:11px; color:#64748b; white-space:nowrap; flex-shrink:0;">${SecuritySanitizer.escapeHtml(m.fecha)}${m.hora ? ' ' + SecuritySanitizer.escapeHtml(m.hora) : ''}</span>
                 </div>
-                <div style="font-size:11.5px; color:#475569;">📍 ${SecuritySanitizer.escapeHtml(m.ubicacion)}</div>
+                <div style="font-size:11.5px; color:#475569; margin-top:2px; word-break:break-word;">📍 ${SecuritySanitizer.escapeHtml(m.ubicacion)}</div>
             </div>
         `).join('');
 
+        const agDet = r.agenciaDetectada || 'Encomienda';
         return `
-            <div style="background:#ffffff; border:1px solid #cbd5e1; border-radius:8px; padding:8px; margin-bottom:8px;">
-                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:6px;">
-                    ${(st.guias || []).length > 1
-                        ? `<select onchange="window.reasignarResultadoGuiaMovil(${idx}, this.value)" style="font-size:14px; font-weight:800; color:#0f172a; padding:4px 8px; border:1px solid #94a3b8; border-radius:6px; background:#f8fafc;">${optsGuias}</select>`
-                        : `<strong style="font-size:13px; color:#0f172a;">Guía ${SecuritySanitizer.escapeHtml(r.guiaObjetivo)}</strong>`}
-                    <span style="${badgeColor} padding:2px 8px; border-radius:999px; font-size:11.5px; font-weight:800;">${SecuritySanitizer.escapeHtml(r.estadoSugerido)} (${r.movimientos.length})</span>
+            <div style="background:#ffffff; border:1px solid #cbd5e1; border-radius:10px; padding:10px; margin-bottom:10px; box-sizing:border-box; max-width:100%;">
+                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:8px;">
+                    <div style="display:flex; align-items:center; flex-wrap:wrap; gap:6px; min-width:0;">
+                        ${(st.guias || []).length > 1
+                            ? `<select onchange="window.reasignarResultadoGuiaMovil(${idx}, this.value)" style="font-size:14px; font-weight:800; color:#0f172a; padding:4px 8px; border:1px solid #94a3b8; border-radius:6px; background:#f8fafc; max-width:100%;">${optsGuias}</select>`
+                            : `<strong style="font-size:13.5px; color:#0f172a;">Guía ${SecuritySanitizer.escapeHtml(r.guiaObjetivo)}</strong>`}
+                        <span style="font-size:11.5px; font-weight:700; color:#475569; background:#f1f5f9; padding:2px 7px; border-radius:6px;">${SecuritySanitizer.escapeHtml(agDet)}</span>
+                    </div>
+                    <span style="${badgeColor} padding:3px 9px; border-radius:999px; font-size:11.5px; font-weight:800; white-space:nowrap;">${SecuritySanitizer.escapeHtml(r.estadoSugerido)} (${r.movimientos.length})</span>
                 </div>
-                <div style="max-height:150px; overflow-y:auto;">${rowsHtml}</div>
+                <div style="border:1px solid #e2e8f0; border-radius:8px; overflow:hidden; background:#ffffff;">${rowsHtml}</div>
             </div>
         `;
     }).join('');
 
+    const totalMovs = resultados.reduce((acc, r) => acc + (Array.isArray(r.movimientos) ? r.movimientos.length : 0), 0);
     prevBox.style.display = 'block';
     prevBox.innerHTML = `
-        <div style="font-size:12.5px; font-weight:800; color:#166534; margin-bottom:8px;">Vista previa (${resultados.length} guía${resultados.length !== 1 ? 's' : ''} detectada${resultados.length !== 1 ? 's' : ''})</div>
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+            <div style="font-size:13px; font-weight:800; color:#166534;">
+                ✅ ${resultados.length} guía${resultados.length !== 1 ? 's' : ''} • ${totalMovs} movimiento${totalMovs !== 1 ? 's' : ''}
+            </div>
+            <button type="button" id="btn-cambiar-foto-reintentar-guia" onclick="window._setEstadoModalGuiaMovil('entrada')" style="padding:7px 11px; border-radius:8px; border:1px solid #94a3b8; background:#ffffff; color:#0f172a; font-size:12px; font-weight:700; cursor:pointer; white-space:nowrap;">
+                🔄 Cambiar foto / Reintentar
+            </button>
+        </div>
         ${cardsHtml}
-        <button type="button" id="btn-confirmar-guardar-guia-movil" onclick="window.confirmarGuardarGuiaMovil()" style="width:100%; min-height:46px; background:#16a34a; color:#ffffff; border:none; border-radius:10px; font-size:15px; font-weight:800; cursor:pointer; display:flex; align-items:center; justify-content:center; gap:8px; box-shadow:0 4px 12px rgba(22,163,74,0.25);">
-            ✅ Confirmar y Guardar Rastreo
-        </button>
     `;
-    prevBox.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    window._setEstadoModalGuiaMovil('revision');
 };
 
 window.analizarYActualizarGuiaMovil = async function() {
@@ -33274,6 +33298,7 @@ window.confirmarGuardarGuiaMovil = async function() {
                 guiaInternaFBP: codigoFBP,
                 codigoGuiaPublica: codigoFBP,
                 pedidoId: docId,
+                trackingId: prevDocGuia?.trackingId || docId,
                 agencia,
                 courier: String(agencia || 'ENCOMIENDA').toUpperCase(),
                 pasaPorSucursal: prevDocGuia?.pasaPorSucursal !== undefined ? Boolean(prevDocGuia.pasaPorSucursal) : true,
@@ -33338,6 +33363,7 @@ window.confirmarGuardarGuiaMovil = async function() {
             guiaInternaFBP: codigoFBP,
             codigoGuiaPublica: codigoFBP,
             pedidoId: docId,
+            trackingId: prevParent?.trackingId || docId,
             agencia: totalGuias > 1 ? (ped.agenciaEnvio || ultimaAgenciaUsada) : ultimaAgenciaUsada,
             pasaPorSucursal: prevParent?.pasaPorSucursal !== undefined ? Boolean(prevParent.pasaPorSucursal) : true,
             estadoActual: estadoAgregadoTracking,
@@ -33414,7 +33440,7 @@ window.confirmarGuardarGuiaMovil = async function() {
     } finally {
         if (btn) {
             btn.disabled = false;
-            btn.innerHTML = oldHtml || '✅ Confirmar y Guardar Rastreo';
+            btn.innerHTML = oldHtml || '✅ Guardar en rastreo';
         }
     }
 };
